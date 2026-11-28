@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 env:
   SOURCE_COMMIT: ${{ github.sha }}
-  BR_VERSION: '2024.02.9'
+  BR_VERSION: '2024.11.3'
 permissions:
   contents: read
 concurrency:
