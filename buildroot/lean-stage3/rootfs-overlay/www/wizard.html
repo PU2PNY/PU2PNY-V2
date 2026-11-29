@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>PU2PNY-V2 · Configuração inicial</title>
+<style>
+:root{color-scheme:dark;--bg:#07111d;--card:#101e2d;--card2:#16283a;--line:#2b4055;--text:#f4f8fc;--muted:#9aafc4;--blue:#42b5ff;--green:#35d58d;--red:#ff7180;--yellow:#f2c75c}
+html[data-theme=light]{color-scheme:light;--bg:#f2f6fb;--card:#fff;--card2:#edf4fa;--line:#d3dfeb;--text:#14202d;--muted:#5d7187;--blue:#087bc7;--green:#087e57;--red:#c83343;--yellow:#986800}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;place-items:center;padding:20px}
+.wrap{width:min(760px,100%)}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.brand{font-weight:900;letter-spacing:.2px}.brand small{display:block;color:var(--muted);font-size:12px;font-weight:500}.stage{color:var(--muted);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(20px,4vw,34px);box-shadow:0 20px 60px rgba(0,0,0,.22)}
+h1{font-size:clamp(24px,4vw,32px);line-height:1.15;margin:0 0 10px}p{color:var(--muted);margin:0 0 18px}.field{display:grid;gap:7px;margin:16px 0}.field label{font-size:13px;font-weight:800}.field input,.field select{width:100%;min-height:48px;border:1px solid var(--line);border-radius:11px;background:var(--card2);color:var(--text);padding:11px 13px;font:inherit}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px}.btn{border:1px solid var(--line);border-radius:11px;background:var(--card2);color:var(--text);padding:12px 16px;font:inherit;font-weight:800;cursor:pointer}.btn.primary{background:var(--blue);border-color:var(--blue);color:#06131d}.btn:disabled{opacity:.5;cursor:wait}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.actions .btn{flex:1 1 190px}
+.status{border:1px solid var(--line);background:var(--card2);border-radius:12px;padding:13px;margin:14px 0;color:var(--muted);white-space:pre-line}.status.ok{border-color:var(--green);color:var(--text)}.status.error{border-color:var(--red);color:var(--text)}.status.warn{border-color:var(--yellow);color:var(--text)}
+.hidden{display:none!important}.hint{font-size:12px;color:var(--muted)}.brandline{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--blue),var(--green));margin:0 0 22px}
+@media(max-width:520px){body{padding:10px}.card{border-radius:15px}.row{grid-template-columns:1fr}.actions{display:grid}.actions .btn{width:100%}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header><div class="brand">PU2PNY-V2<small data-t="subtitleBrand">Hotspot de rádio amador</small></div><div class="stage" id="stageLabel">ETAPA 1 DE 2</div></header>
+<div class="brandline"></div>
+<section class="card" id="languageStep">
+  <h1 data-t="welcomeTitle">Bem-vindo ao PU2PNY-V2</h1>
+  <p data-t="welcomeText">Antes de começar, escolha o idioma do painel.</p>
+  <div class="field"><label for="languageSelect" data-t="languageLabel">Idioma</label>
+    <select id="languageSelect"><option value="pt">Português</option><option value="en">English</option><option value="es">Español</option></select>
+  </div>
+  <div class="actions"><button class="btn primary" id="languageContinue" data-t="continue">Continuar</button></div>
+</section>
+<section class="card hidden" id="wifiStep">
+  <h1 data-t="wifiTitle">Configurar a rede Wi-Fi</h1>
+  <p data-t="wifiText">Escolha a rede que o hotspot usará para acessar a Internet. Você também pode continuar somente com o AP ou com Ethernet.</p>
+  <div class="status" id="networkStatus" data-t="checking">Verificando rede e cabo...</div>
+  <div class="field"><label for="ssidSelect" data-t="networkLabel">Redes encontradas</label>
+    <div class="row"><select id="ssidSelect"><option value="">Selecione uma rede</option></select><button class="btn" id="scanButton" data-t="scan">Buscar redes</button></div>
+    <span class="hint" id="scanHint" data-t="scanHint">Se a busca não funcionar com o AP ativo, informe o SSID manualmente.</span>
+  </div>
+  <div class="field"><label for="ssidManual" data-t="manualLabel">Ou informe o nome da rede (SSID)</label><input id="ssidManual" type="text" autocomplete="off" maxlength="32" placeholder="Nome da rede"></div>
+  <div class="field"><label for="wifiPassword" data-t="passwordLabel">Senha (se necessária)</label>
+    <div class="row"><input id="wifiPassword" type="password" autocomplete="new-password"><button class="btn" id="showPassword" type="button" data-t="show">Mostrar</button></div>
+  </div>
+  <div class="status hidden" id="wifiResult" role="status"></div>
+  <div class="actions">
+    <button class="btn primary" id="connectButton" data-t="connect">Conectar Wi-Fi</button>
+    <button class="btn" id="finishButton" data-t="skip">Continuar sem configurar Wi-Fi</button>
+  </div>
+  <p class="hint" style="margin-top:16px" data-t="singleRadioHint">A placa usa um único rádio Wi-Fi: ao conectar à rede escolhida, o AP PU2PNY-V2 será desligado. Se a tentativa falhar, o AP será restaurado. Ethernet permanece disponível.</p>
+</section>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var language="pt",ethernetUp=false,ethernetIP="",wifiConnected=false;
+  var words={
+    pt:{subtitleBrand:"Hotspot de rádio amador",welcomeTitle:"Bem-vindo ao PU2PNY-V2",welcomeText:"Antes de começar, escolha o idioma do painel.",languageLabel:"Idioma",continue:"Continuar",wifiTitle:"Configurar a rede Wi-Fi",wifiText:"Escolha a rede que o hotspot usará para acessar a Internet. Você também pode continuar somente com o AP ou com Ethernet.",checking:"Verificando rede e cabo...",networkLabel:"Redes encontradas",scan:"Buscar redes",scanHint:"Se a busca não funcionar com o AP ativo, informe o SSID manualmente.",manualLabel:"Ou informe o nome da rede (SSID)",passwordLabel:"Senha (se necessária)",show:"Mostrar",hide:"Ocultar",connect:"Conectar Wi-Fi",skip:"Continuar sem configurar Wi-Fi",finish:"Concluir e abrir o painel",singleRadioHint:"A placa usa um único rádio Wi-Fi: ao conectar à rede escolhida, o AP PU2PNY-V2 será desligado. Se a tentativa falhar, o AP será restaurado. Ethernet permanece disponível.",ethernet:"Ethernet conectada",noEthernet:"Sem cabo Ethernet conectado",ip:"IP do cabo",ap:"AP PU2PNY-V2: 10.43.0.1",scanWorking:"Buscando redes...",scanManual:"A busca automática não está disponível neste momento. Digite o SSID manualmente.",scanEmpty:"Nenhuma rede encontrada. Digite o SSID manualmente.",selectSSID:"Selecione uma rede",connectConfirm:"Ao conectar, o AP PU2PNY-V2 será desligado. Deseja continuar?",connecting:"Solicitação enviada. O AP será desligado durante a troca para Wi-Fi. Depois, reconecte seu aparelho à rede configurada e abra o IP do hotspot mostrado no roteador.",connected:"Wi-Fi conectado",failed:"A conexão Wi-Fi falhou. O AP foi restaurado; tente novamente.",enterSSID:"Informe ou selecione o nome da rede Wi-Fi.",saving:"Salvando...",done:"Configuração inicial concluída. Abrindo o painel...",skipInfo:"Você pode manter o AP para configuração local. A rede Wi-Fi poderá ser configurada depois.",ethernetInfo:"O cabo Ethernet já está conectado. Você pode pular o Wi-Fi e continuar pelo cabo.",languageError:"Não foi possível salvar o idioma.",genericError:"Não foi possível concluir. Tente novamente."},
+    en:{subtitleBrand:"Amateur radio hotspot",welcomeTitle:"Welcome to PU2PNY-V2",welcomeText:"Before starting, choose the panel language.",languageLabel:"Language",continue:"Continue",wifiTitle:"Configure Wi-Fi",wifiText:"Choose the network the hotspot will use for Internet access. You can also continue using only the AP or Ethernet.",checking:"Checking network and cable...",networkLabel:"Available networks",scan:"Scan networks",scanHint:"If scanning is unavailable while the AP is active, enter the SSID manually.",manualLabel:"Or enter the network name (SSID)",passwordLabel:"Password (if required)",show:"Show",hide:"Hide",connect:"Connect Wi-Fi",skip:"Continue without configuring Wi-Fi",finish:"Finish and open dashboard",singleRadioHint:"The board has one Wi-Fi radio: connecting to the selected network turns off the PU2PNY-V2 AP. If the attempt fails, the AP is restored. Ethernet remains available.",ethernet:"Ethernet connected",noEthernet:"No Ethernet cable connected",ip:"Ethernet IP",ap:"PU2PNY-V2 AP: 10.43.0.1",scanWorking:"Scanning networks...",scanManual:"Automatic scanning is unavailable now. Enter the SSID manually.",scanEmpty:"No networks found. Enter the SSID manually.",selectSSID:"Select a network",connectConfirm:"Connecting will turn off the PU2PNY-V2 AP. Continue?",connecting:"Request sent. The AP will turn off during Wi-Fi handoff. Reconnect your device to the configured network and open the hotspot IP shown by your router.",connected:"Wi-Fi connected",failed:"Wi-Fi connection failed. The AP was restored; try again.",enterSSID:"Enter or select the Wi-Fi network name.",saving:"Saving...",done:"Initial setup completed. Opening the dashboard...",skipInfo:"You can keep the AP for local configuration. Wi-Fi can be configured later.",ethernetInfo:"Ethernet is already connected. You can skip Wi-Fi and continue over the cable.",languageError:"Could not save the language.",genericError:"Could not complete the operation. Try again."},
+    es:{subtitleBrand:"Hotspot de radioaficionado",welcomeTitle:"Bienvenido a PU2PNY-V2",welcomeText:"Antes de comenzar, elija el idioma del panel.",languageLabel:"Idioma",continue:"Continuar",wifiTitle:"Configurar la red Wi-Fi",wifiText:"Elija la red que utilizará el hotspot para acceder a Internet. También puede continuar solo con el AP o Ethernet.",checking:"Verificando red y cable...",networkLabel:"Redes encontradas",scan:"Buscar redes",scanHint:"Si la búsqueda no funciona con el AP activo, introduzca el SSID manualmente.",manualLabel:"O introduzca el nombre de la red (SSID)",passwordLabel:"Contraseña (si es necesaria)",show:"Mostrar",hide:"Ocultar",connect:"Conectar Wi-Fi",skip:"Continuar sin configurar Wi-Fi",finish:"Finalizar y abrir el panel",singleRadioHint:"La placa utiliza una sola radio Wi-Fi: al conectarse a la red elegida, el AP PU2PNY-V2 se apagará. Si falla, el AP se restaurará. Ethernet permanece disponible.",ethernet:"Ethernet conectada",noEthernet:"Sin cable Ethernet conectado",ip:"IP de Ethernet",ap:"AP PU2PNY-V2: 10.43.0.1",scanWorking:"Buscando redes...",scanManual:"La búsqueda automática no está disponible. Introduzca el SSID manualmente.",scanEmpty:"No se encontraron redes. Introduzca el SSID manualmente.",selectSSID:"Seleccione una red",connectConfirm:"Al conectar, el AP PU2PNY-V2 se apagará. ¿Desea continuar?",connecting:"Solicitud enviada. El AP se apagará durante el cambio a Wi-Fi. Vuelva a conectar su dispositivo a la red configurada y abra la IP del hotspot que muestra el router.",connected:"Wi-Fi conectada",failed:"Falló la conexión Wi-Fi. El AP fue restaurado; inténtelo de nuevo.",enterSSID:"Introduzca o seleccione el nombre de la red Wi-Fi.",saving:"Guardando...",done:"Configuración inicial completada. Abriendo el panel...",skipInfo:"Puede mantener el AP para la configuración local. Wi-Fi se puede configurar después.",ethernetInfo:"Ethernet ya está conectada. Puede omitir Wi-Fi y continuar por cable.",languageError:"No se pudo guardar el idioma.",genericError:"No se pudo completar. Inténtelo de nuevo."}
+  };
+  function t(key){return (words[language]&&words[language][key])||words.pt[key]||key}
+  function applyLanguage(){
+    document.documentElement.lang=language==="pt"?"pt-BR":language;
+    document.querySelectorAll("[data-t]").forEach(function(node){node.textContent=t(node.getAttribute("data-t"))});
+    $("stageLabel").textContent=$("languageStep").classList.contains("hidden")?"ETAPA 2 DE 2":"ETAPA 1 DE 2";
+    $("scanButton").textContent=t("scan");
+    $("showPassword").textContent=$("wifiPassword").type==="password"?t("show"):t("hide");
+    $("finishButton").textContent=wifiConnected?t("finish"):t("skip");
+  }
+  async function api(path,options){
+    var response=await fetch(path,options||{cache:"no-store"});
+    var data=await response.json().catch(function(){return {}});
+    if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
+    return data;
+  }
+  function showStep(which){
+    $("languageStep").classList.toggle("hidden",which!=="language");
+    $("wifiStep").classList.toggle("hidden",which!=="wifi");
+    applyLanguage();
+    if(which==="wifi"){loadNetwork();loadWifiStatus();scanNetworks()}
+  }
+  function setResult(message,kind){
+    var box=$("wifiResult");box.textContent=message;box.className="status"+(kind?" "+kind:"");
+  }
+  async function loadNetwork(){
+    try{
+      var c=await api("/api/connectivity");
+      ethernetUp=!!c.ethernet;
+      var ips=Array.isArray(c.ipv4)?c.ipv4:[];
+      ethernetIP=ips.length?ips.join(", "):"";
+      var msg=t("ap")+"\n"+(ethernetUp?t("ethernet")+(ethernetIP?" · "+t("ip")+": "+ethernetIP:""):t("noEthernet"));
+      if(ethernetUp)msg+="\n"+t("ethernetInfo");else msg+="\n"+t("skipInfo");
+      $("networkStatus").textContent=msg;
+      $("networkStatus").className="status "+(ethernetUp?"ok":"warn");
+    }catch(e){
+      $("networkStatus").textContent=t("ap")+"\n"+t("noEthernet");
+      $("networkStatus").className="status warn";
+    }
+  }
+  async function scanNetworks(){
+    $("scanButton").disabled=true;$("scanButton").textContent=t("scanWorking");$("scanHint").textContent=t("scanWorking");
+    var select=$("ssidSelect");select.innerHTML="";select.add(new Option(t("selectSSID"),""));
+    try{
+      var data=await api("/api/wifi/scan");
+      var rows=Array.isArray(data.networks)?data.networks:[];
+      rows.forEach(function(row){if(row&&row.ssid)select.add(new Option(row.ssid,row.ssid))});
+      $("scanHint").textContent=rows.length?t("scanHint"):(data.error||t("scanEmpty"));
+    }catch(e){$("scanHint").textContent=t("scanManual")}
+    $("scanButton").disabled=false;$("scanButton").textContent=t("scan");
+  }
+  async function loadWifiStatus(){
+    try{
+      var s=await api("/api/network/connect/status");
+      if(s.state==="connected"){
+        wifiConnected=true;
+        var msg=t("connected")+(s.ssid?" · "+s.ssid:"")+(s.ip?"\n"+t("ip")+": "+String(s.ip).split("/")[0]:"");
+        setResult(msg,"ok");$("connectButton").disabled=true;$("finishButton").textContent=t("finish");
+      }else if(s.state==="failed"){
+        wifiConnected=false;setResult(t("failed")+" "+(s.message||""),"error");$("connectButton").disabled=false;
+      }else if(s.state==="connecting"){setResult(s.message||t("connecting"),"warn")}
+    }catch(e){}
+    applyLanguage();
+  }
+  async function finishSetup(){
+    $("finishButton").disabled=true;$("finishButton").textContent=t("saving");
+    try{
+      await api("/api/setup/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({complete:true})});
+      $("finishButton").textContent=t("done");location.replace("/");
+    }catch(e){
+      $("finishButton").disabled=false;setResult(e.message||t("genericError"),"error");$("finishButton").textContent=t("skip");
+    }
+  }
+  $("languageSelect").onchange=function(){language=$("languageSelect").value;applyLanguage()};
+  $("languageContinue").onclick=async function(){
+    language=$("languageSelect").value;$("languageContinue").disabled=true;
+    try{
+      await api("/api/language",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({language:language})});
+      try{localStorage.setItem("pu2pny-language",language)}catch(e){}
+      showStep("wifi");
+    }catch(e){alert(t("languageError")+" "+e.message)}
+    $("languageContinue").disabled=false;
+  };
+  $("scanButton").onclick=scanNetworks;
+  $("showPassword").onclick=function(){$("wifiPassword").type=$("wifiPassword").type==="password"?"text":"password";applyLanguage()};
+  $("connectButton").onclick=async function(){
+    var ssid=$("ssidManual").value.trim()||$("ssidSelect").value;
+    if(!ssid){setResult(t("enterSSID"),"error");return}
+    if(!window.confirm(t("connectConfirm")))return;
+    $("connectButton").disabled=true;setResult(t("connecting")+(ethernetIP?"\n"+t("ip")+": "+ethernetIP:""),"warn");
+    try{
+      var data=await api("/api/network/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({ssid:ssid,password:$("wifiPassword").value})});
+      if(data.message)setResult(data.message+(ethernetIP?"\n"+t("ip")+": "+ethernetIP:""),"warn");
+      for(var i=0;i<25;i++){
+        await new Promise(function(resolve){setTimeout(resolve,1200)});
+        try{var state=await api("/api/network/connect/status");if(state.state==="connected"||state.state==="failed"){await loadWifiStatus();break}}
+        catch(e){break}
+      }
+    }catch(e){setResult(e.message||t("genericError"),"error");$("connectButton").disabled=false}
+  };
+  $("finishButton").onclick=finishSetup;
+  async function boot(){
+    try{
+      var l=await api("/api/language");
+      language=(l.language==="pt"||l.language==="en"||l.language==="es")?l.language:"pt";
+      $("languageSelect").value=language;applyLanguage();
+      if(l.selected)showStep("wifi");else showStep("language");
+    }catch(e){showStep("language")}
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

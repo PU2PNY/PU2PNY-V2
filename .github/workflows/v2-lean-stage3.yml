@@ -26,6 +26,11 @@ jobs:
         with:
           go-version: '1.24.9'
           cache: false
+      - name: Unit-test the lean daemon on the CI host
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage3/daemon
+          go test ./...
       - name: Cross-compile the lean panel daemon (ARMv6, static)
         run: |
           set -euo pipefail
@@ -75,6 +80,7 @@ jobs:
           check 'grep -q pu2pny-radio "$T/etc/init.d/S50pu2pnyap"' 'init starts the radio'
           check 'test -s "$T/lib/firmware/brcm/brcmfmac43455-sdio.bin"' 'Pi4 wifi firmware'
           check 'test -f "$T/www/index.html"' 'panel www'
+          check 'test -s "$T/www/wizard.html"' 'first-boot wizard (language + Wi-Fi)'
           check 'grep -q "enable_uart=1" output/images/rpi-firmware/config.txt 2>/dev/null || grep -rq "enable_uart=1" output/images/ 2>/dev/null' 'config.txt enable_uart'
           test "$fail" = 0
       - name: Package image + SHA-256 + size
@@ -95,7 +101,7 @@ jobs:
           commit=$SOURCE_COMMIT
           raw_img_bytes=$raw
           xz_img_bytes=$xzb
-          adds=MMDVM-Host (g4klx, Buildroot package) + mosquitto + config/identity endpoints + Ethernet + captive-dedup; UART /dev/serial0
+          adds=MMDVM-Host (g4klx, Buildroot package) + mosquitto + config/identity endpoints + Ethernet + captive-dedup + first-boot wizard (language/Wi-Fi); UART /dev/serial0
           pending=gateways(DMR/YSF/DStar), Nextion display, USB-boot(PARTUUID), serial-console-removal
           hardware_validation=NOT_VERIFIED
           EOF
@@ -143,6 +149,8 @@ jobs:
             Ativo e "Hardware" mostra a porta/baud do modem (confirmar no HW).
           - Ethernet (eth0): cabo conectado sobe via DHCP e tem PRIORIDADE sobre o Wi-Fi; card
             "Conexão via cabo" e default_interface refletem o link.
+          - Primeiro acesso: / redireciona para /wizard; idioma é salvo no equipamento, depois
+            abre configuração Wi-Fi com busca/manual, opção de manter AP e concluir por Ethernet.
           - Portal cativo abre UMA aba só (dedupe das sondas do SO).
 
           AINDA PENDENTE (próximos estágios, honesto): os GATEWAYS (DMRGateway/YSFGateway/
@@ -150,9 +158,9 @@ jobs:
           (root=PARTUUID) e a remoção do console de série do cmdline; crossmode/xombe (Stage 4).
           Tamanho e SHA-256 no BUILD-INFO.txt.
           EOF
-          gh release create pu2pny-v2-lean-stage3 \
+          gh release create pu2pny-v2-lean-stage3-r2 \
             ./pu2pny-v2-lean-stage3-pi4.img.xz ./pu2pny-v2-lean-stage3-pi4.img.xz.sha256 ./BUILD-INFO.txt \
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease \
-            --title 'PU2PNY-V2 Buildroot lean Stage 3 (Pi 4, AP + panel + MMDVMHost) — TEST, não aprovado' \
+            --title 'PU2PNY-V2 Buildroot lean Stage 3 R2 (Pi 4, AP + wizard + MMDVMHost) — TEST, não aprovado' \
             --notes-file NOTES.md
           gh release view pu2pny-v2-lean-stage3 --repo "$GITHUB_REPOSITORY" --json tagName,assets

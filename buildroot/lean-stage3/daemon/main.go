@@ -1,4 +1,4 @@
-// pu2pnyd-lean — PU2PNY-V2 lean Buildroot Stage 2 panel daemon.
+// pu2pnyd-lean — PU2PNY-V2 lean Buildroot Stage 3 panel daemon.
 //
 // A deliberately small port of the panel backend for the lean image, which has
 // BusyBox init + hostapd + dnsmasq and NO systemd / NetworkManager. It serves the
@@ -233,7 +233,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func statusHandler(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"version": appVersion, "hostname": hostname(), "stage": "lean-stage2"})
+	writeJSON(w, 200, map[string]any{"version": appVersion, "hostname": hostname(), "stage": "lean-stage3"})
 }
 
 func systemHandler(w http.ResponseWriter, r *http.Request) {
@@ -271,7 +271,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 func buildReport() string {
 	var b strings.Builder
 	t := telemetry()
-	fmt.Fprintf(&b, "PU2PNY-V2 lean Stage 2 — relatório (TESTE)\n")
+	fmt.Fprintf(&b, "PU2PNY-V2 lean Stage 3 — relatório (TESTE)\n")
 	fmt.Fprintf(&b, "gerado: %s\nversão: %s\nhostname: %s\nuptime_s: %d\n\n",
 		time.Now().UTC().Format(time.RFC3339), appVersion, hostname(), uptimeSec())
 	fmt.Fprintf(&b, "[telemetria]\ncpu_percent: %v\ntemperature_c: %v\nmemory: %v/%v MB\n\n",
@@ -282,7 +282,7 @@ func buildReport() string {
 		out, _ := run(3*time.Second, cmd[0], cmd[1:]...)
 		fmt.Fprintf(&b, "[$ %s]\n%s\n", strings.Join(cmd, " "), strings.TrimRight(out, "\n"))
 	}
-	fmt.Fprintf(&b, "\nNota: Stage 2 lean (sem RF/MMDVM/gateways). RF é Stage 3.\n")
+	fmt.Fprintf(&b, "\nNota: Stage 3 lean (MMDVMHost é iniciado após salvar a identidade; gateways DMR/YSF/D-Star continuam pendentes; HW=NOT_VERIFIED).\n")
 	return b.String()
 }
 
@@ -321,6 +321,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
+	mux.HandleFunc("/api/language", languageHandler)
+	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
+	mux.HandleFunc("/wizard", wizardHandler)
 	mux.HandleFunc("/api/system", systemHandler)
 	mux.HandleFunc("/api/live", liveHandler)
 	mux.HandleFunc("/api/live/events", liveHandler)
@@ -340,7 +343,7 @@ func main() {
 		mux.HandleFunc(p, captiveHandler)
 	}
 	// static panel last (catch-all)
-	mux.Handle("/", http.FileServer(http.Dir(wwwDir)))
+	mux.Handle("/", rootOrStaticHandler())
 	addr := envOr("PU2PNY_ADDR", ":80")
 	fmt.Printf("pu2pnyd-lean %s serving %s on %s\n", appVersion, wwwDir, addr)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
