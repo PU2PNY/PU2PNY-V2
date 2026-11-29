@@ -20,18 +20,18 @@
   <div class="navtools"><span class="pill"><span id="clockLocal">--:--:--</span></span><button class="btn" id="themeToggle">☀ Claro</button></div>
 </header>
 <main class="main">
-<div class="top"><div><h1>Protocolos</h1><p>Troca de protocolo, perfis e visibilidade do hotspot.</p></div><button class="btn" id="refresh">Atualizar agora</button></div>
+<div class="top"><div><h1>Protocolos</h1><p>Identidade, frequências e perfis básicos de DMR, D-Star e YSF.</p></div><button class="btn" id="refresh">Atualizar agora</button></div>
 
 <section class="section"><article class="card">
   <h2>Troca de protocolo</h2>
-  <p class="muted">Escolha o protocolo ativo. A troca é transacional: salva o perfil, aplica e confirma, com retorno automático se falhar.</p>
+  <p class="muted">Escolha o perfil configurado para o MMDVMHost. A conexão ao refletor depende do gateway correspondente, ainda pendente nesta imagem.</p>
   <div class="protogrid" id="protogrid" style="margin-top:12px"></div>
   <p id="protoResult" class="statusmsg"></p>
 </article></section>
 
 <section class="section"><article class="card">
   <h2>Identidade do hotspot</h2>
-  <p class="muted">Indicativo e DMR ID usados pelo rádio, gateways e diretórios. Alterar reaplica o registro nos gateways.</p>
+  <p class="muted">Indicativo e DMR ID usados pelo rádio. Os gateways utilizarão essa identidade quando forem incluídos.</p>
   <div class="formgrid" style="margin-top:12px">
     <div class="field"><label for="callsign">Indicativo</label><input id="callsign" autocapitalize="characters" autocomplete="off" placeholder="Ex.: PU2ABC" maxlength="16"></div>
     <div class="field"><label for="dmrid">DMR ID</label><input id="dmrid" inputmode="numeric" autocomplete="off" placeholder="Ex.: 7240000" maxlength="9"></div>
@@ -70,7 +70,7 @@
     <div class="row" data-real-only><span>Código de cor</span><b id="cc">—</b></div>
     <div class="row" data-real-only><span>Slot de tempo</span><b id="slot">—</b></div>
   </div>
-  <p class="muted" style="margin-top:10px">O endereço e a porta são registrados para o gateway. Nesta fase, a confirmação de rede ao refletor ainda não é possível sem o gateway instalado.</p>
+  <p class="muted" style="margin-top:10px">O endereço e a porta ficam registrados para o gateway. Esta imagem ainda não confirma conexão de rede ao refletor.</p>
 </article>
 
 <article class="card">
@@ -111,7 +111,7 @@ async function activate(p){
 function renderProfile(){
   var p=String(cfg.protocol||'').toUpperCase(),x=profiles[p]||{};
   PNY.q('activeProto').textContent=LABEL[p]||'—';
-  PNY.q('server').textContent=cfg.server_name||x.server_name||'—';
+  PNY.q('server').textContent=(cfg.server_name||x.server_name||'—')+(cfg.server_address?' · '+cfg.server_address:'')+(cfg.server_port?' :'+cfg.server_port:'');
   PNY.q('freq').textContent=x.rx_hz?(Number(x.rx_hz)/1e6).toFixed(6)+' MHz':(cfg.rx_hz?(Number(cfg.rx_hz)/1e6).toFixed(6)+' MHz':'—');
   PNY.q('cc').textContent=cfg.color_code==null?'—':cfg.color_code;
   PNY.q('slot').textContent=cfg.dmr_slot||x.dmr_slot||'—';
@@ -129,8 +129,9 @@ PNY.q('visibility').querySelectorAll('button').forEach(function(b){b.onclick=asy
   catch(e){op.error(e.message);PNY.q('visResult').textContent=e.message}
 }});
 function renderIdentity(){if(document.activeElement!==PNY.q('callsign'))PNY.q('callsign').value=cfg.callsign||'';if(document.activeElement!==PNY.q('dmrid'))PNY.q('dmrid').value=cfg.dmr_id||''}
-function hzToMHz(v){return v?String((Number(v)/1000000).toFixed(6)).replace(/0+$/,'').replace(/\\.$/,''):''}
+function hzToMHz(v){if(!v)return '';var s=(Number(v)/1000000).toFixed(6);return s.replace(/0+$/,'').replace(/\.$/,'')}
 function renderProtocolForm(){
+  if(PNY.q('protocolForm').contains(document.activeElement))return;
   PNY.q('protocolSelect').value=String(cfg.protocol||'DMR').toUpperCase();
   PNY.q('useMode').value=cfg.use_mode||'hotspot';
   PNY.q('rxMHz').value=hzToMHz(cfg.rx_hz);
@@ -165,9 +166,9 @@ PNY.q('saveIdentity').onclick=async function(){
   var call=PNY.q('callsign').value.trim().toUpperCase(),id=PNY.q('dmrid').value.trim();
   if(!/^[A-Z0-9/-]{3,16}$/.test(call)){PNY.q('identityResult').textContent='Informe um indicativo válido.';return}
   if(!/^\d{4,9}$/.test(id)){PNY.q('identityResult').textContent='Informe um DMR ID válido (apenas números).';return}
-  var op=PNY.operation('Salvando identidade','Gravando indicativo e DMR ID e reaplicando o registro nos gateways...');
+  var op=PNY.operation('Salvando identidade','Gravando indicativo e DMR ID e reiniciando o MMDVMHost...');
   try{await PNY.getj('/api/identity/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({callsign:call,dmr_id:id}),pnySilent:true},30000);
-    op.done('Identidade enviada; aplicando nos gateways...');PNY.q('identityResult').textContent='Identidade enviada; aplicando...';setTimeout(load,900);
+    op.done('Identidade salva; MMDVMHost reiniciando.');PNY.q('identityResult').textContent='Identidade salva; MMDVMHost reiniciando. Os gateways de rede ainda estão pendentes.';setTimeout(load,900);
   }catch(e){op.error(e.message);PNY.q('identityResult').textContent=e.message}
 };
 async function load(){

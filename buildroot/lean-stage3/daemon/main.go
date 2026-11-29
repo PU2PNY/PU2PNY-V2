@@ -6,7 +6,7 @@
 // from /proc and /sys, version, connectivity), a minimal full-report, and a WiFi
 // wizard driven by wpa_supplicant/iw (single-radio AP<->client handoff).
 //
-// TEST build. Not approved. Nothing here touches RF (there is none in Stage 2).
+// TEST build. Not approved. MMDVMHost is included; network gateways and HW validation remain pending.
 package main
 
 import (
