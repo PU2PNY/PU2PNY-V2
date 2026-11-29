@@ -1,6 +1,9 @@
 #!/bin/sh
 # PU2PNY-V2 lean Stage 3: start MQTT + MMDVMHost when an identity is configured.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 CFG=/var/lib/pu2pny/config.json
+MMDVM_BIN=/usr/local/bin/MMDVM-Host
 INI=/etc/mmdvmhost/MMDVM-Host.ini
 start() {
 	# Do not run the radio with no callsign (would register as N0CALL).
@@ -8,8 +11,11 @@ start() {
 	[ -f "$INI" ] || { echo "pu2pny-radio: no MMDVM-Host.ini"; exit 0; }
 	pidof mosquitto >/dev/null 2>&1 || mosquitto -d -c /etc/mosquitto.conf 2>/dev/null || true
 	pidof MMDVM-Host >/dev/null 2>&1 && return 0
-	MMDVM-Host "$INI" >/var/log/mmdvmhost.log 2>&1 &
-	echo "pu2pny-radio: MMDVMHost started"
+	[ -x "$MMDVM_BIN" ] || { echo "pu2pny-radio: binary missing: $MMDVM_BIN"; return 1; }
+	"$MMDVM_BIN" "$INI" >/var/log/mmdvmhost.log 2>&1 &
+	sleep 1
+	pidof MMDVM-Host >/dev/null 2>&1 || { echo "pu2pny-radio: MMDVMHost did not stay running; inspect /var/log/mmdvmhost.log"; return 1; }
+	echo "pu2pny-radio: MMDVMHost active"
 }
 stop() { killall MMDVM-Host 2>/dev/null; }
 case "${1:-}" in

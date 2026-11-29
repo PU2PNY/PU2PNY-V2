@@ -9,6 +9,7 @@ Classificação: TEST. HW=NOT_VERIFIED.
 3. A segunda etapa mostra o estado do AP/Ethernet e permite buscar redes por `GET /api/wifi/scan` ou digitar o SSID manualmente.
 4. A conexão usa `POST /api/network/connect`. Como o Pi 4 usa um único rádio Wi-Fi neste estágio, a transição para STA desliga o AP; a página avisa antes. Se houver Ethernet, ela permanece disponível e seu IP é mostrado quando o daemon o informa.
 5. O operador pode concluir sem configurar Wi-Fi, mantendo o AP para testes locais. A conclusão grava `/var/lib/pu2pny/setup-complete`; então `/` abre o painel principal.
+6. Depois, a página Protocolos permite salvar identidade e perfil básico (protocolo, frequências e servidor/refletor). O gateway de rede ainda é uma etapa separada.
 
 ## Segurança e persistência
 

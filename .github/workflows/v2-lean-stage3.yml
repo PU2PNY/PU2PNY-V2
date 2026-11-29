@@ -75,6 +75,10 @@ jobs:
           check '! file "$T/usr/local/bin/MMDVM-Host" | grep -Eqi "aarch64|ARM64"' 'MMDVM-Host is 32-bit ARM'
           check 'test -e "$T/usr/sbin/mosquitto" -o -e "$T/usr/bin/mosquitto"' 'mosquitto broker'
           check 'test -x "$T/usr/local/sbin/pu2pny-radio"' 'pu2pny-radio helper'
+          check 'sh -n "$T/usr/local/sbin/pu2pny-radio"' 'radio helper shell syntax'
+          check 'grep -q "/usr/local/bin/MMDVM-Host" "$T/usr/local/sbin/pu2pny-radio"' 'radio helper uses absolute MMDVMHost path'
+          check 'grep -q "/api/protocol/profiles" "$GITHUB_WORKSPACE/buildroot/lean-stage3/daemon/main.go"' 'protocol profiles endpoint registered'
+          check 'grep -q "saveProtocol" "$T/www/hotspot.html"' 'basic protocol configuration form'
           check 'test -x "$T/usr/local/sbin/pu2pny-ap"' 'pu2pny-ap helper'
           check 'test -e "$T/usr/sbin/wpa_supplicant"' 'wpa_supplicant (WiFi wizard)'
           check 'grep -q pu2pny-radio "$T/etc/init.d/S50pu2pnyap"' 'init starts the radio'
@@ -101,7 +105,7 @@ jobs:
           commit=$SOURCE_COMMIT
           raw_img_bytes=$raw
           xz_img_bytes=$xzb
-          adds=MMDVM-Host (g4klx, Buildroot package) + mosquitto + config/identity endpoints + Ethernet + captive-dedup + first-boot wizard (language/Wi-Fi); UART /dev/serial0
+          adds=MMDVM-Host (g4klx, Buildroot package) + mosquitto + identity/protocol profile endpoints + basic protocol form + Ethernet + per-client captive-dedup + first-boot wizard (language/Wi-Fi); UART /dev/serial0
           pending=gateways(DMR/YSF/DStar), Nextion display, USB-boot(PARTUUID), serial-console-removal
           hardware_validation=NOT_VERIFIED
           EOF
@@ -151,7 +155,10 @@ jobs:
             "Conexão via cabo" e default_interface refletem o link.
           - Primeiro acesso: / redireciona para /wizard; idioma é salvo no equipamento, depois
             abre configuração Wi-Fi com busca/manual, opção de manter AP e concluir por Ethernet.
-          - Portal cativo abre UMA aba só (dedupe das sondas do SO).
+          - Protocolos: formulário básico grava protocolo, RX/TX, modo e servidor/refletor via
+            /api/protocol/profiles; MMDVMHost é iniciado pelo caminho absoluto em /usr/local/bin.
+          - Portal cativo deduplica por IP do cliente: primeiro probe redireciona, os seguintes
+            recebem 204 sem bloquear outro celular conectado ao AP.
 
           AINDA PENDENTE (próximos estágios, honesto): os GATEWAYS (DMRGateway/YSFGateway/
           DStarGateway) para linkar ao refletor XLX026; o display Nextion; o boot por USB

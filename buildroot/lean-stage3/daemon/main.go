@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -299,13 +300,31 @@ func updateHandler(w http.ResponseWriter, r *http.Request) {
 // captive-portal: redirect only the FIRST probe to the panel (one browser tab);
 // answer later probes with 204 so the OS does not open extra tabs.
 var captiveMu sync.Mutex
-var captiveLast time.Time
+var captiveLastByClient = map[string]time.Time{}
+
+func captiveClientKey(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		return host
+	}
+	if r.RemoteAddr != "" {
+		return r.RemoteAddr
+	}
+	return "unknown"
+}
 
 func captiveHandler(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	key := captiveClientKey(r)
 	captiveMu.Lock()
-	first := time.Since(captiveLast) > 12*time.Second
+	last, seen := captiveLastByClient[key]
+	first := !seen || now.Sub(last) > 12*time.Second
 	if first {
-		captiveLast = time.Now()
+		captiveLastByClient[key] = now
+	}
+	for client, at := range captiveLastByClient {
+		if now.Sub(at) > time.Minute {
+			delete(captiveLastByClient, client)
+		}
 	}
 	captiveMu.Unlock()
 	if first {
@@ -335,6 +354,7 @@ func main() {
 	mux.HandleFunc("/api/netdiag", netdiagHandler)
 	mux.HandleFunc("/api/identity/apply", identityHandler)
 	mux.HandleFunc("/api/protocol/apply", protocolApplyHandler)
+	mux.HandleFunc("/api/protocol/profiles", protocolProfilesHandler)
 	mux.HandleFunc("/api/wifi/scan", wifiScanHandler)
 	mux.HandleFunc("/api/network/connect", wifiConnectHandler)
 	mux.HandleFunc("/api/network/connect/status", wifiStatusHandler)

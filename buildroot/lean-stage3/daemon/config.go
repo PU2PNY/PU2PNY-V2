@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -258,6 +260,60 @@ func identityHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "message": "Identidade salva e MMDVMHost reiniciando."})
 }
 
+func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		c := loadConfig()
+		profiles := map[string]any{}
+		if c.Protocol != "" && c.RXHz > 0 {
+			profiles[c.Protocol] = map[string]any{
+				"rx_hz": c.RXHz, "tx_hz": c.TXHz, "use_mode": c.UseMode,
+				"server_name": c.ServerName, "server_address": c.ServerAddress,
+				"server_port": c.ServerPort, "network_kind": c.NetworkKind,
+				"module": c.Module, "color_code": c.ColorCode, "dmr_slot": c.DMRSlot,
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles, "active": c.Protocol})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pedido inválido"})
+		return
+	}
+	var in struct {
+		Action   string `json:"action"`
+		Protocol string `json:"protocol"`
+	}
+	if json.Unmarshal(body, &in) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pedido inválido"})
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(in.Action)) {
+	case "save":
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		protocolApplyHandler(w, r)
+	case "activate":
+		proto := strings.ToUpper(strings.TrimSpace(in.Protocol))
+		c := loadConfig()
+		if proto == "" || proto != c.Protocol || c.RXHz <= 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "perfil ainda não configurado"})
+			return
+		}
+		if err := writeMMDVMIni(c); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "falha ao aplicar perfil"})
+			return
+		}
+		go restartRadio()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "active": proto, "message": "Perfil aplicado. MMDVMHost reiniciando; gateway de rede ainda pendente nesta etapa."})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "ação de perfil inválida"})
+	}
+}
+
 func protocolApplyHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST", 405)
@@ -287,25 +343,77 @@ func protocolApplyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := loadConfig()
+	if c.Callsign == "" || c.DMRID == "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "salve o indicativo e o DMR ID antes de configurar o protocolo"})
+		return
+	}
+	if in.RXHz < 1000000 || in.RXHz > 1300000000 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "frequência RX inválida; informe em Hz"})
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(in.UseMode))
+	if mode == "" {
+		mode = "hotspot"
+	}
+	if mode != "hotspot" && mode != "repeater" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "modo deve ser hotspot ou repeater"})
+		return
+	}
+	if mode == "hotspot" {
+		in.TXHz = in.RXHz
+	} else if in.TXHz < 1000000 || in.TXHz > 1300000000 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "frequência TX inválida; informe em Hz"})
+		return
+	}
+	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
+	if in.ServerAddress == "" || in.ServerPort < 1 || in.ServerPort > 65535 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "informe endereço e porta válidos do servidor/refletor"})
+		return
+	}
+	in.ServerName = strings.TrimSpace(in.ServerName)
+	if in.ServerName == "" {
+		in.ServerName = in.ServerAddress
+	}
+	in.NetworkKind = strings.TrimSpace(in.NetworkKind)
+	if in.NetworkKind == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "selecione o tipo de rede"})
+		return
+	}
+	in.Module = strings.ToUpper(strings.TrimSpace(in.Module))
+	if in.Module != "" && (len(in.Module) != 1 || in.Module[0] < 'A' || in.Module[0] > 'Z') {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "módulo deve ser uma letra de A a Z"})
+		return
+	}
+	if proto == "DMR" {
+		if in.ColorCode < 0 || in.ColorCode > 15 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Color Code deve ser de 0 a 15"})
+			return
+		}
+		if in.ColorCode == 0 {
+			in.ColorCode = 1
+		}
+		if in.DMRSlot == "" {
+			in.DMRSlot = "2"
+		}
+		if in.DMRSlot != "1" && in.DMRSlot != "2" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "slot DMR deve ser 1 ou 2"})
+			return
+		}
+	}
+	in.UseMode = mode
 	c.Protocol = proto
-	c.ServerName = strings.TrimSpace(in.ServerName)
-	c.ServerAddress = strings.TrimSpace(in.ServerAddress)
+	c.ServerName = in.ServerName
+	c.ServerAddress = in.ServerAddress
 	c.ServerPort = in.ServerPort
-	c.NetworkKind = strings.TrimSpace(in.NetworkKind)
-	c.Module = strings.ToUpper(strings.TrimSpace(in.Module))
+	c.NetworkKind = in.NetworkKind
+	c.Module = in.Module
 	c.ColorCode = in.ColorCode
 	if in.DMRSlot != "" {
 		c.DMRSlot = in.DMRSlot
 	}
-	if in.RXHz > 0 {
-		c.RXHz = in.RXHz
-	}
-	if in.TXHz > 0 {
-		c.TXHz = in.TXHz
-	}
-	if in.UseMode != "" {
-		c.UseMode = in.UseMode
-	}
+	c.RXHz = in.RXHz
+	c.TXHz = in.TXHz
+	c.UseMode = in.UseMode
 	if err := saveConfig(c); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar"})
 		return
