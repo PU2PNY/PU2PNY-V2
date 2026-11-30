@@ -1,0 +1,9 @@
+[Unit]
+Description=Capture one PU2PNY boot report after AP startup
+
+[Timer]
+OnBootSec=90s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

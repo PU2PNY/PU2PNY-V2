@@ -1,0 +1,82 @@
+name: Zero W SD integration recovery candidate
+on:
+  push:
+    branches: [build/v2-full-80mb-integration]
+    paths:
+      - '.github/workflows/v2-zero-w-recovery-test.yml'
+      - 'ci/stage-v2-zero-w-recovery.py'
+      - 'runtime/v2/zero-w/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sd-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm32-integration-build-not-release
+          run-id: 45850277023
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/source
+      - name: Patch and validate the Zero W SD image
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y dosfstools e2fsprogs
+          work="$(mktemp -d "$RUNNER_TEMP/zero-w.XXXXXX")"
+          cd "$RUNNER_TEMP/source"
+          grep -Fxq 'source_commit=ef542d4dc3e240fe635624e1824ee5cd90644b6a' status.txt
+          sha256sum -c pu2pny-v2-arm32-integration.img.xz.sha256
+          xz -dc pu2pny-v2-arm32-integration.img.xz > "$work/sd.img"
+          mkdir "$work/root"
+          loop="$(sudo losetup --find --show --partscan "$work/sd.img")"
+          cleanup() {
+            if mountpoint -q "$work/root"; then sudo umount "$work/root"; fi
+            sudo losetup -d "$loop"
+          }
+          trap cleanup EXIT
+          sudo udevadm settle
+          sudo fsck.fat -n "${loop}p1"
+          bootsha="$(sudo sha256sum "${loop}p1")"
+          sudo e2fsck -fn "${loop}p2"
+          sudo mount "${loop}p2" "$work/root"
+
+          root="$work/root"
+          sudo python3 "$GITHUB_WORKSPACE/ci/stage-v2-zero-w-recovery.py" "$root"
+          for script in 2pny-network-core 2pny-network-switch 2pny-wifi-profiles 2pny-wifi-apply 2pny-ap-control 2pny-zero-w-boot-report; do
+            if test -f "$root/usr/local/sbin/$script"; then bash -n "$root/usr/local/sbin/$script"; fi
+          done
+          grep -Fq '/phy80211' "$root/usr/local/sbin/2pny-network-core"
+          grep -Fxq 'brcmfmac' "$root/etc/modules-load.d/2pny-zero-w-wifi.conf"
+          cmp "$root/lib/firmware/brcm/brcmfmac43430-sdio.txt" "$root/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"
+          test -s "$root/lib/firmware/brcm/brcmfmac43430-sdio.bin"
+          test -s "$root/lib/firmware/brcm/brcmfmac43430-sdio.clm_blob"
+          test -L "$root/etc/systemd/system/timers.target.wants/2pny-zero-w-boot-report.timer"
+          sudo systemd-analyze --root="$root" --man=no verify 2pny-zero-w-boot-report.timer 2pny-zero-w-boot-report.service 2pny-network-core.service
+          sudo umount "$root"
+          sudo e2fsck -fn "${loop}p2"
+          test "$(sudo sha256sum "${loop}p1")" = "$bootsha"
+          sudo losetup -d "$loop"
+          trap - EXIT
+
+          mkdir -p "$RUNNER_TEMP/zero-w-candidate"
+          cd "$RUNNER_TEMP/zero-w-candidate"
+          image=PU2PNY-V2-Zero-W-AP-Recovery.img.xz
+          xz -T2 -9 -c "$work/sd.img" > "$image"
+          bytes="$(stat -c %s "$image")"
+          test "$bytes" -le 80000000
+          xz -t "$image"
+          xz -dc "$image" | cmp - "$work/sd.img"
+          sha256sum "$image" > "$image.sha256"
+          printf 'source_commit=%s\nbase_commit=ef542d4dc3e240fe635624e1824ee5cd90644b6a\nbytes=%s\nphysical_validation=PENDING\n' "$GITHUB_SHA" "$bytes" > BUILD-INFO.txt
+          cat BUILD-INFO.txt "$image.sha256" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-zero-w-ap-recovery-candidate
+          path: ${{ runner.temp }}/zero-w-candidate/
+          if-no-files-found: error

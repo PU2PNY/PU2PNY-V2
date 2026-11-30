@@ -1,0 +1,8 @@
+[Unit]
+Description=PU2PNY offline Wi-Fi boot report
+ConditionPathExists=/dev/mmcblk0p1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/2pny-zero-w-boot-report
+TimeoutStartSec=20

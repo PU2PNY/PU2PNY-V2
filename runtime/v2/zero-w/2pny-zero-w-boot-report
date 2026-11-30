@@ -1,0 +1,35 @@
+#!/bin/bash
+# Writes only allowlisted status to the SD boot partition once per boot.
+set -euo pipefail
+bootdev=/dev/mmcblk0p1
+mountdir="$(mktemp -d /run/2pny-boot-report.XXXXXX)"
+cleanup() {
+    if mountpoint -q "$mountdir"; then umount "$mountdir"; fi
+    rmdir "$mountdir"
+}
+trap cleanup EXIT
+mount -t vfat -o rw,nosuid,nodev,noexec,umask=077 "$bootdev" "$mountdir"
+state() { systemctl is-active "$1" 2>/dev/null || true; }
+kernel_state() {
+    if grep -Eiq "$1" <<<"$kernel"; then printf 'yes\n'; else printf 'no\n'; fi
+}
+kernel="$(journalctl -k -b -n 350 -q --no-pager -o cat 2>/dev/null || true)"
+{
+    printf 'PU2PNY-V2 Zero W boot report\n'
+    printf 'kernel=%s\n' "$(uname -r)"
+    printf 'uptime_seconds=%s\n' "$(cut -d' ' -f1 /proc/uptime)"
+    printf 'load_1m=%s\n' "$(cut -d' ' -f1 /proc/loadavg)"
+    printf 'cpu_millicelsius=%s\n' "$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || true)"
+    printf 'network_core=%s\n' "$(state 2pny-network-core.service)"
+    printf 'NetworkManager=%s\n' "$(state NetworkManager.service)"
+    printf 'panel=%s\n' "$(state 2pnyd.service)"
+    test ! -d /sys/module/brcmfmac || printf 'brcmfmac_module=present\n'
+    printf 'wifi_driver_mentioned='; kernel_state 'brcmfmac'
+    printf 'wifi_firmware_load_error='; kernel_state 'brcmfmac.*(fail|error)|[Ff]ailed.*brcmfmac'
+    iw dev 2>/dev/null | awk '$1 == "Interface" {print "wifi_interface=" $2} $1 == "type" {print "wifi_mode=" $2}' || true
+    if test -r /run/2pny/hostapd.log; then
+        printf 'hostapd_ap_enabled='
+        if grep -q 'AP-ENABLED' /run/2pny/hostapd.log; then printf 'yes\n'; else printf 'no\n'; fi
+    fi
+} >"$mountdir/PU2PNY-BOOT.TMP"
+mv -f "$mountdir/PU2PNY-BOOT.TMP" "$mountdir/PU2PNY-BOOT.TXT"

@@ -75,3 +75,11 @@
 ## Correção do AP no Pi Zero W
 
 Na imagem ARM32 de `d0205ac`, o módulo `brcmfmac` estava presente, mas faltavam o firmware BCM43430 e o NVRAM específico do Pi Zero W. O build passa a empacotar o binário, o CLM e o NVRAM extraídos do TEST-2 aprovado. A validação do cartão verifica esses três arquivos, o módulo e o SSID do AP. O teste físico da rede PU2PNY-V2 continua pendente.
+
+## Regressão de primeiro acesso no Pi Zero W — 30/11/2026
+
+O mantenedor reportou ausência do AP após gravar as duas versões enviadas. A imagem `ef542d4` (65.005.716 bytes) passou no CI de conteúdo e inclui firmware/NVRAM, porém o teste em placa continua FAIL para o AP. O sintoma não permite determinar sozinho se houve boot, inicialização do chip ou falha de configuração do AP. O alvo deste trabalho é exclusivamente Pi Zero W ARMv6 e o teto permanece 80.000.000 de bytes no arquivo XZ.
+
+A próxima candidata mantém os serviços de rede do TEST-2, reconhece interfaces pelo vínculo cfg80211 `phy80211` além da entrada legada, inclui o NVRAM genérico com os mesmos bytes da placa e carrega explicitamente `brcmfmac`. Cerca de 90 s após o boot, `PU2PNY-BOOT.TXT` na partição FAT registra estado do Wi-Fi, painel, temperatura e carga, sem senhas, SSIDs privados ou logs brutos. O timer existente da hora cheia é ligado se presente. O áudio por protocolo depende da lógica e dos arquivos de voz existentes.
+
+Pendentes em hardware: boot, AP PU2PNY-V2, Wi-Fi cliente e retorno ao AP, acesso ao painel, RF DMR/D-STAR/YSF, funções MMDVM suportadas pelo modem, avisos de conexão/desconexão/troca de perfil, hora cheia, OLED e Nextion ON7LDS, carga e temperatura. A presença do código no cartão não comprova operação. OTA própria segue pendente.
