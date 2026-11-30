@@ -1,6 +1,6 @@
 # PU2PNY-V2 — integração completa e limite de 80 MB
 
-**Situação em 26/11/2026:** EM DESENVOLVIMENTO; imagem V2 completa de até 80.000.000 bytes **NÃO ENTREGUE**.
+**Situação em 30/11/2026:** integração para teste no Pi Zero W. O AP falhou no teste físico da imagem anterior. Validação de hardware da nova candidata pendente.
 
 ## Baselines e evidência verificadas
 - Repositório: `PU2PNY/PU2PNY-V2`.
@@ -17,19 +17,18 @@
 - Preservar o baseline de Nextion ON7LDS informado em `docs/PU2PNY-OS_UI_CONTRACT.md` (DISPLAY-041 / 5.00.002); não gravar HMI automaticamente nem trocar writer.
 - START_HERE, MASTER_SPEC, RELEASE_STATUS, TEST_MATRIX não foram encontrados sob esses nomes no snapshot V2; `docs/V2_MINIMAL_ACCEPTANCE.md` e contrato de UI são referências disponíveis. Nunca inventar PASS físico.
 
-## Matriz de integração (status real)
-| Bloco | Estado no Buildroot mínimo | Exigência |
+## Matriz de integração atual
+
+| Bloco | Evidência em software | Físico na imagem leve |
 |---|---|---|
-| Kernel/boot ARMv6, systemd, Python e utilitários de rede | Base gerada; boot no HW não verificado | Confirmar boot e módulos |
-| Painel V2 PT/EN/ES | Painel e binário empacotados juntos no overlay ARMv6, verificados em SW | Validar rotas no sistema inicializado, incluindo assistente e páginas auxiliares |
-| 2pnyd/Go/API e persistência | ARMv6 compilado e empacotado; serviço ainda desativado no boot | Integrar dependências do serviço, persistência e validar API/estado real |
-| MMDVMHost + modem e RF | Não integrado | Compilar compatível e preservar DMR/D-Star/YSF |
-| DMR, D-Star, YSF, P25, NXDN, POCSAG | Não integrados | Gateways reais; ativação sob demanda, sem alegar RF PASS |
-| Wi-Fi/AP/STA/Ethernet/mDNS, backup de 2 redes | Pacotes Linux presentes; managers PU2PNY ainda ausentes | Testar rollback e handoff |
-| Nextion/ON7LDS, OLED, LCD/TFT | Não integrado | Preservar driver único, sem flash |
-| APRS/DPRS, Direct/P2P e Histórico | Fontes/rotas existentes; serviços não integrados | Recursos de backend, testes, estado não fictício |
-| Helix | Não integrado | OFF por padrão; AMBE apenas com backend licenciado validado |
-| Atualização, backup, recuperação, segurança | Não integrados | Gates de backup/rollback e dados sensíveis |
+| Placa e imagem | Pi Zero W ARMv6, FAT de boot e ext4 verificados no CI | Confirmar início do sistema e alimentação |
+| Wi-Fi | Firmware BCM43430/NVRAM e NetworkManager empacotados. A candidata acrescenta detecção cfg80211 e relatório na FAT | AP falhou em ef542d4. Retestar AP, cliente, duas redes e retorno automático ao AP |
+| Painel | 2pnyd, assistente, rotas e páginas do projeto empacotados; serviço habilitado | Validar assistente, painel no AP e na rede local, fluxos e idioma |
+| MMDVM, DMR, D‑STAR e YSF/C4FM | MMDVMHost e gateways ARMv6 empacotados; dependências dos gateways verificadas | Validar modem e funções conforme suporte real do hardware, simplex/duplex, RF→rede e rede→RF |
+| Áudio | Arquivos/rotinas herdados do TEST‑2. Timer de hora cheia é habilitado quando presente | Testar avisos de conexão, desconexão, troca de perfil e hora cheia por protocolo. Não presumir hora cheia em DMR/YSF |
+| OLED e Nextion | Pillow, SMBus, MMDVM-Display e NextionDriver ON7LDS incluídos; caminho exclusivo preservado | Verificar detecção, dados em standby/RX/TX e persistência. Não gravar HMI automaticamente |
+| CPU, temperatura e velocidade | Relatório registra temperatura e carga, sem polling permanente | Medir em repouso e durante RX/TX no Pi; sem prometer desempenho ainda |
+| Atualização e rollback | Pacotes OTA Debian bloqueados no Buildroot | Validação da OTA própria pendente |
 
 ## Regra para liberar release
 1. Jamais renomear o Buildroot mínimo como imagem V2 completa.
@@ -83,3 +82,10 @@ O mantenedor reportou ausência do AP após gravar as duas versões enviadas. A 
 A próxima candidata mantém os serviços de rede do TEST-2, reconhece interfaces pelo vínculo cfg80211 `phy80211` além da entrada legada, inclui o NVRAM genérico com os mesmos bytes da placa e carrega explicitamente `brcmfmac`. Cerca de 90 s após o boot, `PU2PNY-BOOT.TXT` na partição FAT registra estado do Wi-Fi, painel, temperatura e carga, sem senhas, SSIDs privados ou logs brutos. O timer existente da hora cheia é ligado se presente. O áudio por protocolo depende da lógica e dos arquivos de voz existentes.
 
 Pendentes em hardware: boot, AP PU2PNY-V2, Wi-Fi cliente e retorno ao AP, acesso ao painel, RF DMR/D-STAR/YSF, funções MMDVM suportadas pelo modem, avisos de conexão/desconexão/troca de perfil, hora cheia, OLED e Nextion ON7LDS, carga e temperatura. A presença do código no cartão não comprova operação. OTA própria segue pendente.
+
+### Candidata de recuperação do AP para teste físico
+
+- Commit da imagem `88b93d41f867f42053caae957706c2c66b89ff76`, sobre a imagem Buildroot `ef542d4`. O CI recompôs o cartão a partir do artefato verificado, aplicou a correção à partição do sistema e comparou o hash da partição de boot antes e depois.
+- CI `46515937573` PASS. FAT, ext4, configuração de Wi‑Fi, sintaxe dos scripts, integridade do XZ e limite de tamanho conferidos. Tamanho `65007852` bytes, SHA‑256 `4d2b90ce139fa547b8aae2dbf97817ed67e4490dd03884a8d51b66d98d4b6a29`.
+- [Download da candidata](https://github.com/PU2PNY/PU2PNY-V2/actions/runs/46515937573/artifacts/15425816692). Extraia o ZIP externo e grave o `.img.xz`. Esta candidata é para teste, com Wi-Fi e demais itens físicos pendentes.
+- Após ligar, espere dois minutos. Se a rede PU2PNY-V2 não aparecer, desligue a placa antes de retirar o cartão e verifique `PU2PNY-BOOT.TXT` na partição de boot. O arquivo distingue uma falha observada no Wi-Fi de um sistema cuja inicialização não está confirmada.
