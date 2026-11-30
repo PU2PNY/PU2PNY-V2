@@ -28,6 +28,13 @@ def stage(root):
                 if name == "2pny-network-core" and updated == source:
                     raise ValueError("Review Wi-Fi discovery in 2pny-network-core")
                 path.write_text(updated)
+    wifi_apply = root / "usr/local/sbin/2pny-wifi-apply"
+    if wifi_apply.is_file():
+        source = wifi_apply.read_text()
+        source = source.replace('AP_CANDIDATES = ("PU2PNY-OS",', 'AP_CANDIDATES = ("PU2PNY-V2", "PU2PNY-OS",', 1)
+        compile(source, str(wifi_apply), "exec")
+        wifi_apply.write_text(source)
+
     firmware = root / "usr/lib/firmware/brcm"
     model_nvram = firmware / "brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"
     shutil.copyfile(model_nvram, firmware / "brcmfmac43430-sdio.txt")
