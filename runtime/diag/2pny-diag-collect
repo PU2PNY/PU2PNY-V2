@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""PU2PNY-V2 — coletor de diagnóstico completo (um tiro, só leitura).
+
+Gera um .txt com o estado do hotspot para o operador enviar ao desenvolvedor:
+sistema, CPU, temperatura, memória, disco, versão, serviços, rede (Wi-Fi/cabo),
+RF/protocolo (sanitizado), display/telas/layout, logs de erro, demoras e OTA.
+
+Princípios:
+- SÓ LEITURA: não altera nada no sistema.
+- Descobre os caminhos sozinho; o que não existir vira "não encontrado"
+  (nunca chuta valor — valor sem fonte = não verificado).
+- SANITIZA segredos: senha/token/apikey/secret/passcode/password viram ***.
+- stdlib apenas, leve, um tiro só (sem polling).
+
+Uso: 2pny-diag-collect [--out CAMINHO.txt]
+Sem --out: grava em /tmp/pu2pny-diagnostico-<UTC>.txt e imprime o caminho.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+LOG_TAIL = 80
+ERR_TAIL = 150
+SECRET_RE = re.compile(
+    r"(?i)(pass(word|wd)?|senha|token|secret|api[_-]?key|passcode|hotspotpassword)\s*[:=]\s*(.+)"
+)
+
+
+def redact(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        m = SECRET_RE.search(line)
+        if m and m.group(3).strip():
+            line = line[: m.start(3)] + "***REDACTED***"
+        out.append(line)
+    return "\n".join(out)
+
+
+def have(cmd: str) -> bool:
+    return shutil.which(cmd) is not None
+
+
+def run(argv, timeout=15) -> str:
+    try:
+        p = subprocess.run(argv, text=True, capture_output=True, timeout=timeout)
+        return (p.stdout or "") + (p.stderr or "")
+    except Exception as exc:  # noqa: BLE001
+        return f"(erro ao executar {argv[0]}: {exc})"
+
+
+def read(path, limit=20000) -> str | None:
+    try:
+        data = Path(path).read_text(errors="replace")
+        return data[:limit]
+    except Exception:
+        return None
+
+
+def first_existing(paths):
+    for p in paths:
+        if Path(p).exists():
+            return p
+    return None
+
+
+def glob_many(patterns):
+    found = []
+    for pat in patterns:
+        base, _, tail = pat.partition("*")
+        try:
+            for p in Path("/").glob(pat.lstrip("/")):
+                found.append(str(p))
+        except Exception:
+            pass
+    return sorted(set(found))
+
+
+OUT = []
+
+
+def section(title):
+    OUT.append("\n" + "=" * 70 + f"\n## {title}\n" + "=" * 70)
+
+
+def line(txt=""):
+    OUT.append(txt)
+
+
+def kv(label, value):
+    OUT.append(f"{label}: {value if value not in (None, '') else '— não encontrado'}")
+
+
+# ---------------------------------------------------------------- seções
+
+def sec_header():
+    section("PU2PNY-V2 DIAGNÓSTICO")
+    kv("Gerado (UTC)", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    kv("Gerado (local)", time.strftime("%Y-%m-%d %H:%M:%S %Z"))
+    kv("Hostname", run(["hostname"]).strip())
+    kv("Coletor", "2pny-diag-collect v1 (só leitura, sanitizado)")
+
+
+def sec_sistema():
+    section("SISTEMA / HARDWARE")
+    kv("Modelo", (read("/proc/device-tree/model") or "").strip("\x00").strip())
+    kv("Kernel", run(["uname", "-a"]).strip())
+    kv("Uptime", run(["uptime"]).strip())
+    la = read("/proc/loadavg")
+    kv("Load average", la.strip() if la else None)
+    # temperatura CPU
+    temp = None
+    for z in sorted(Path("/sys/class/thermal").glob("thermal_zone*/temp")) if Path("/sys/class/thermal").exists() else []:
+        v = read(str(z))
+        if v and v.strip().isdigit():
+            temp = f"{int(v.strip())/1000:.1f} °C ({z})"
+            break
+    kv("Temperatura CPU", temp)
+    if have("vcgencmd"):
+        kv("Throttling (vcgencmd)", run(["vcgencmd", "get_throttled"]).strip())
+        kv("Clock ARM (vcgencmd)", run(["vcgencmd", "measure_clock", "arm"]).strip())
+    section("MEMÓRIA / DISCO")
+    line(run(["free", "-h"]).strip() or "(free indisponível)")
+    line("")
+    line(run(["df", "-h", "/"]).strip() or "(df indisponível)")
+
+
+def sec_versao():
+    section("VERSÃO PU2PNY")
+    kv("/etc/2pny/version", (read("/etc/2pny/version") or "").strip())
+    for p in glob_many(["etc/2pny/*release*", "etc/pistar-release", "etc/2pny/*.json"])[:10]:
+        line(f"-- {p} --")
+        line(redact(read(p) or "(ilegível)"))
+
+
+def sec_servicos():
+    section("SERVIÇOS (systemd)")
+    if not have("systemctl"):
+        line("systemctl indisponível")
+        return
+    # descobre unidades relevantes em vez de assumir
+    units = set()
+    listing = run(["systemctl", "list-units", "--all", "--no-legend", "--plain"])
+    for ln in listing.splitlines():
+        name = ln.split()[0] if ln.split() else ""
+        if name.endswith(".service") and re.search(r"(?i)2pny|mmdvm|dmr|dstar|ysf|nxdn|p25|dapnet|nextion|display|hostapd|dnsmasq|wpa", name):
+            units.add(name)
+    for u in ("2pnyd.service", "2pny-display-core.service", "2pny-station.service"):
+        units.add(u)
+    for u in sorted(units):
+        active = run(["systemctl", "is-active", u]).strip()
+        enabled = run(["systemctl", "is-enabled", u]).strip()
+        kv(u, f"active={active} enabled={enabled}")
+
+
+def sec_rede():
+    section("REDE (Wi-Fi / Cabo)")
+    line(run(["ip", "-brief", "addr"]).strip() or run(["ip", "addr"]).strip() or "(ip indisponível)")
+    line("")
+    line("Rota padrão:")
+    line(run(["ip", "route"]).strip() or "(sem rota)")
+    line("")
+    # ethernet carrier
+    for nic in sorted(Path("/sys/class/net").glob("*")) if Path("/sys/class/net").exists() else []:
+        name = nic.name
+        if name == "lo":
+            continue
+        oper = (read(f"/sys/class/net/{name}/operstate") or "?").strip()
+        carrier = (read(f"/sys/class/net/{name}/carrier") or "?").strip()
+        kv(f"Interface {name}", f"operstate={oper} carrier={carrier}")
+    line("")
+    line("Wi-Fi:")
+    if have("iw"):
+        line(run(["iw", "dev"]).strip())
+        for dev in re.findall(r"Interface (\w+)", run(["iw", "dev"])):
+            line(redact(run(["iw", "dev", dev, "link"]).strip()))
+    elif have("nmcli"):
+        line(redact(run(["nmcli", "-f", "ACTIVE,SSID,SIGNAL,CHAN", "dev", "wifi"]).strip()))
+    elif have("wpa_cli"):
+        line(redact(run(["wpa_cli", "status"]).strip()))
+    else:
+        line("ferramentas Wi-Fi não encontradas (iw/nmcli/wpa_cli)")
+    line("")
+    line("Teste de internet (1 ping a 1.1.1.1):")
+    line(run(["ping", "-c", "1", "-W", "2", "1.1.1.1"], timeout=6).strip() or "(ping indisponível)")
+
+
+def sec_rf():
+    section("RF / PROTOCOLO (sanitizado)")
+    ini = first_existing([
+        "/var/lib/2pny/mmdvm/MMDVM-Host.ini", "/etc/MMDVM.ini", "/etc/mmdvmhost",
+        "/usr/local/etc/MMDVM.ini", "/etc/2pny/MMDVM.ini", "/etc/2pny/mmdvm.ini",
+    ]) or (glob_many(["var/lib/2pny/**/*MMDVM*.ini", "etc/**/MMDVM.ini", "usr/local/**/MMDVM.ini"])[:1] or [None])[0]
+    kv("MMDVM.ini", ini)
+    if ini:
+        txt = redact(read(ini) or "")
+        # mostra seções mais úteis
+        keep = re.findall(r"(?ms)^\[(General|Info|Modem|DMR|DMR Network|D-Star|System Fusion|Nextion|OLED)\].*?(?=^\[|\Z)", txt)
+        line(("\n".join(keep)[:6000]) or txt[:4000])
+    dg = first_existing(["/etc/DMRGateway.ini", "/usr/local/etc/DMRGateway.ini", "/etc/2pny/DMRGateway.ini"])
+    kv("DMRGateway.ini", dg)
+    if dg:
+        line(redact(read(dg) or "")[:4000])
+    line("")
+    line("OBS: BER/RSSI/TX/RX reais só aparecem nos logs abaixo durante atividade; "
+         "valores ausentes = não verificado.")
+
+
+def sec_display():
+    section("DISPLAY / TELAS / LAYOUT")
+    found = glob_many([
+        "var/lib/2pny/hardware-probe.json", "var/lib/2pny/display-settings.json",
+        "var/lib/2pny/oled.json", "run/2pny/display-status.json",
+        "etc/2pny/*display*", "usr/share/2pny/*display*", "etc/2pny/*nextion*",
+        "var/lib/2pny/*display*", "usr/local/etc/*nextion*",
+    ])
+    kv("Arquivos de display encontrados", ", ".join(found) or None)
+    for p in found[:8]:
+        line(f"-- {p} --")
+        line(redact(read(p) or "(ilegível)")[:2500])
+    kv("/dev/ttyNextionDriver", "presente" if Path("/dev/ttyNextionDriver").exists() else "ausente")
+    kv("/dev/ttyAMA0", "presente" if Path("/dev/ttyAMA0").exists() else "ausente")
+    kv("I2C (/dev/i2c-1)", "presente" if Path("/dev/i2c-1").exists() else "ausente")
+    if have("i2cdetect"):
+        line("i2cdetect -y 1:")
+        line(run(["i2cdetect", "-y", "1"]).strip())
+
+
+def sec_logs():
+    section("LOGS / ERROS / DEMORAS")
+    if have("journalctl"):
+        line(f"-- Erros recentes (journalctl -p err, últimas {ERR_TAIL}) --")
+        line(redact(run(["journalctl", "-p", "err", "-n", str(ERR_TAIL), "--no-pager"]).strip()))
+        line("")
+        line("-- Demoras (took_ms / PERF / profile) --")
+        line(redact(run(["bash", "-lc", f"journalctl -n 2000 --no-pager | grep -iE 'took_ms|PERF-|ativar perfil|profile' | tail -n 40"]).strip()))
+        line("")
+        line(f"-- Últimas {LOG_TAIL} linhas do 2pnyd --")
+        line(redact(run(["journalctl", "-u", "2pnyd.service", "-n", str(LOG_TAIL), "--no-pager"]).strip()))
+    else:
+        line("journalctl indisponível")
+    for lg in glob_many(["var/log/pi-star/*.log", "var/log/mmdvm*", "var/log/2pny/*.log"])[:5]:
+        line(f"-- {lg} (tail) --")
+        data = read(lg, limit=100000) or ""
+        line(redact("\n".join(data.splitlines()[-LOG_TAIL:])))
+
+
+def sec_ota():
+    section("OTA / ATUALIZAÇÕES")
+    mgr = first_existing([
+        "/usr/local/sbin/2pny-update-manager", "/usr/local/bin/2pny-update-manager",
+    ])
+    kv("update-manager", mgr)
+    if mgr:
+        line(run([sys.executable, mgr, "status"]).strip())
+    st = "/var/lib/2pny/update-transactions"
+    kv("Transações", st if Path(st).exists() else "nenhuma")
+
+
+def main() -> int:
+    out = None
+    args = sys.argv[1:]
+    if args and args[0] == "--out" and len(args) > 1:
+        out = args[1]
+    if out is None:
+        out = f"/tmp/pu2pny-diagnostico-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.txt"
+
+    for fn in (sec_header, sec_sistema, sec_versao, sec_servicos, sec_rede,
+               sec_rf, sec_display, sec_logs, sec_ota):
+        try:
+            fn()
+        except Exception as exc:  # noqa: BLE001
+            section(f"FALHA NA SEÇÃO {fn.__name__}")
+            line(f"(erro: {exc})")
+
+    text = "\n".join(OUT) + "\n"
+    try:
+        Path(out).write_text(text, encoding="utf-8")
+        wrote = out
+    except Exception as exc:  # noqa: BLE001
+        wrote = f"(não foi possível gravar em {out}: {exc})"
+    sys.stdout.write(text)
+    sys.stderr.write(f"\n>>> Diagnóstico salvo em: {wrote}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
