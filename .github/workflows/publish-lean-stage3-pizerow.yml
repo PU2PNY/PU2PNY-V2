@@ -1,0 +1,68 @@
+name: Publicar lean Stage3 Pi Zero W a partir de uma build existente
+on:
+  push:
+    branches: [ci/publish-lean-stage3-pizerow]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run id da build que gerou o artefato'
+        required: true
+        default: '47258880048'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: pu2pny-v2-lean-stage3-pizerow-publish
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baixar artefato da build (imagem já com as correções)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.inputs.run_id || '47258880048' }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n pu2pny-v2-lean-stage3-pizerow -D art
+          ls -la art
+      - name: Substituir a imagem na release existente (sem apagar a release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd art
+          xz -t pu2pny-v2-lean-stage3-pizerow.img.xz
+          sha256sum -c pu2pny-v2-lean-stage3-pizerow.img.xz.sha256
+          cat > NOTES.md <<'EOF'
+          # PU2PNY-V2 — Buildroot lean Stage 3 (Pi Zero W) — TEST (correções internet/relógio)
+
+          **Imagem de TESTE. HW=NOT_VERIFIED.** Só Raspberry Pi Zero W (ARMv6).
+
+          Esta versão corrige o que apareceu no teste do hardware:
+          - **"Internet desconectada" falso**: a verificação de internet agora funciona no
+            rádio único (TCP a 1.1.1.1/8.8.8.8, independente do relógio).
+          - **Relógio em 1970**: sincronização por NTP ao ter rota — conserta a data do
+            relatório e **destrava o OTA** (HTTPS exige data certa).
+
+          Já validado antes no HW: boot, AP, assistente enxuto (sem trava de MMDVM),
+          conexão Wi-Fi, painel. Pendente (por OTA/etapas): gateways DMR/YSF/D-Star, tela.
+          EOF
+          # Cria a release só se ainda não existir; não apaga nada.
+          gh release view pu2pny-v2-lean-stage3-pizerow -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create pu2pny-v2-lean-stage3-pizerow \
+                 -R "$GITHUB_REPOSITORY" --target build/v2-lean-stage3-pizerow --prerelease \
+                 --title 'PU2PNY-V2 lean Stage 3 (Pi Zero W) — TEST, correções internet/relógio' \
+                 --notes-file NOTES.md
+          # Substitui os arquivos no lugar (troca a imagem antiga pela corrigida).
+          gh release upload pu2pny-v2-lean-stage3-pizerow \
+            ./pu2pny-v2-lean-stage3-pizerow.img.xz ./pu2pny-v2-lean-stage3-pizerow.img.xz.sha256 ./BUILD-INFO.txt \
+            -R "$GITHUB_REPOSITORY" --clobber
+          # Atualiza título e notas (sem recriar).
+          gh release edit pu2pny-v2-lean-stage3-pizerow -R "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --title 'PU2PNY-V2 lean Stage 3 (Pi Zero W) — TEST, correções internet/relógio' \
+            --notes-file NOTES.md
+          gh release view pu2pny-v2-lean-stage3-pizerow -R "$GITHUB_REPOSITORY" --json tagName,assets
