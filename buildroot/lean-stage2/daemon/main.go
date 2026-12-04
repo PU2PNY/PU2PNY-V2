@@ -229,7 +229,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	switch in.Action {
 	case "full-report":
-		writeJSON(w, 200, map[string]any{"ok": true, "report": buildReport(), "generated": time.Now().UTC().Format(time.RFC3339)})
+		writeJSON(w, 200, map[string]any{"ok": true, "report": stampedReport(), "generated": time.Now().UTC().Format(time.RFC3339)})
 	case "reboot":
 		go func() { time.Sleep(600 * time.Millisecond); _, _ = run(5*time.Second, "reboot") }()
 		writeJSON(w, 200, map[string]any{"ok": true})
@@ -285,7 +285,8 @@ func main() {
 	mux.HandleFunc("/api/connectivity", connectivityHandler)
 	mux.HandleFunc("/api/contacts", contactsHandler)
 	mux.HandleFunc("/api/config", configHandler)
-	mux.HandleFunc("/api/update", updateHandler)
+	mux.HandleFunc("/api/update", otaUpdateHandler)
+	mux.HandleFunc("/api/diagnostics/download", diagDownloadHandler)
 	mux.HandleFunc("/api/wifi/scan", wifiScanHandler)
 	mux.HandleFunc("/api/network/connect", wifiConnectHandler)
 	mux.HandleFunc("/api/network/connect/status", wifiStatusHandler)

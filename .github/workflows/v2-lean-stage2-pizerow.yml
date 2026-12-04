@@ -1,0 +1,155 @@
+name: PU2PNY-V2 lean Stage 2 (Buildroot AP + panel daemon + OTA, Pi Zero W / ARMv6)
+on:
+  push:
+    branches: [build/v2-lean-stage2-pizerow]
+    paths:
+      - '.github/workflows/v2-lean-stage2-pizerow.yml'
+      - 'buildroot/lean-stage2/**'
+      - 'buildroot/lean-stage1/**'
+  workflow_dispatch:
+env:
+  SOURCE_COMMIT: ${{ github.sha }}
+  BR_VERSION: '2024.02.9'
+permissions:
+  contents: read
+concurrency:
+  group: pu2pny-v2-lean-stage2-pizerow
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - name: Unit/vet the lean daemon (OTA + stamped report) on the CI host
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage2/daemon
+          GO111MODULE=on go vet ./...
+      - name: Cross-compile the lean panel daemon (ARMv6, static)
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage2/daemon
+          GO111MODULE=on GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/buildroot/lean-stage2/rootfs-overlay/usr/local/bin/pu2pnyd-lean" .
+          chmod 0755 "$GITHUB_WORKSPACE/buildroot/lean-stage2/rootfs-overlay/usr/local/bin/pu2pnyd-lean"
+          file "$GITHUB_WORKSPACE/buildroot/lean-stage2/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eq 'ELF 32-bit.*ARM'
+          ! file "$GITHUB_WORKSPACE/buildroot/lean-stage2/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eqi 'aarch64|ARM64'
+      - name: Free disk space for Buildroot
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache || true
+          df -h /
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils
+      - name: Fetch Buildroot ${{ env.BR_VERSION }}
+        run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
+      - name: Configure (raspberrypi0w_defconfig + Stage-2 fragment + overlays)
+        run: |
+          set -euo pipefail
+          cd br
+          make raspberrypi0w_defconfig
+          cat "$GITHUB_WORKSPACE/buildroot/lean-stage2/stage2.fragment" >> .config
+          printf 'BR2_ROOTFS_OVERLAY="%s %s"\n' \
+            "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay" \
+            "$GITHUB_WORKSPACE/buildroot/lean-stage2/rootfs-overlay" >> .config
+          printf 'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%s"\n' "$GITHUB_WORKSPACE/buildroot/lean-stage1/busybox.fragment" >> .config
+          make olddefconfig
+          grep -E 'WPA_SUPPLICANT=|HOSTAPD=|DNSMASQ=|ROOTFS_OVERLAY=|GENERIC_HOSTNAME=' .config
+      - name: Build (toolchain + kernel + rootfs + image)
+        run: cd br && make -j"$(nproc)"
+      - name: Verify Stage-2 components in the rootfs (Pi Zero W)
+        run: |
+          set -euo pipefail
+          cd br; T=output/target; fail=0
+          check(){ if eval "$1"; then echo "PASS: $2"; else echo "FAIL: $2"; fail=1; fi; }
+          check 'f="$T/usr/local/bin/pu2pnyd-lean"; test -x "$f" && file "$f" | grep -Eq "ELF 32-bit.*ARM"' 'pu2pnyd-lean (ARM) present'
+          check 'test -e "$T/usr/sbin/wpa_supplicant"' 'wpa_supplicant present'
+          check 'test -x "$T/usr/local/sbin/pu2pny-ap"' 'pu2pny-ap helper'
+          check 'grep -q pu2pnyd-lean "$T/etc/init.d/S50pu2pnyap"' 'init starts the daemon'
+          check 'test -f "$T/usr/sbin/hostapd"' 'hostapd present'
+          check 'test -s "$T/lib/firmware/brcm/brcmfmac43430-sdio.bin"' 'PiZeroW 43430 wifi firmware (stage1 overlay)'
+          check 'ls "$T/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"' 'PiZeroW 43430 board txt'
+          check 'test -f "$T/www/index.html"' 'panel www present'
+          test "$fail" = 0
+      - name: Package image + SHA-256 + size
+        run: |
+          set -euo pipefail
+          cd br; IMG=output/images/sdcard.img; test -s "$IMG"
+          mkdir -p "$GITHUB_WORKSPACE/out"; cp "$IMG" "$GITHUB_WORKSPACE/out/pu2pny-v2-lean-stage2-pizerow.img"
+          cd "$GITHUB_WORKSPACE/out"
+          raw=$(stat -c%s pu2pny-v2-lean-stage2-pizerow.img)
+          xz -T0 -6 pu2pny-v2-lean-stage2-pizerow.img
+          sha256sum pu2pny-v2-lean-stage2-pizerow.img.xz > pu2pny-v2-lean-stage2-pizerow.img.xz.sha256
+          xzb=$(stat -c%s pu2pny-v2-lean-stage2-pizerow.img.xz)
+          cat > BUILD-INFO.txt <<EOF
+          build=PU2PNY-V2-LEAN-STAGE2
+          board=Raspberry Pi Zero W (ARMv6 / raspberrypi0w_defconfig)
+          buildroot=$BR_VERSION
+          classification=TEST_STAGE2_AP_PANEL_OTA_NOT_APPROVED
+          commit=$SOURCE_COMMIT
+          raw_img_bytes=$raw
+          xz_img_bytes=$xzb
+          adds=pu2pnyd-lean (telemetria AO VIVO + relatorio completo carimbado indicativo/nome/data) + OTA (/api/update) + WiFi wizard
+          ota_channel=lean-ota-pizerow
+          validation=SW/CI build + go vet + rootfs component check
+          hardware_validation=NOT_VERIFIED
+          EOF
+          cat pu2pny-v2-lean-stage2-pizerow.img.xz.sha256; echo "raw=$raw xz=$xzb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage2-pizerow
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage2-pizerow
+          path: artifacts
+      - name: Publish Stage-2 Pi Zero W prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          xz -t pu2pny-v2-lean-stage2-pizerow.img.xz
+          sha256sum -c pu2pny-v2-lean-stage2-pizerow.img.xz.sha256
+          cat > NOTES.md <<'EOF'
+          # PU2PNY-V2 — Buildroot lean **Stage 2** (Pi Zero W: AP + painel + OTA) — TEST
+
+          **Imagem de TESTE. Não aprovada. HW=NOT_VERIFIED.** Alvo: Raspberry Pi Zero W (ARMv6).
+          Base enxuta, **sem rádio** (MMDVM/gateways entram no Stage 3).
+
+          Novidades desta imagem:
+          - **Painel com dados AO VIVO** (telemetria, conectividade) servido pelo daemon pu2pnyd-lean.
+          - **OTA** em `/api/update`: baixa pacote assinado por SHA-256 do canal `lean-ota-pizerow`,
+            faz backup, aplica e reinicia. Rollback restaura o último backup. Daí em diante,
+            correções chegam **sem regravar cartão**.
+          - **Relatório completo** na Expert (`/api/system` ação full-report, download em
+            `/api/diagnostics/download`), **carimbado com indicativo + nome + data**, sanitizado
+            (senha/token/PSK saem como ***). É o .txt que o operador envia para gerar OTAs.
+          - Assistente de Wi-Fi (wpa_supplicant/iw), rádio único (AP<->cliente).
+
+          Aplicar/rollback/reboot do OTA e o handoff de Wi-Fi só se confirmam no hardware.
+          Tamanho e SHA-256 no BUILD-INFO.txt.
+          EOF
+          gh release create pu2pny-v2-lean-stage2-pizerow \
+            ./pu2pny-v2-lean-stage2-pizerow.img.xz ./pu2pny-v2-lean-stage2-pizerow.img.xz.sha256 ./BUILD-INFO.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease \
+            --title 'PU2PNY-V2 Buildroot lean Stage 2 (Pi Zero W: AP+painel+OTA) — TEST, não aprovado, HW não testado' \
+            --notes-file NOTES.md
+          gh release view pu2pny-v2-lean-stage2-pizerow --repo "$GITHUB_REPOSITORY" --json tagName,assets
