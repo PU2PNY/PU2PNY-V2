@@ -1,0 +1,170 @@
+name: PU2PNY-V2 lean Stage 3 (Buildroot AP + daemon + MMDVMHost + OTA, Pi Zero W / ARMv6)
+on:
+  push:
+    branches: [build/v2-lean-stage3-pizerow]
+    paths:
+      - '.github/workflows/v2-lean-stage3-pizerow.yml'
+      - 'buildroot/lean-stage3/**'
+      - 'buildroot/lean-stage1/**'
+      - 'buildroot/external-stage3/**'
+  workflow_dispatch:
+env:
+  SOURCE_COMMIT: ${{ github.sha }}
+  BR_VERSION: '2024.11.3'
+permissions:
+  contents: read
+concurrency:
+  group: pu2pny-v2-lean-stage3-pizerow
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - name: Vet + unit-test the lean daemon (OTA + stamped report)
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage3/daemon
+          GO111MODULE=on go vet ./...
+          GO111MODULE=on go test ./...
+      - name: Cross-compile the lean panel daemon (ARMv6, static)
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage3/daemon
+          GO111MODULE=on GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" .
+          chmod 0755 "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean"
+          file "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eq 'ELF 32-bit.*ARM'
+          ! file "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eqi 'aarch64|ARM64'
+      - name: Free disk space for Buildroot
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache || true
+          df -h /
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils
+      - name: Fetch Buildroot ${{ env.BR_VERSION }}
+        run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
+      - name: Configure (raspberrypi0w + external MMDVMHost + Stage-3 fragment + overlays + UART)
+        run: |
+          set -euo pipefail
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-stage3" raspberrypi0w_defconfig
+          # config.txt do Pi Zero W + enable_uart, lido do arquivo REAL que o defconfig usa
+          # (sem chutar caminho); fallback para o config.txt do pacote rpi-firmware.
+          base_cfg=$(sed -n 's/^BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="\(.*\)"/\1/p' .config)
+          if [ -z "$base_cfg" ] || [ ! -f "$base_cfg" ]; then base_cfg=package/rpi-firmware/config.txt; fi
+          echo "config.txt base: $base_cfg"
+          cp "$base_cfg" "$GITHUB_WORKSPACE/stage3_config.txt"
+          printf '\n# PU2PNY-V2 Stage3: enable PL011 UART for the MMDVM modem on /dev/serial0\nenable_uart=1\n' >> "$GITHUB_WORKSPACE/stage3_config.txt"
+          cat "$GITHUB_WORKSPACE/buildroot/lean-stage3/stage3.fragment" >> .config
+          printf 'BR2_ROOTFS_OVERLAY="%s %s"\n' "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay" "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay" >> .config
+          printf 'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%s"\n' "$GITHUB_WORKSPACE/buildroot/lean-stage1/busybox.fragment" >> .config
+          printf 'BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="%s"\n' "$GITHUB_WORKSPACE/stage3_config.txt" >> .config
+          make olddefconfig
+          grep -E 'PU2PNY_MMDVM_HOST=|MOSQUITTO=|INSTALL_LIBSTDCPP=|WPA_SUPPLICANT=|GETTY_PORT=' .config || true
+      - name: Build (toolchain + C++ + kernel + MMDVMHost + rootfs + image)
+        run: cd br && make -j"$(nproc)"
+      - name: Verify Stage-3 components in the rootfs (Pi Zero W)
+        run: |
+          set -euo pipefail
+          cd br; T=output/target; fail=0
+          check(){ if eval "$1"; then echo "PASS: $2"; else echo "FAIL: $2"; fail=1; fi; }
+          check 'f="$T/usr/local/bin/pu2pnyd-lean"; test -x "$f" && file "$f" | grep -Eq "ELF 32-bit.*ARM"' 'pu2pnyd-lean (ARM)'
+          check 'f="$T/usr/local/bin/MMDVM-Host"; test -x "$f" && file "$f" | grep -Eq "ELF 32-bit.*ARM"' 'MMDVM-Host (ARM)'
+          check '! file "$T/usr/local/bin/MMDVM-Host" | grep -Eqi "aarch64|ARM64"' 'MMDVM-Host is 32-bit ARM'
+          check 'test -e "$T/usr/sbin/mosquitto" -o -e "$T/usr/bin/mosquitto"' 'mosquitto broker'
+          check 'test -x "$T/usr/local/sbin/pu2pny-radio"' 'pu2pny-radio helper'
+          check 'test -x "$T/usr/local/sbin/pu2pny-ap"' 'pu2pny-ap helper'
+          check 'test -e "$T/usr/sbin/wpa_supplicant"' 'wpa_supplicant (WiFi wizard)'
+          check 'grep -q pu2pny-radio "$T/etc/init.d/S50pu2pnyap"' 'init starts the radio'
+          check 'test -s "$T/lib/firmware/brcm/brcmfmac43430-sdio.bin"' 'PiZeroW 43430 wifi firmware'
+          check 'ls "$T/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"' 'PiZeroW 43430 board txt'
+          check 'test -f "$T/www/index.html"' 'panel www'
+          check 'test -s "$T/www/wizard.html"' 'first-boot wizard (language + Wi-Fi, SEM trava de MMDVM)'
+          check 'grep -rq "enable_uart=1" output/images/ 2>/dev/null' 'config.txt enable_uart'
+          test "$fail" = 0
+      - name: Package image + SHA-256 + size
+        run: |
+          set -euo pipefail
+          cd br; IMG=output/images/sdcard.img; test -s "$IMG"
+          mkdir -p "$GITHUB_WORKSPACE/out"; cp "$IMG" "$GITHUB_WORKSPACE/out/pu2pny-v2-lean-stage3-pizerow.img"
+          cd "$GITHUB_WORKSPACE/out"
+          raw=$(stat -c%s pu2pny-v2-lean-stage3-pizerow.img)
+          xz -T0 -6 pu2pny-v2-lean-stage3-pizerow.img
+          sha256sum pu2pny-v2-lean-stage3-pizerow.img.xz > pu2pny-v2-lean-stage3-pizerow.img.xz.sha256
+          xzb=$(stat -c%s pu2pny-v2-lean-stage3-pizerow.img.xz)
+          cat > BUILD-INFO.txt <<EOF
+          build=PU2PNY-V2-LEAN-STAGE3
+          board=Raspberry Pi Zero W (ARMv6 / raspberrypi0w_defconfig)
+          buildroot=$BR_VERSION
+          classification=TEST_STAGE3_RF_FOUNDATION_PLUS_OTA_NOT_APPROVED
+          commit=$SOURCE_COMMIT
+          raw_img_bytes=$raw
+          xz_img_bytes=$xzb
+          adds=assistente de primeiro acesso SEM trava de MMDVM (idioma/Wi-Fi) + MMDVM-Host (g4klx) + mosquitto + perfil de identidade/protocolo + OTA (/api/update) + relatorio completo carimbado (indicativo/nome/data, sanitizado) + UART /dev/serial0
+          ota_channel=lean-ota-pizerow
+          pending=gateways(DMR/YSF/DStar), display Nextion/OLED, validacao HW
+          hardware_validation=NOT_VERIFIED
+          EOF
+          cat pu2pny-v2-lean-stage3-pizerow.img.xz.sha256; echo "raw=$raw xz=$xzb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage3-pizerow
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage3-pizerow
+          path: artifacts
+      - name: Publish Stage-3 Pi Zero W prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          xz -t pu2pny-v2-lean-stage3-pizerow.img.xz
+          sha256sum -c pu2pny-v2-lean-stage3-pizerow.img.xz.sha256
+          cat > NOTES.md <<'EOF'
+          # PU2PNY-V2 — Buildroot lean **Stage 3** (Pi Zero W: primeiro acesso + MMDVMHost + OTA) — TEST
+
+          **Imagem de TESTE. Não aprovada. HW=NOT_VERIFIED.** Alvo: Raspberry Pi Zero W (ARMv6).
+
+          Corrige o travamento do Stage 1: o assistente de primeiro acesso aqui é o **enxuto
+          (idioma → Wi‑Fi → pronto), SEM exigir MMDVM confirmado** — não dá mais o loop
+          "MMDVM não confirmada". Inclui o **MMDVM-Host** (caminho do rádio) e UART em /dev/serial0.
+
+          Novidades:
+          - **OTA** em `/api/update` (canal `lean-ota-pizerow`): baixa pacote assinado por SHA‑256,
+            backup, aplica e reinicia; rollback restaura o último backup. Correções sem regravar cartão.
+          - **Relatório completo** na Expert (`/api/system` full-report, download em
+            `/api/diagnostics/download`) **carimbado com indicativo + nome + data**, sanitizado.
+            É o .txt que cada usuário envia para gerar OTAs.
+          - Assistente Wi‑Fi (wpa_supplicant/iw), rádio único (AP<->cliente).
+
+          Pendente (vem por OTA/etapas): gateways DMR/YSF/D‑Star, display Nextion/OLED.
+          Aplicar/rollback/reboot do OTA, UART/rádio e Wi‑Fi só se confirmam no hardware.
+          Tamanho e SHA‑256 no BUILD-INFO.txt.
+          EOF
+          gh release create pu2pny-v2-lean-stage3-pizerow \
+            ./pu2pny-v2-lean-stage3-pizerow.img.xz ./pu2pny-v2-lean-stage3-pizerow.img.xz.sha256 ./BUILD-INFO.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease \
+            --title 'PU2PNY-V2 Buildroot lean Stage 3 (Pi Zero W: 1o acesso+MMDVMHost+OTA) — TEST, HW não testado' \
+            --notes-file NOTES.md
+          gh release view pu2pny-v2-lean-stage3-pizerow --repo "$GITHUB_REPOSITORY" --json tagName,assets
