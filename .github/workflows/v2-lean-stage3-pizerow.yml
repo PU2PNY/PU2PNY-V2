@@ -162,6 +162,7 @@ jobs:
           Aplicar/rollback/reboot do OTA, UART/rádio e Wi‑Fi só se confirmam no hardware.
           Tamanho e SHA‑256 no BUILD-INFO.txt.
           EOF
+          gh release delete pu2pny-v2-lean-stage3-pizerow --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create pu2pny-v2-lean-stage3-pizerow \
             ./pu2pny-v2-lean-stage3-pizerow.img.xz ./pu2pny-v2-lean-stage3-pizerow.img.xz.sha256 ./BUILD-INFO.txt \
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease \
