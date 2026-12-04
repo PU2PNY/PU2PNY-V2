@@ -110,12 +110,7 @@ func connectivityV3() map[string]any {
 	} else if strings.Contains(firstLine(runOut("iw dev wlan0 link")), "Connected to") {
 		client = "wlan0"
 	}
-	online := false
-	if di != "" && di != apIface {
-		if _, err := run(2*time.Second, "sh", "-c", "ping -c1 -W1 1.1.1.1 >/dev/null 2>&1"); err == nil {
-			online = true
-		}
-	}
+	online := internetUp()
 	c := map[string]any{
 		"default_interface":  di,
 		"client_interface":   client,

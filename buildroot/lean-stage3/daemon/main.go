@@ -181,14 +181,41 @@ func defaultIface() string {
 	return ""
 }
 
-func connectivity() map[string]any {
-	di := defaultIface()
-	online := false
-	if di != "" && di != apIface {
-		if _, err := run(2*time.Second, "sh", "-c", "ping -c1 -W1 1.1.1.1 >/dev/null 2>&1"); err == nil {
-			online = true
+// internetUp: clock-independent reachability check (TCP to a public anycast
+// DNS on :53). Works on single-radio where the client iface IS the AP iface
+// name (wlan0) — we only require a default route, never that di != apIface.
+func internetUp() bool {
+	if defaultIface() == "" {
+		return false
+	}
+	for _, addr := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
+		if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
+			conn.Close()
+			return true
 		}
 	}
+	return false
+}
+
+// syncClock: the lean image has no RTC, so the clock boots at 1970. That breaks
+// the report timestamp AND OTA (HTTPS cert validation). Once a default route
+// exists, set the clock via NTP (by IP, so no DNS dependency) until it's sane.
+func syncClock() {
+	for i := 0; i < 240; i++ {
+		if time.Now().Year() >= 2024 {
+			return
+		}
+		if defaultIface() != "" {
+			_, _ = run(25*time.Second, "ntpd", "-nq",
+				"-p", "216.239.35.0", "-p", "216.239.35.4", "-p", "162.159.200.1")
+		}
+		time.Sleep(15 * time.Second)
+	}
+}
+
+func connectivity() map[string]any {
+	di := defaultIface()
+	online := internetUp()
 	c := map[string]any{"default_interface": di, "internet": online}
 	// client-mode wifi signal, if associated (not while we host the AP)
 	if link, err := run(2*time.Second, "iw", "dev", apIface, "link"); err == nil && strings.Contains(link, "Connected to") {
@@ -336,6 +363,7 @@ func captiveHandler(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	go sampleCPU()
+	go syncClock()
 	go manageEthernet()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
