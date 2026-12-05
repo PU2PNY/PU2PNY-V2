@@ -10,6 +10,7 @@ package main
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -174,6 +176,73 @@ func httpGet(ctx context.Context, url string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
+// otaFile = um arquivo do payload a aplicar.
+type otaFile struct {
+	target string
+	data   []byte
+	mode   os.FileMode
+}
+
+// Estado do atualizador em duas fases, exposto ao painel (system.html lê updater{...}).
+var (
+	otaMu      sync.Mutex
+	otaStateS  = "idle"
+	otaMsgS    = ""
+	otaProg    = -1.0  // -1 = sem barra de progresso
+	otaBusy    bool    // uma operação por vez
+	otaStaged  []byte  // bundle já baixado e verificado, pronto para instalar
+	otaStagedV string  // versão do bundle staged
+	otaStagedH string  // sha-256 do bundle staged
+)
+
+func setOta(state, msg string, prog float64) {
+	otaMu.Lock()
+	otaStateS, otaMsgS, otaProg = state, msg, prog
+	otaMu.Unlock()
+}
+
+func clearBusy() { otaMu.Lock(); otaBusy = false; otaMu.Unlock() }
+
+// httpGetProgress baixa reportando o percentual via onProg (quando há Content-Length).
+func httpGetProgress(ctx context.Context, url string, limit int64, onProg func(float64)) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d em %s", resp.StatusCode, url)
+	}
+	total := resp.ContentLength
+	var buf bytes.Buffer
+	chunk := make([]byte, 64<<10)
+	var read int64
+	for {
+		n, rerr := resp.Body.Read(chunk)
+		if n > 0 {
+			read += int64(n)
+			if read > limit {
+				return nil, fmt.Errorf("pacote maior que o limite")
+			}
+			buf.Write(chunk[:n])
+			if onProg != nil && total > 0 {
+				onProg(float64(read) / float64(total) * 100)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return nil, rerr
+		}
+	}
+	return buf.Bytes(), nil
+}
+
 func fetchManifest(ctx context.Context) (*otaManifest, error) {
 	b, err := httpGet(ctx, otaManifestURL, 1<<20)
 	if err != nil {
@@ -214,57 +283,48 @@ func otaAllowed(target string) bool {
 	return false
 }
 
-// applyPackage: baixa, confere SHA-256, faz backup e aplica. NÃO reinicia (o
-// chamador decide). Retorna o diretório de backup criado.
-func applyPackage(ctx context.Context, m *otaManifest) (string, error) {
-	raw, err := httpGet(ctx, m.Package, 64<<20)
-	if err != nil {
-		return "", err
-	}
+// unpackVerified confere o SHA-256 do bundle e extrai os arquivos de payload/.
+func unpackVerified(raw []byte, sha string) ([]otaFile, error) {
 	sum := sha256.Sum256(raw)
-	if hex.EncodeToString(sum[:]) != strings.ToLower(m.Sha256) {
-		return "", fmt.Errorf("SHA-256 do pacote não confere")
+	if hex.EncodeToString(sum[:]) != strings.ToLower(sha) {
+		return nil, fmt.Errorf("SHA-256 do pacote não confere")
 	}
-	// lê manifest.json + payload/ do tar.gz
-	type pf struct {
-		target string
-		data   []byte
-		mode   os.FileMode
-	}
-	var files []pf
-	gz, err := gzip.NewReader(strings.NewReader(string(raw)))
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	tr := tar.NewReader(gz)
+	var files []otaFile
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		if h.Typeflag != tar.TypeReg {
-			continue
-		}
-		if !strings.HasPrefix(h.Name, "payload/") {
+		if h.Typeflag != tar.TypeReg || !strings.HasPrefix(h.Name, "payload/") {
 			continue
 		}
 		target := "/" + strings.TrimPrefix(h.Name, "payload/")
 		if !otaAllowed(target) {
-			return "", fmt.Errorf("alvo fora da allowlist: %s", target)
+			return nil, fmt.Errorf("alvo fora da allowlist: %s", target)
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, 64<<20))
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		files = append(files, pf{target: target, data: data, mode: os.FileMode(h.Mode) & 0o777})
+		files = append(files, otaFile{target: target, data: data, mode: os.FileMode(h.Mode) & 0o777})
 	}
 	if len(files) == 0 {
-		return "", fmt.Errorf("pacote sem payload")
+		return nil, fmt.Errorf("pacote sem payload")
 	}
-	// backup dos arquivos que existem hoje
+	return files, nil
+}
+
+// backupAndApply faz backup dos arquivos atuais, aplica os novos de forma atômica
+// e, se a aplicação falhar no meio, restaura o backup recém-criado (auto-rollback).
+func backupAndApply(files []otaFile, version string) (string, error) {
 	ts := time.Now().UTC().Format("20060102T150405Z")
 	bdir := filepath.Join(otaBackupDir, ts)
 	if err := os.MkdirAll(bdir, 0o700); err != nil {
@@ -279,26 +339,46 @@ func applyPackage(ctx context.Context, m *otaManifest) (string, error) {
 			}
 		}
 	}
-	// aplica de forma atômica (tmp + rename no mesmo diretório)
-	for _, f := range files {
-		if f.mode == 0 {
-			f.mode = 0o644
+	apply := func() error {
+		for _, f := range files {
+			mode := f.mode
+			if mode == 0 {
+				mode = 0o644
+			}
+			if err := os.MkdirAll(filepath.Dir(f.target), 0o755); err != nil {
+				return err
+			}
+			tmp := f.target + ".pny-ota.tmp"
+			if err := os.WriteFile(tmp, f.data, mode); err != nil {
+				return err
+			}
+			if err := os.Rename(tmp, f.target); err != nil {
+				_ = os.Remove(tmp)
+				return err
+			}
 		}
-		if err := os.MkdirAll(filepath.Dir(f.target), 0o755); err != nil {
-			return "", err
-		}
-		tmp := f.target + ".pny-ota.tmp"
-		if err := os.WriteFile(tmp, f.data, f.mode); err != nil {
-			return "", err
-		}
-		if err := os.Rename(tmp, f.target); err != nil {
-			_ = os.Remove(tmp)
-			return "", err
-		}
+		return nil
+	}
+	if err := apply(); err != nil {
+		_ = restoreBackup(filepath.Base(bdir)) // reverte o que já foi aplicado
+		return "", fmt.Errorf("instalação falhou e foi revertida: %w", err)
 	}
 	_ = os.MkdirAll(filepath.Dir(otaVersionFile), 0o755)
-	_ = os.WriteFile(otaVersionFile, []byte(m.Version+"\n"), 0o644)
+	_ = os.WriteFile(otaVersionFile, []byte(version+"\n"), 0o644)
 	return bdir, nil
+}
+
+// applyPackage (uma fase): baixa, verifica, faz backup e aplica. NÃO reinicia.
+func applyPackage(ctx context.Context, m *otaManifest) (string, error) {
+	raw, err := httpGet(ctx, m.Package, 64<<20)
+	if err != nil {
+		return "", err
+	}
+	files, err := unpackVerified(raw, m.Sha256)
+	if err != nil {
+		return "", err
+	}
+	return backupAndApply(files, m.Version)
 }
 
 func restoreBackup(name string) error {
@@ -343,18 +423,39 @@ func scheduleReboot() {
 }
 
 func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
 	defer cancel()
 
 	if r.Method == http.MethodGet {
-		resp := map[string]any{"current": currentVersion(), "backups": listBackups(), "channel": "lean-ota-pizerow"}
+		otaMu.Lock()
+		st, msg, prog := otaStateS, otaMsgS, otaProg
+		stagedV, hasStaged := otaStagedV, otaStaged != nil
+		otaMu.Unlock()
+		cur := currentVersion()
+		up := map[string]any{"state": st, "message": msg, "backups": listBackups()}
+		if prog >= 0 {
+			up["progress_percent"] = prog
+		}
+		if hasStaged {
+			up["staged"] = map[string]any{"verified": true, "version": stagedV}
+		}
+		resp := map[string]any{"current": cur, "channel": "lean-ota-pizerow", "updater": up}
 		if m, err := fetchManifest(ctx); err == nil {
 			resp["latest"] = m.Version
-			resp["available"] = m.Version != currentVersion()
+			resp["available"] = m.Version != cur
 			resp["notes"] = m.Notes
+			resp["releases"] = []map[string]any{{
+				"version":       m.Version,
+				"notes":         m.Notes,
+				"installable":   true,
+				"url":           "https://github.com/PU2PNY/PU2PNY-V2/releases/tag/lean-ota-pizerow",
+				"bundle_url":    m.Package,
+				"bundle_sha256": m.Sha256,
+			}}
 		} else {
-			resp["latest"] = currentVersion()
+			resp["latest"] = cur
 			resp["available"] = false
+			resp["releases"] = []any{}
 			resp["check_error"] = err.Error()
 		}
 		writeJSON(w, 200, resp)
@@ -365,10 +466,18 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Action string `json:"action"`
-		Backup string `json:"backup"`
+		Action  string `json:"action"`
+		URL     string `json:"url"`
+		Sha256  string `json:"sha256"`
+		Version string `json:"version"`
+		Backup  string `json:"backup"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
+
+	otaMu.Lock()
+	busy := otaBusy
+	otaMu.Unlock()
+
 	switch in.Action {
 	case "check":
 		m, err := fetchManifest(ctx)
@@ -377,7 +486,96 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "current": currentVersion(), "latest": m.Version, "available": m.Version != currentVersion(), "notes": m.Notes})
-	case "install":
+
+	case "download": // fase 1: baixa em segundo plano e verifica (não aplica nada)
+		if busy {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "operação em andamento"})
+			return
+		}
+		url, sha, ver := strings.TrimSpace(in.URL), strings.ToLower(strings.TrimSpace(in.Sha256)), in.Version
+		if url == "" || len(sha) != 64 {
+			m, err := fetchManifest(ctx)
+			if err != nil {
+				writeJSON(w, 200, map[string]any{"ok": false, "error": "sem pacote para baixar: " + err.Error()})
+				return
+			}
+			url, sha, ver = m.Package, strings.ToLower(m.Sha256), m.Version
+		}
+		otaMu.Lock()
+		otaBusy = true
+		otaStaged, otaStagedV, otaStagedH = nil, "", ""
+		otaMu.Unlock()
+		setOta("downloading", "Baixando atualização...", 0)
+		go func() {
+			bg, bgCancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer bgCancel()
+			raw, err := httpGetProgress(bg, url, 64<<20, func(p float64) { setOta("downloading", "Baixando atualização...", p) })
+			if err != nil {
+				setOta("error", "Falha no download: "+err.Error(), -1)
+				clearBusy()
+				return
+			}
+			sum := sha256.Sum256(raw)
+			if hex.EncodeToString(sum[:]) != sha {
+				setOta("error", "SHA-256 não confere; download descartado.", -1)
+				clearBusy()
+				return
+			}
+			otaMu.Lock()
+			otaStaged, otaStagedV, otaStagedH = raw, ver, sha
+			otaMu.Unlock()
+			setOta("downloaded", "Download concluído e verificado (SHA-256).", 100)
+			clearBusy()
+		}()
+		writeJSON(w, 200, map[string]any{"ok": true, "state": "downloading"})
+
+	case "install-staged": // fase 2: aplica o que já foi baixado (com auto-rollback)
+		if busy {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "operação em andamento"})
+			return
+		}
+		otaMu.Lock()
+		raw, ver, sha := otaStaged, otaStagedV, otaStagedH
+		otaMu.Unlock()
+		if raw == nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "nenhum pacote baixado para instalar"})
+			return
+		}
+		if in.Version != "" && in.Version != ver {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "versão baixada diferente da pedida"})
+			return
+		}
+		otaMu.Lock()
+		otaBusy = true
+		otaMu.Unlock()
+		setOta("installing", "Criando ponto de retorno e aplicando...", -1)
+		go func() {
+			files, err := unpackVerified(raw, sha)
+			if err != nil {
+				setOta("error", "Pacote inválido: "+err.Error(), -1)
+				clearBusy()
+				return
+			}
+			bdir, err := backupAndApply(files, ver)
+			if err != nil {
+				setOta("rolled_back", err.Error(), -1) // backupAndApply já restaurou
+				clearBusy()
+				return
+			}
+			otaMu.Lock()
+			otaStaged = nil
+			otaMu.Unlock()
+			setOta("done", "Instalado "+ver+" (backup "+filepath.Base(bdir)+"). Reiniciando...", 100)
+			clearBusy()
+			scheduleReboot()
+		}()
+		writeJSON(w, 200, map[string]any{"ok": true, "state": "installing"})
+
+	case "install": // uma fase: baixa e aplica direto (fallback por API)
+		if busy {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "operação em andamento"})
+			return
+		}
 		m, err := fetchManifest(ctx)
 		if err != nil {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": "sem atualização: " + err.Error()})
@@ -385,20 +583,25 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		bdir, err := applyPackage(ctx, m)
 		if err != nil {
+			setOta("rolled_back", err.Error(), -1)
 			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		setOta("done", "Instalado "+m.Version+". Reiniciando...", 100)
 		writeJSON(w, 200, map[string]any{"ok": true, "installed": m.Version, "backup": filepath.Base(bdir), "rebooting": true})
 		scheduleReboot()
+
 	case "rollback":
 		if err := restoreBackup(in.Backup); err != nil {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		setOta("rolled_back", "Ponto de retorno restaurado. Reiniciando...", -1)
 		writeJSON(w, 200, map[string]any{"ok": true, "rebooting": true})
 		scheduleReboot()
+
 	default:
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação inválida (use check/install/rollback)"})
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação inválida (use check/download/install-staged/rollback)"})
 	}
 }
 

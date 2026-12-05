@@ -41,6 +41,12 @@ jobs:
           chmod 0755 "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean"
           file "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eq 'ELF 32-bit.*ARM'
           ! file "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eqi 'aarch64|ARM64'
+      - name: Gravar versão na imagem (/etc/pu2pny/version = short SHA; casa com o canal OTA)
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay/etc/pu2pny"
+          git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD > "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay/etc/pu2pny/version"
+          echo "versao baked: $(cat "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay/etc/pu2pny/version")"
       - name: Free disk space for Buildroot
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache || true

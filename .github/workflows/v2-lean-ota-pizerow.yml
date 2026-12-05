@@ -1,0 +1,76 @@
+name: Publicar pacote OTA lean (Pi Zero W)
+# Pipeline LEVE de OTA: compila o daemon ARMv6, monta o pacote de software e
+# publica no release rolante `lean-ota-pizerow`. NÃO rebuilda a imagem (~70 min).
+# O hotspot lê o manifest.json deste release, baixa, confere SHA-256, aplica e
+# reinicia; em falha, restaura o backup (auto-rollback no daemon).
+on:
+  push:
+    branches: [build/v2-lean-stage3-pizerow, ota/lean-pizerow]
+    paths:
+      - 'buildroot/lean-stage1/rootfs-overlay/www/**'
+      - 'buildroot/lean-stage3/rootfs-overlay/www/**'
+      - 'buildroot/lean-stage1/rootfs-overlay/usr/local/**'
+      - 'buildroot/lean-stage3/rootfs-overlay/usr/local/**'
+      - 'buildroot/lean-stage1/rootfs-overlay/etc/init.d/**'
+      - 'buildroot/lean-stage3/rootfs-overlay/etc/init.d/**'
+      - 'buildroot/lean-stage1/rootfs-overlay/etc/pu2pny/**'
+      - 'buildroot/lean-stage3/rootfs-overlay/etc/pu2pny/**'
+      - 'buildroot/lean-stage3/daemon/**'
+      - 'ci/build-lean-ota-package.py'
+      - '.github/workflows/v2-lean-ota-pizerow.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: pu2pny-v2-lean-ota-pizerow
+  cancel-in-progress: true
+jobs:
+  ota:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - name: Vet + testes do daemon
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage3/daemon
+          GO111MODULE=on go vet ./...
+          GO111MODULE=on go test ./...
+      - name: Compilar daemon ARMv6 (entra no pacote)
+        run: |
+          set -euo pipefail
+          cd buildroot/lean-stage3/daemon
+          GO111MODULE=on GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 \
+            go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" .
+          chmod 0755 "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean"
+          file "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" | grep -Eq 'ELF 32-bit.*ARM'
+      - name: Montar pacote OTA
+        id: pack
+        run: |
+          set -euo pipefail
+          VER="$(git rev-parse --short HEAD)"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          python3 ci/build-lean-ota-package.py --version "$VER" --out out \
+            --notes "Atualizacao de software PU2PNY-V2 lean ($VER)."
+          ls -la out
+          echo "--- manifest ---"; cat out/manifest.json
+          # confere SHA-256 do pacote antes de publicar
+          python3 -I -c "import hashlib,json,sys; d=json.load(open('out/manifest.json')); h=hashlib.sha256(open('out/pu2pny-lean-update.tar.gz','rb').read()).hexdigest(); sys.exit(0 if h==d['sha256'] else 1)"
+      - name: Publicar no canal lean-ota-pizerow (substitui os assets no lugar)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          gh release view lean-ota-pizerow -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create lean-ota-pizerow -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$GITHUB_SHA" \
+                 --title 'PU2PNY-V2 — canal OTA lean (Pi Zero W)' \
+                 --notes 'Canal rolante de atualizacao por OTA. O hotspot le o manifest.json deste release.'
+          gh release upload lean-ota-pizerow manifest.json pu2pny-lean-update.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          gh release view lean-ota-pizerow -R "$GITHUB_REPOSITORY" --json tagName,assets
