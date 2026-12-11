@@ -1,6 +1,6 @@
 # PU2PNY-V2 — integração completa e limite de 80 MB
 
-**Situação em 30/11/2026:** integração para teste no Pi Zero W. O AP falhou no teste físico da imagem anterior. Validação de hardware da nova candidata pendente.
+**Situação em 30/11/2026:** integração para teste no Pi Zero W. O AP falhou no teste físico da imagem anterior. Boot e AP da candidata de recuperação confirmados no Pi Zero W Rev 1.1 em 11/12/2026. Portal automático, Wi-Fi cliente e RF pendentes.
 
 ## Baselines e evidência verificadas
 - Repositório: `PU2PNY/PU2PNY-V2`.
@@ -89,3 +89,10 @@ Pendentes em hardware: boot, AP PU2PNY-V2, Wi-Fi cliente e retorno ao AP, acesso
 - CI `46515937573` PASS. FAT, ext4, configuração de Wi‑Fi, sintaxe dos scripts, integridade do XZ e limite de tamanho conferidos. Tamanho `65007852` bytes, SHA‑256 `4d2b90ce139fa547b8aae2dbf97817ed67e4490dd03884a8d51b66d98d4b6a29`.
 - [Download da candidata](https://github.com/PU2PNY/PU2PNY-V2/actions/runs/46515937573/artifacts/15425816692). Extraia o ZIP externo e grave o `.img.xz`. Esta candidata é para teste, com Wi-Fi e demais itens físicos pendentes.
 - Após ligar, espere dois minutos. Se a rede PU2PNY-V2 não aparecer, desligue a placa antes de retirar o cartão e verifique `PU2PNY-BOOT.TXT` na partição de boot. O arquivo distingue uma falha observada no Wi-Fi de um sistema cuja inicialização não está confirmada.
+
+### Retorno de bancada — 11/12/2026
+
+- **Boot, AP e acesso local confirmados** pelo mantenedor no Raspberry Pi Zero W Rev 1.1 com a candidata `88b93d4`. O assistente abriu manualmente e a navegação pareceu rápida. O relato não inclui cronometragem.
+- **Primeiro acesso incompleto**. O portal não abriu automaticamente e o Wi-Fi doméstico não pôde ser salvo. A página mostrou busca em andamento e indicou “AP desligado” durante o teste por AP. O acesso manual por `http://pu2pny-v2.local/` ainda precisa ser verificado no AP e na rede doméstica.
+- **RF pendente**. O assistente identificou a placa, mas não confirmou o modem. O bloqueio da ativação DMR impediu TX e a captura mostrou o mesmo aviso repetido. Salvar a configuração local e ativar RF devem ser etapas separadas.
+- [Issue #1 com critérios de reteste](https://github.com/PU2PNY/PU2PNY-V2/issues/1).
