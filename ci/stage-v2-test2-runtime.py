@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Copy approved TEST-2 runtime from its read-only root filesystem."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 RUNTIME = (
     "usr/local/sbin/2pny-*", "usr/local/sbin/pu2pny-capability-scan",
@@ -87,6 +89,25 @@ def copy_runtime(baseline, target):
             dest = target / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
+    # The first boot must offer an actual offline catalog, beyond built-in seeds.
+    catalog = target / "usr/local/sbin/2pny-server-catalog"
+    probe = """import json, runpy, sys
+from pathlib import Path
+catalog, hosts, protocol = sys.argv[1:]
+module = runpy.run_path(catalog)
+module['main'].__globals__['BASE'] = Path(hosts)
+sys.argv = [catalog, protocol]
+module['main']()
+"""
+    for protocol, seed_count in (("DMR", 2), ("DSTAR", 1), ("YSF", 1)):
+        output = subprocess.check_output(
+            [sys.executable, "-c", probe, str(catalog),
+             str(target / "var/lib/2pny/hosts"), protocol],
+            text=True,
+        )
+        if json.loads(output)["total"] <= seed_count:
+            raise ValueError(f"Missing offline server catalog for {protocol}")
+
     for name in GATEWAYS:
         source = baseline / "usr/local/bin" / name
         if source.is_symlink() or not source.is_file():
