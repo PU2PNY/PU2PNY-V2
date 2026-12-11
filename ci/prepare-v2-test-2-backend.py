@@ -30,6 +30,12 @@ case = (
 )
 source = source.replace(anchor, case + anchor, 1)
 if sys.argv[3:] == ["--buildroot"]:
+    # Match the board-level discovery used by the Zero W recovery scripts.
+    for iface in ("name", "d"):
+        legacy = f'fileExists(filepath.Join("/sys/class/net", {iface}, "wireless"))'
+        modern = f'fileExists(filepath.Join("/sys/class/net", {iface}, "phy80211"))'
+        assert source.count(legacy) == 1, f"review Wi-Fi detection for {iface}"
+        source = source.replace(legacy, f"({modern} || {legacy})", 1)
     update_handler = "func updateStatusHandler("
     assert source.count(update_handler) == 1, 'review the inherited update handler'
     source = source.replace(update_handler, "func legacyUpdateStatusHandler(", 1)
