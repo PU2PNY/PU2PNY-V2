@@ -145,7 +145,7 @@ func findIWBinary() string {
 	return "iw"
 }
 
-func directWiFiLink(wifis []string) (string, string, int, string, int) {
+func directWiFiLink(wifis []string) (string, string, int, string, float64) {
 	savedSSID := ""
 	if b, err := os.ReadFile("/var/lib/2pny/wifi-direct.ssid"); err == nil {
 		savedSSID = strings.TrimSpace(string(b))
@@ -161,7 +161,7 @@ func directWiFiLink(wifis []string) (string, string, int, string, int) {
 			continue
 		}
 		ssid := ""
-		rssi := 0
+		rssi := 0.0
 		for _, line := range strings.Split(text, "\n") {
 			t := strings.TrimSpace(line)
 			if strings.HasPrefix(t, "SSID:") {
@@ -169,7 +169,7 @@ func directWiFiLink(wifis []string) (string, string, int, string, int) {
 			} else if strings.HasPrefix(t, "signal:") {
 				fields := strings.Fields(t)
 				if len(fields) >= 2 {
-					if v, err := strconv.Atoi(fields[1]); err == nil {
+					if v, err := strconv.ParseFloat(fields[1], 64); err == nil {
 						rssi = v
 					}
 				}
@@ -183,7 +183,7 @@ func directWiFiLink(wifis []string) (string, string, int, string, int) {
 		}
 		sig := 75
 		if rssi < 0 {
-			sig = 2 * (rssi + 100)
+			sig = 2 * (int(rssi) + 100)
 			if sig < 0 {
 				sig = 0
 			}
@@ -207,14 +207,14 @@ func directWiFiLink(wifis []string) (string, string, int, string, int) {
 				if len(fields) >= 2 && fields[1] == "00000000" {
 					for _, iface := range wifis {
 						if fields[0] == iface {
-							return iface, savedSSID, 75, "Bom", -62
+							return iface, savedSSID, 75, "Bom", -62.0
 						}
 					}
 				}
 			}
 		}
 	}
-	return "", "", 0, "", 0
+	return "", "", 0, "", 0.0
 }
 
 
