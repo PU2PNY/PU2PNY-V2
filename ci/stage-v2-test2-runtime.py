@@ -202,6 +202,9 @@ html[data-theme=light] .result.success {color:#07543a}
         raise ValueError("Review hostapd PID handling")
     script = script.replace(pid,
         pid + '  printf "%s\\n" "$HOSTAPD_PID" >"$RUN/hostapd.pid"\n', 1)
+    old_wlist = '    test -d "$p/wireless" || continue'
+    if script.count(old_wlist) == 1:
+        script = script.replace(old_wlist, '    test -d "$p/phy80211" || test -d "$p/wireless" || continue', 1)
     old_active = """active_wifi(){
   nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$2=="wifi" && $3=="connected"{print $1;exit}'
 }"""
@@ -221,6 +224,8 @@ html[data-theme=light] .result.success {color:#07543a}
         raise ValueError("Review saved Wi-Fi boot loading")
     script = script.replace(connection, r"""DIRECT_CONF="$STATE/wifi-direct.conf"
 if test -r "$DIRECT_CONF"; then
+  WIFI_BOOT_OK=0
+  systemctl stop wpa_supplicant.service >/dev/null 2>&1 || true
   SAVED_SSID="$(cat "$STATE/wifi-direct.ssid" 2>/dev/null | head -1 || true)"
   SAVED_IF="$(wifi_list | head -1)"
   test -n "$SAVED_IF" || SAVED_IF=wlan0
@@ -285,7 +290,7 @@ DHCEOF
       log "direct wpa_supplicant connected on $SAVED_IF ip=$WIFI_IP"
     fi
   fi
-  if test "$WIFI_BOOT_OK" != 1; then
+  if test "${WIFI_BOOT_OK:-0}" != 1; then
     pkill -f "wpa_supplicant.*$SAVED_IF" >/dev/null 2>&1 || true
     rm -f "/run/wpa_supplicant/$SAVED_IF" "$STATE/ap-disabled" "$STATE/ap-auto-disabled"
     if test "$WPA_LINK" = 1; then
