@@ -23,6 +23,46 @@ kernel="$(journalctl -k -b -n 350 -q --no-pager -o cat 2>/dev/null || true)"
     printf 'network_core=%s\n' "$(state 2pny-network-core.service)"
     printf 'NetworkManager=%s\n' "$(state NetworkManager.service)"
     printf 'panel=%s\n' "$(state 2pnyd.service)"
+    printf 'mdns=%s\n' "$(state avahi-daemon.service)"
+    printf 'mmdvm_host=%s\n' "$(state 2pny-mmdvmhost.service)"
+    for gateway in dmrgateway dstargateway ysfgateway; do
+        printf '%s=%s\n' "$gateway" "$(state "2pny-$gateway.service")"
+    done
+    if ip -4 route show default 2>/dev/null | grep -q '^default '; then
+        printf 'default_ipv4_route=present\n'
+    else
+        printf 'default_ipv4_route=absent\n'
+    fi
+    python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+state = Path("/var/lib/2pny")
+
+def read_status(name):
+    try:
+        data = json.loads((state / name).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+print("wifi_profile=" + ("present" if (state / "wifi-direct.conf").is_file() else "absent"))
+connection = read_status("network-connect.json").get("state")
+allowed = ("idle", "saving", "restarting", "associating", "associated",
+           "ipv4", "route", "dns", "connected", "error", "recovery_ap")
+print("wifi_state=" + (connection if connection in allowed else "unknown"))
+
+modem = read_status("hardware-probe.json").get("mmdvm")
+confirmed = isinstance(modem, dict) and modem.get("detected") is True
+print("mmdvm_confirmed=" + ("yes" if confirmed else "no"))
+
+try:
+    phase = Path("/run/2pny/wifi-boot-stage").read_text().strip()
+except OSError:
+    phase = ""
+if phase in ("starting", "supplicant_failed", "authentication_failed", "dhcp_failed", "ipv4_ready"):
+    print("wifi_boot_stage=" + phase)
+PYTHON
     test ! -d /sys/module/brcmfmac || printf 'brcmfmac_module=present\n'
     printf 'wifi_driver_mentioned='; kernel_state 'brcmfmac'
     printf 'wifi_firmware_load_error='; kernel_state 'brcmfmac.*(fail|error)|[Ff]ailed.*brcmfmac'

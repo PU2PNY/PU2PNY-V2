@@ -170,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R6'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R7'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -244,6 +244,7 @@ if test -r "$DIRECT_CONF"; then
   DHCP_PID=""
   WPA_LINK=0
   WPA_STARTED=0
+  printf "%s\n" starting >"$RUN/wifi-boot-stage"
   rm -f "$WPA_PIDFILE"
   if test -n "$SAVED_IF" && wpa_supplicant -B -P "$WPA_PIDFILE" -i "$SAVED_IF" \
       -c "$DIRECT_CONF" -D nl80211 >"$RUN/wpa-boot.log" 2>&1; then
@@ -291,6 +292,7 @@ DHCEOF
     done
     if has_global_v4 "$SAVED_IF"; then
       WIFI_BOOT_OK=1
+      printf "%s\n" ipv4_ready >"$RUN/wifi-boot-stage"
       touch "$STATE/ap-disabled"
       rm -f "$STATE/ap-auto-disabled" "$STATE/wifi-pending"
       WIFI_IP="$(ip -4 -o addr show dev "$SAVED_IF" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
@@ -308,10 +310,13 @@ DHCEOF
     rm -f "$WPA_PIDFILE"
     rm -f "/run/wpa_supplicant/$SAVED_IF" "$STATE/ap-disabled" "$STATE/ap-auto-disabled"
     if test "$WPA_LINK" = 1; then
+      printf "%s\n" dhcp_failed >"$RUN/wifi-boot-stage"
       write_connect_state recovery_ap "Associou ao Wi-Fi, mas o roteador não entregou IP via DHCP. Reconecte ao AP." "$SAVED_SSID"
     elif test "$WPA_STARTED" != 1; then
+      printf "%s\n" supplicant_failed >"$RUN/wifi-boot-stage"
       write_connect_state recovery_ap "O serviço Wi-Fi não conseguiu iniciar a interface cliente. Reconecte ao AP para diagnóstico." "$SAVED_SSID"
     else
+      printf "%s\n" authentication_failed >"$RUN/wifi-boot-stage"
       write_connect_state recovery_ap "Não foi possível autenticar no Wi-Fi salvo. Confira a senha e se a rede é 2.4 GHz." "$SAVED_SSID"
     fi
     log "direct wpa_supplicant failed (WPA_LINK=$WPA_LINK); falling back to AP"
@@ -369,6 +374,10 @@ if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
     utility.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).resolve().parents[1] / "runtime/v2/zero-w/timeout", utility)
     utility.chmod(0o755)
+
+    report = target / "usr/local/sbin/2pny-zero-w-boot-report"
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "runtime/v2/zero-w/2pny-zero-w-boot-report", report)
+    report.chmod(0o755)
 
     restore = target / "etc/systemd/system/2pny-operational-restore.service"
     unit = restore.read_text()

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/pbkdf2"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -42,20 +45,35 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 	}()
 }
 
-func quoteWPA(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return `"` + s + `"`
+func wifiPSK(ssid, password string) (string, error) {
+	if len(password) == 64 {
+		if _, err := hex.DecodeString(password); err == nil {
+			return strings.ToLower(password), nil
+		}
+	}
+	if len(password) < 8 || len(password) > 63 {
+		return "", fmt.Errorf("Use uma senha WPA/WPA2 de 8 a 63 caracteres ou uma chave de 64 dígitos hexadecimais.")
+	}
+	key, err := pbkdf2.Key(sha1.New, password, []byte(ssid), 4096, 32)
+	if err != nil {
+		return "", fmt.Errorf("Não foi possível preparar a chave Wi-Fi.")
+	}
+	return hex.EncodeToString(key), nil
 }
 
 // Write a direct wpa_supplicant config under /var/lib/2pny/wifi-direct.conf
 // so boot connects directly via wpa_supplicant + udhcpc without NetworkManager races.
 func saveBootWiFiProfile(ssid, password string, hidden bool) error {
-	if ssid == "" {
-		return fmt.Errorf("Informe o nome da rede Wi-Fi (SSID).")
+	if ssid == "" || len(ssid) > 32 || strings.ContainsAny(ssid, "\r\n\x00") {
+		return fmt.Errorf("Informe um nome de rede Wi-Fi válido, de até 32 bytes.")
 	}
-	if password != "" && (len(password) < 8 || len(password) > 64) {
-		return fmt.Errorf("A senha WPA/WPA2 deve ter entre 8 e 63 caracteres.")
+	psk := ""
+	if password != "" {
+		var err error
+		psk, err = wifiPSK(ssid, password)
+		if err != nil {
+			return err
+		}
 	}
 
 	country := "BR"
@@ -68,10 +86,10 @@ func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 
 	var b strings.Builder
 	b.WriteString("ctrl_interface=/run/wpa_supplicant\n")
-	b.WriteString("update_config=1\n")
+	b.WriteString("update_config=0\n")
 	b.WriteString("country=" + country + "\n\n")
 	b.WriteString("network={\n")
-	b.WriteString("\tssid=" + quoteWPA(ssid) + "\n")
+	b.WriteString("\tssid=" + hex.EncodeToString([]byte(ssid)) + "\n")
 	if hidden {
 		b.WriteString("\tscan_ssid=1\n")
 	} else {
@@ -81,7 +99,7 @@ func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 		b.WriteString("\tkey_mgmt=NONE\n")
 	} else {
 		b.WriteString("\tkey_mgmt=WPA-PSK\n")
-		b.WriteString("\tpsk=" + quoteWPA(password) + "\n")
+		b.WriteString("\tpsk=" + psk + "\n")
 	}
 	b.WriteString("}\n")
 

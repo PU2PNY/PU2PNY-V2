@@ -30,3 +30,16 @@ func TestWriteBootWiFiProfile(t *testing.T) {
 		t.Fatalf("temporary keyfiles were left behind: %v, %v", entries, err)
 	}
 }
+
+func TestWiFiPSK(t *testing.T) {
+	const expected = "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e"
+	for _, input := range []string{"password", expected} {
+		got, err := wifiPSK("IEEE", input)
+		if err != nil || got != expected {
+			t.Fatalf("Wi-Fi key test vector: %q, %v", got, err)
+		}
+	}
+	if _, err := wifiPSK("IEEE", "curta"); err == nil {
+		t.Fatal("accepted invalid passphrase")
+	}
+}
