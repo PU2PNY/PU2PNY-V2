@@ -170,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R3'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R4'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -219,7 +219,15 @@ if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
     if script.count(activation) != 1:
         raise ValueError("Review saved Wi-Fi activation timeout")
     script = script.replace(activation,
-        'OUT="$(timeout -k 2 38 /usr/bin/nmcli --wait 32 connection up PU2PNY-WIFI ifname "$SAVED_IF" 2>&1)"', 1)
+        'iw dev "$SAVED_IF" set power_save off >/dev/null 2>&1 || true\n    OUT="$(timeout -k 2 38 /usr/bin/nmcli --wait 32 connection up PU2PNY-WIFI ifname "$SAVED_IF" 2>&1)"', 1)
+    sae_flip = '      2:wpa-psk) nmcli connection modify PU2PNY-WIFI 802-11-wireless-security.key-mgmt sae >/dev/null 2>&1 || true ;;'
+    if sae_flip in script:
+        script = script.replace(sae_flip,
+            '      2:wpa-psk) iw dev "$SAVED_IF" set power_save off >/dev/null 2>&1 || true ;;', 1)
+    strip_114 = "  sed -i '/^dhcp-option-force=114,/d' \"$RUN/dnsmasq-ap.conf\" 2>/dev/null || true"
+    if strip_114 in script:
+        script = script.replace(strip_114,
+            '  # Mantem dhcp-option-force=114 (RFC 8910) para abertura automatica do portal cativo', 1)
     probe = 'if test "$RC" = 0 && wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then'
     if script.count(probe) != 1:
         raise ValueError("Review saved Wi-Fi association verification")
