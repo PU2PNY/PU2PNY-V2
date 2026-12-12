@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -42,8 +41,14 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 	}()
 }
 
-// Generate the persistent keyfile without asking the running NetworkManager
-// to configure the radio while hostapd still owns it.
+func quoteWPA(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return `"` + s + `"`
+}
+
+// Write a direct wpa_supplicant config under /var/lib/2pny/wifi-direct.conf
+// so boot connects directly via wpa_supplicant + udhcpc without NetworkManager races.
 func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 	if ssid == "" {
 		return fmt.Errorf("Informe o nome da rede Wi-Fi (SSID).")
@@ -52,56 +57,60 @@ func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 		return fmt.Errorf("A senha WPA/WPA2 deve ter entre 8 e 63 caracteres.")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	args := []string{
-		"--offline", "connection", "add",
-		"type", "wifi",
-		"con-name", "PU2PNY-WIFI",
-		"ifname", "wlan0",
-		"ssid", ssid,
-		"connection.autoconnect", "yes",
-		"connection.autoconnect-priority", "200",
-		"connection.autoconnect-retries", "0",
-		"802-11-wireless.powersave", "2",
-		"ipv4.method", "auto",
-		"ipv6.method", "auto",
+	country := "BR"
+	if raw, err := os.ReadFile("/var/lib/2pny/wifi-country"); err == nil {
+		c := strings.TrimSpace(strings.ToUpper(string(raw)))
+		if len(c) == 2 {
+			country = c
+		}
 	}
+
+	var b strings.Builder
+	b.WriteString("ctrl_interface=/run/wpa_supplicant\n")
+	b.WriteString("update_config=1\n")
+	b.WriteString("country=" + country + "\n\n")
+	b.WriteString("network={\n")
+	b.WriteString("\tssid=" + quoteWPA(ssid) + "\n")
 	if hidden {
-		args = append(args, "802-11-wireless.hidden", "yes")
+		b.WriteString("\tscan_ssid=1\n")
+	} else {
+		b.WriteString("\tscan_ssid=0\n")
 	}
-	if password != "" {
-		args = append(args,
-			"802-11-wireless-security.key-mgmt", "wpa-psk",
-			"802-11-wireless-security.psk", password,
-		)
+	if password == "" {
+		b.WriteString("\tkey_mgmt=NONE\n")
+	} else {
+		b.WriteString("\tkey_mgmt=WPA-PSK\n")
+		b.WriteString("\tpsk=" + quoteWPA(password) + "\n")
 	}
-	profile, err := exec.CommandContext(ctx, "/usr/bin/nmcli", args...).Output()
-	if err != nil || len(profile) == 0 {
-		return fmt.Errorf("Não foi possível preparar o perfil Wi-Fi. Verifique o tipo de segurança e os dados da rede.")
+	b.WriteString("}\n")
+
+	if err := writeAtomicFile("/var/lib/2pny", "wifi-direct.conf", []byte(b.String()), 0600); err != nil {
+		return fmt.Errorf("O hotspot não conseguiu gravar a configuração Wi-Fi no cartão.")
 	}
-	if err := writeBootWiFiProfile("/etc/NetworkManager/system-connections", profile); err != nil {
-		return fmt.Errorf("O hotspot não conseguiu gravar o perfil Wi-Fi no cartão. O AP será mantido.")
+	if err := writeAtomicFile("/var/lib/2pny", "wifi-direct.ssid", []byte(ssid+"\n"), 0644); err != nil {
+		return fmt.Errorf("O hotspot não conseguiu gravar o nome da rede Wi-Fi no cartão.")
 	}
+	// Remove stale NetworkManager profile so NM never competes with wpa_supplicant on wlan0.
+	_ = os.Remove("/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection")
 	return nil
 }
 
-func writeBootWiFiProfile(dir string, profile []byte) error {
+func writeAtomicFile(dir, filename string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".pu2pny-wifi-*")
+	file, err := os.CreateTemp(dir, ".pu2pny-tmp-*")
 	if err != nil {
 		return err
 	}
 	name := file.Name()
 	defer os.Remove(name)
 
-	if err := file.Chmod(0600); err != nil {
+	if err := file.Chmod(perm); err != nil {
 		_ = file.Close()
 		return err
 	}
-	if _, err := file.Write(profile); err != nil {
+	if _, err := file.Write(data); err != nil {
 		_ = file.Close()
 		return err
 	}
@@ -112,7 +121,7 @@ func writeBootWiFiProfile(dir string, profile []byte) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	target := filepath.Join(dir, "PU2PNY-WIFI.nmconnection")
+	target := filepath.Join(dir, filename)
 	if err := os.Rename(name, target); err != nil {
 		return err
 	}
@@ -137,5 +146,5 @@ func setupReadyHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func setupHasInternet(c ConnectivityStatus) bool {
-	return c.Internet && c.DefaultInterface != "" && (c.WiFi || c.Ethernet)
+	return c.Internet && c.DefaultInterface != ""
 }
