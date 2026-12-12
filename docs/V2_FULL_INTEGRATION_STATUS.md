@@ -1,6 +1,6 @@
 # PU2PNY-V2 — integração completa e limite de 80 MB
 
-**Situação em 30/11/2026:** integração para teste no Pi Zero W. O AP falhou no teste físico da imagem anterior. Boot e AP da candidata de recuperação confirmados no Pi Zero W Rev 1.1 em 11/12/2026. Portal automático, Wi-Fi cliente e RF pendentes.
+**Situação em 12/12/2026:** candidata Wi‑Fi R2 disponível para o Pi Zero W. O AP e a busca de redes foram observados na R1, mas a gravação do Wi‑Fi falhou. A R2 passou em software e aguarda teste físico de conexão, recuperação do AP e rádio.
 
 ## Baselines e evidência verificadas
 - Repositório: `PU2PNY/PU2PNY-V2`.
@@ -96,3 +96,18 @@ Pendentes em hardware: boot, AP PU2PNY-V2, Wi-Fi cliente e retorno ao AP, acesso
 - **Primeiro acesso incompleto**. O portal não abriu automaticamente e o Wi-Fi doméstico não pôde ser salvo. A página mostrou busca em andamento e indicou “AP desligado” durante o teste por AP. O acesso manual por `http://pu2pny-v2.local/` ainda precisa ser verificado no AP e na rede doméstica.
 - **RF pendente**. O assistente identificou a placa, mas não confirmou o modem. O bloqueio da ativação DMR impediu TX e a captura mostrou o mesmo aviso repetido. Salvar a configuração local e ativar RF devem ser etapas separadas.
 - [Issue #1 com critérios de reteste](https://github.com/PU2PNY/PU2PNY-V2/issues/1).
+
+### Retorno de bancada — Wi‑Fi R1 — 12/12/2026
+
+- **HW PASS parcial:** o Pi Zero W abriu o assistente. A busca listou sete redes e permitiu selecionar a rede doméstica. O botão **Salvar Wi‑Fi e reiniciar** mostrou o aviso e o progresso.
+- **HW FAIL:** a gravação retornou “Não foi possível salvar a rede Wi-Fi”. O hotspot permaneceu no AP e não apareceu no roteador. Após reiniciar manualmente, o AP reapareceu, mas o operador não conseguiu reconectar. `pu2pny-v2.local` retornou `ERR_NAME_NOT_RESOLVED`. Sem associação e IP confirmados na LAN, o erro de nome não isola a causa.
+- **UI:** no modo claro, avisos azuis e erros vermelhos ficaram pouco legíveis. A indicação “AP desligado” apareceu durante o acesso pelo AP. A primeira candidata tinha iniciado e aberto o painel local em bancada; este resultado não comprova o funcionamento da R1 ou R2.
+
+### Candidata Wi‑Fi R2 — 12/12/2026
+
+- Revisão [`909c4a1`](https://github.com/PU2PNY/PU2PNY-V2/commit/909c4a126dac4a81502070dc7df2792aa0861069), branch `build/v2-zero-w-wifi-restart`. A partir do artefato de integração `9ec4600`, a R2 gera o perfil de rede com `nmcli --offline`, grava o arquivo com permissão `0600` e reinicia após a gravação. A alteração evita depender de uma alteração de perfil no NetworkManager ativo enquanto o AP está em uso. A causa exata da falha da R1 não foi reproduzida em bancada de desenvolvimento.
+- Cadastra o PID real do hostapd para o estado e controle do AP. Ajusta contraste no modo claro e separa as mensagens de falha ao preparar o perfil e ao escrever no cartão. Mantém o botão **Salvar Wi‑Fi e reiniciar** e o retorno ao AP de recuperação quando a associação falha.
+- **SW PASS:** testes Go, geração de perfil com o `nmcli` da imagem em ARMv6 emulado, compilação ARMv6, integridade de ext4 e XZ, partição de boot preservada e imagem comprimida abaixo de 80.000.000 bytes. O ZIP publicado tem 72.350.977 bytes. [GitHub Actions](https://github.com/PU2PNY/PU2PNY-V2/actions/runs/48918516074).
+- **Download:** [baixar Wi‑Fi R2](https://github.com/PU2PNY/PU2PNY-V2/actions/runs/48918516074/artifacts/16592286634). O ZIP contém `PU2PNY-V2-Zero-W-WiFi-R2.img.xz` e o SHA-256. A gravação apaga o cartão escolhido. No primeiro acesso, conecte-se ao AP `PU2PNY-V2`, abra `http://10.43.0.1/` e confira a identificação **V2 · Wi-Fi R2**.
+- **HW PENDENTE:** confirmar AP/DHCP, busca, persistência da rede, aviso e reinício, associação com IPv4 no roteador, retomada automática e manual em `http://pu2pny-v2.local/`, recuperação após senha inválida e restauração do último protocolo ativo. Se o nome local falhar com DHCP confirmado, testar o IP informado no roteador. O domínio `pu2pny-v2.com.br` não foi resolvido na verificação e não é endereço ativo desta imagem.
+- **Escopo:** a R2 continua uma candidata para Pi Zero W. Modem, TX/RX, Nextion/OLED, catálogos DMR/D‑STAR/YSF no assistente, OTA, módulos e compatibilidade com outras placas seguem com as validações próprias em aberto. A R2 não habilita OTA. [Issue #1](https://github.com/PU2PNY/PU2PNY-V2/issues/1) · [Issue #2](https://github.com/PU2PNY/PU2PNY-V2/issues/2).
