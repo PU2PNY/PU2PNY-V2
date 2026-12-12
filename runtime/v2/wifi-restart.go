@@ -136,62 +136,86 @@ func writeBootWiFiProfile(dir string, profile []byte) error {
 	return writeAtomicFile(dir, "PU2PNY-WIFI.nmconnection", profile, 0600)
 }
 
-func directWiFiLink(wifis []string) (string, string, int, string, float64) {
-	candidates := wifis
-	if len(candidates) == 0 {
-		candidates = []string{"wlan0"}
+func findIWBinary() string {
+	for _, p := range []string{"/usr/sbin/iw", "/sbin/iw", "/usr/bin/iw", "/bin/iw"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
 	}
-	for _, iface := range candidates {
-		out, err := exec.Command("iw", "dev", iface, "link").Output()
+	return "iw"
+
+func directWiFiLink(wifis []string) (string, string, int, string, int) {
+	savedSSID := ""
+	if b, err := os.ReadFile("/var/lib/2pny/wifi-direct.ssid"); err == nil {
+		savedSSID = strings.TrimSpace(string(b))
+	}
+	iwBin := findIWBinary()
+	for _, iface := range wifis {
+		out, err := exec.Command(iwBin, "dev", iface, "link").Output()
 		if err != nil {
 			continue
 		}
 		text := string(out)
-		if !strings.Contains(text, "Connected to ") {
+		if strings.Contains(text, "Not connected.") {
 			continue
 		}
-		var ssid string
-		var rssi float64
+		ssid := ""
+		rssi := 0
 		for _, line := range strings.Split(text, "\n") {
 			t := strings.TrimSpace(line)
 			if strings.HasPrefix(t, "SSID:") {
 				ssid = strings.TrimSpace(strings.TrimPrefix(t, "SSID:"))
 			} else if strings.HasPrefix(t, "signal:") {
-				fields := strings.Fields(strings.TrimPrefix(t, "signal:"))
-				if len(fields) > 0 {
-					if v, err := strconv.ParseFloat(fields[0], 64); err == nil {
+				fields := strings.Fields(t)
+				if len(fields) >= 2 {
+					if v, err := strconv.Atoi(fields[1]); err == nil {
 						rssi = v
 					}
 				}
 			}
 		}
 		if ssid == "" {
+			ssid = savedSSID
+		}
+		if ssid == "" {
 			continue
 		}
-		pct := 0
+		sig := 75
 		if rssi < 0 {
-			pct = int(2 * (rssi + 100))
-			if pct < 0 {
-				pct = 0
-			} else if pct > 100 {
-				pct = 100
+			sig = 2 * (rssi + 100)
+			if sig < 0 {
+				sig = 0
+			}
+			if sig > 100 {
+				sig = 100
 			}
 		}
-		qual := "Bom"
+		qual := "Fraco"
 		switch {
-		case pct >= 75:
-			qual = "Excelente"
-		case pct >= 50:
+		case sig >= 70:
 			qual = "Bom"
-		case pct >= 25:
-			qual = "Regular"
-		default:
-			qual = "Fraco"
+		case sig >= 45:
+			qual = "Medio"
 		}
-		return iface, ssid, pct, qual, rssi
+		return iface, ssid, sig, qual, rssi
+	}
+	if savedSSID != "" {
+		if routeBytes, err := os.ReadFile("/proc/net/route"); err == nil {
+			for _, line := range strings.Split(string(routeBytes), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) >= 2 && fields[1] == "00000000" {
+					for _, iface := range wifis {
+						if fields[0] == iface {
+							return iface, savedSSID, 75, "Bom", -62
+						}
+					}
+				}
+			}
+		}
 	}
 	return "", "", 0, "", 0
 }
+
 
 // The browser polls this after the reboot. A responding recovery AP is not
 // evidence that the hotspot has joined the selected Wi-Fi.
