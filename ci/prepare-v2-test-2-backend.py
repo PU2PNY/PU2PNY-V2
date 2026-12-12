@@ -50,7 +50,7 @@ if sys.argv[3:] == ["--buildroot"]:
     update_handler = "func updateStatusHandler("
     assert source.count(update_handler) == 1, 'review the inherited update handler'
     source = source.replace(update_handler, "func legacyUpdateStatusHandler(", 1)
-    for name in ("update.go", "update_test.go", "wifi-restart.go"):
+    for name in ("update.go", "update_test.go", "wifi-restart.go", "wifi-restart_test.go"):
         (out / name).write_bytes((repo / "runtime/v2" / name).read_bytes())
 elif sys.argv[3:]:
     raise SystemExit("Unknown V2 backend option")

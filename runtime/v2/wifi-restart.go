@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -24,11 +27,8 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": "saving", "ssid": ssid, "will_reboot": true})
 	go func() {
 		defer wifiRestartMu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
-		defer cancel()
-
-		if err := exec.CommandContext(ctx, "/usr/local/sbin/2pny-network-switch", "stage", ssid, password, bssid).Run(); err != nil {
-			writeNetworkConnectState("error", "Não foi possível salvar a rede Wi-Fi. Confira a senha e tente novamente.", ssid)
+		if err := saveBootWiFiProfile(ssid, password, bssid == ""); err != nil {
+			writeNetworkConnectState("error", err.Error(), ssid)
 			return
 		}
 		writeNetworkConnectState("restarting", "Rede Wi-Fi salva. Reiniciando o hotspot…", ssid)
@@ -37,4 +37,51 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 			writeNetworkConnectState("error", "Rede salva, mas o hotspot não conseguiu reiniciar. Reinicie pelo menu Sistema.", ssid)
 		}
 	}()
+}
+
+// Generate the persistent keyfile without asking the running NetworkManager
+// to configure the radio while hostapd still owns it.
+func saveBootWiFiProfile(ssid, password string, hidden bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	args := []string{"--offline", "connection", "add", "type", "wifi",
+		"con-name", "PU2PNY-WIFI", "ifname", "*", "ssid", ssid,
+		"connection.autoconnect", "yes", "connection.autoconnect-priority", "200",
+		"ipv4.method", "auto", "ipv6.method", "auto"}
+	if hidden {
+		args = append(args, "802-11-wireless.hidden", "yes")
+	}
+	if password != "" {
+		args = append(args, "802-11-wireless-security.key-mgmt", "wpa-psk",
+			"802-11-wireless-security.psk", password)
+	}
+	profile, err := exec.CommandContext(ctx, "/usr/bin/nmcli", args...).Output()
+	if err != nil || len(profile) == 0 {
+		return fmt.Errorf("Não foi possível preparar o perfil Wi-Fi. Verifique o tipo de segurança e os dados da rede.")
+	}
+	if err := writeBootWiFiProfile("/etc/NetworkManager/system-connections", profile); err != nil {
+		return fmt.Errorf("O hotspot não conseguiu gravar o perfil Wi-Fi no cartão. O AP será mantido.")
+	}
+	return nil
+}
+
+func writeBootWiFiProfile(dir string, profile []byte) error {
+	file, err := os.CreateTemp(dir, ".pu2pny-wifi-*")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	defer os.Remove(name)
+	defer file.Close()
+
+	if _, err := file.Write(profile); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(dir, "PU2PNY-WIFI.nmconnection"))
 }

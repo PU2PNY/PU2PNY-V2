@@ -145,13 +145,38 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R1'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R2'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
             raise ValueError(f"Review Wi-Fi restart wizard anchor: {before}")
         page = page.replace(before, after, 1)
-    wizard.write_text(page)
+    light_styles = """
+<style>
+html[data-theme=light] .notice,html[data-theme=light] .info {color:#154468}
+html[data-theme=light] .result.error {color:#9a2130}
+html[data-theme=light] .result.success {color:#07543a}
+</style>
+"""
+    if page.count("</head>") != 1:
+        raise ValueError("Review wizard theme styles")
+    wizard.write_text(page.replace("</head>", light_styles + "</head>", 1))
+
+    daemon = target / "etc/systemd/system/2pnyd.service"
+    unit = daemon.read_text()
+    writable = "ReadWritePaths=/var/lib/2pny /run"
+    if unit.count(writable) != 1:
+        raise ValueError("Review writable paths for Wi-Fi persistence")
+    daemon.write_text(unit.replace(writable,
+        writable + " /etc/NetworkManager/system-connections", 1))
+
+    network = target / "usr/local/sbin/2pny-network-core"
+    script = network.read_text()
+    pid = "  HOSTAPD_PID=$!\n"
+    if script.count(pid) != 1:
+        raise ValueError("Review hostapd PID handling")
+    network.write_text(script.replace(pid,
+        pid + '  printf "%s\\n" "$HOSTAPD_PID" >"$RUN/hostapd.pid"\n', 1))
 
     switch = target / "usr/local/sbin/2pny-network-switch"
     script = switch.read_text()
