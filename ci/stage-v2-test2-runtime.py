@@ -61,6 +61,69 @@ REQUIRED = (
 )
 
 
+def stage_first_access(target):
+    wizard = target / "usr/share/2pny/wizard.html"
+    page = wizard.read_text()
+    changes = (
+        ("candidates.unshift(location.origin)", "candidates.push(location.origin)"),
+        ("let j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Falha na operação');",
+         "let j=await r.json().catch(()=>({}));if(!r.ok){let err=new Error(j.error||'Falha na operação');err.status=r.status;throw err}"),
+        ("if(!ethernetAutoAdvanced&&!alreadyProvisioned&&c.internet&&c.ethernet&&\n"
+         "     new URLSearchParams(location.search).get('step')!=='1'){",
+         "if(!ethernetAutoAdvanced&&!alreadyProvisioned&&c.internet&&c.ethernet&&\n"
+         "     c.default_interface===c.ethernet_interface&&\n"
+         "     !new URLSearchParams(location.search).has('step')){"),
+        ("location.replace(bases[i]+'/wizard?step=2')", "location.replace(bases[i]+'/')"),
+        ("location.replace(base+(alreadyProvisioned?'/internet':'/wizard?step=2'))",
+         "location.replace(base+'/')"),
+        ("O PU2PNY validará associação e IP antes de concluir a troca. Esta tela procurará o novo endereço automaticamente.",
+         "Preparando a troca para o Wi-Fi escolhido. Mantenha esta página aberta."),
+        ("let box=q('wifiResult'),offlineShown=false,failed=false;",
+         "let box=q('wifiResult'),offlineShown=false;"),
+        ("while(true){\n    try{\n      let st=await getj('/api/network/connect/status');",
+         "while(Date.now()<reconnectDeadline){\n    try{\n      let st=await getj('/api/network/connect/status');\n"
+         "      if(st.ssid!==ssid){await new Promise(r=>setTimeout(r,400));continue}"),
+        ("failed=true;localStorage.removeItem('pu2pny-pending-ssid');",
+         "localStorage.removeItem('pu2pny-pending-ssid');"),
+        ("for(let i=0;i<90;i++){if(await continueAfterReconnect())return;await new Promise(r=>setTimeout(r,400))}",
+         "if(await continueAfterReconnect())return"),
+        ("      if(await continueAfterReconnect())return\n    }\n    if(Date.now()",
+         "      if(location.hostname==='10.43.0.1'&&await continueAfterReconnect())return\n    }\n    if(Date.now()"),
+        ("<b>O PU2PNY está trocando de rede.</b><br>Aguardando ele reaparecer automaticamente...",
+         "<b>O acesso pelo AP foi interrompido.</b><br>Conecte este aparelho ao mesmo Wi-Fi escolhido. "
+         "O painel será aberto assim que o hotspot responder"),
+        ("    if(Date.now()>reconnectDeadline&&!failed){\n"
+         "      q('reconnectText').innerHTML='<b>A rede está demorando mais que o normal.</b><br>"
+         "O PU2PNY continua sendo procurado automaticamente. Se a associação falhar, o AP PU2PNY-V2 será restaurado.';\n"
+         "      reconnectDeadline=Date.now()+180000;\n    }\n"
+         "    await new Promise(r=>setTimeout(r,400))\n  }",
+         "    await new Promise(r=>setTimeout(r,400))\n  }\n"
+         "  localStorage.removeItem('pu2pny-pending-ssid');\n"
+         "  q('reconnectOverlay').hidden=true;\n  q('wifiConnect').disabled=false;\n"
+         "  box.className='result error';\n"
+         "  box.innerHTML='O painel ainda não respondeu. Na rede escolhida, abra "
+         "<a href=\"http://pu2pny-v2.local/\">pu2pny-v2.local</a>. "
+         "Se o hotspot voltar ao AP, reconecte-se e confira a senha.';"),
+        ("q('keepap').checked=multi;", "q('keepap').checked=false;"),
+        ("    watchWiFiConnection(ssid,accepted.eta_seconds)",
+         "    q('wpass').value='';\n    watchWiFiConnection(ssid,accepted.eta_seconds)"),
+        ("// WIZ-010: depois do primeiro Wi-Fi/uplink funcional, não repetir a tela de rede.\n"
+         "    step(2);startHardware();",
+         "// A conexão cabeada pode já ter iniciado a detecção durante a consulta.\n"
+         "    if(!ethernetAutoAdvanced){step(2);startHardware();}"),
+        ("    // During a one-radio AP -> client handoff the browser can lose the HTTP",
+         "    if(e.status){\n      localStorage.removeItem('pu2pny-pending-ssid');\n"
+         "      q('wifiConnect').disabled=false;\n      box.className='result error';\n"
+         "      box.textContent=e.message;\n      return\n    }\n"
+         "    // During a one-radio AP -> client handoff the browser can lose the HTTP"),
+    )
+    for before, after in changes:
+        if page.count(before) != 1:
+            raise ValueError(f"Review first-access wizard anchor: {before[:100]}")
+        page = page.replace(before, after, 1)
+    wizard.write_text(page)
+
+
 def copy_runtime(baseline, target):
     baseline, target = baseline.resolve(), target.resolve()
     if baseline == Path("/") or target == Path("/") or baseline == target or baseline in target.parents:
@@ -89,6 +152,8 @@ def copy_runtime(baseline, target):
             dest = target / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
+    stage_first_access(target)
+
     # The first boot must offer an actual offline catalog, beyond built-in seeds.
     catalog = target / "usr/local/sbin/2pny-server-catalog"
     probe = """import json, runpy, sys
