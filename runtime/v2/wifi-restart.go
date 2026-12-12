@@ -85,3 +85,20 @@ func writeBootWiFiProfile(dir string, profile []byte) error {
 	}
 	return os.Rename(name, filepath.Join(dir, "PU2PNY-WIFI.nmconnection"))
 }
+
+// The browser polls this after the reboot. A responding recovery AP is not
+// evidence that the hotspot has joined the selected Wi-Fi.
+func setupReadyHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	ready := !captive513Request(r) && setupHasInternet(cachedConnectivitySnapshot())
+	writeJSON(w, http.StatusOK, map[string]bool{"ready": ready})
+}
+
+func setupHasInternet(c ConnectivityStatus) bool {
+	return c.Internet && c.DefaultInterface != "" && (c.WiFi || c.Ethernet)
+}

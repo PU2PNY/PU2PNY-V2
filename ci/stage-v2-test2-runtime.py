@@ -129,6 +129,31 @@ def stage_wifi_restart(target):
     wizard = target / "usr/share/2pny/wizard.html"
     page = wizard.read_text()
     changes = (
+        ("function step(n){",
+         "function setupOnline(c){return !!(c&&c.internet&&c.default_interface&&(c.wifi||c.ethernet))}\n"
+         "function step(n){\n  if(n>1&&!alreadyProvisioned&&!setupOnline(lastConnectivity))n=1;"),
+        ("  q('toHardware').disabled=false;\n  q('toHardware').textContent=c.internet?'Continuar para preparar hardware →':'Continuar sem internet →';",
+         "  q('toHardware').disabled=!alreadyProvisioned&&!setupOnline(c);\n"
+         "  q('toHardware').textContent=setupOnline(c)?'Continuar para preparar hardware →':'Aguardando internet';"),
+        (">Continuar sem internet →</button>", ' disabled>Aguardando internet</button>'),
+        ("  if(requested>=1&&requested<=3){",
+         "  if(!alreadyProvisioned&&!setupOnline(lastConnectivity)){\n"
+         "    step(1);await loadWiFiCountry();loadWifi();\n"
+         "  }else if(requested>=1&&requested<=3){"),
+        ("else if(lastConnectivity&&lastConnectivity.internet){",
+         "else if(setupOnline(lastConnectivity)){"),
+        ("q('toHardware').onclick=function(){step(2);startHardware()};",
+         "q('toHardware').onclick=function(){if(!setupOnline(lastConnectivity))return;step(2);startHardware()};"),
+        ("setTimeout(()=>ctl.abort(),900)", "setTimeout(()=>ctl.abort(),3500)"),
+        ("await fetch(base+'/healthz?ts='+Date.now(),{mode:'no-cors',cache:'no-store',signal:ctl?ctl.signal:undefined});\n"
+         "    if(t)clearTimeout(t);return true",
+         "let response=await fetch(base+'/api/setup/ready',{cache:'no-store',signal:ctl?ctl.signal:undefined});\n"
+         "    if(t)clearTimeout(t);return response.ok&&(await response.json()).ready===true"),
+        ("if(location.hostname==='10.43.0.1'&&await continueAfterReconnect())return",
+         "if(await continueAfterReconnect())return"),
+        ("if(st.ssid!==ssid){await new Promise(r=>setTimeout(r,400));continue}",
+         "if(st.ssid!==ssid&&st.state!=='recovery_ap'){await new Promise(r=>setTimeout(r,400));continue}"),
+
         ('>Conectar Wi‑Fi</button>', '>Salvar Wi‑Fi e reiniciar</button>'),
         ("  q('wifiConnect').disabled=true;",
          "  if(!window.confirm('O hotspot vai salvar esta rede, desligar o AP e reiniciar. "
@@ -145,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R2'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R3'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -175,8 +200,40 @@ html[data-theme=light] .result.success {color:#07543a}
     pid = "  HOSTAPD_PID=$!\n"
     if script.count(pid) != 1:
         raise ValueError("Review hostapd PID handling")
-    network.write_text(script.replace(pid,
-        pid + '  printf "%s\\n" "$HOSTAPD_PID" >"$RUN/hostapd.pid"\n', 1))
+    script = script.replace(pid,
+        pid + '  printf "%s\\n" "$HOSTAPD_PID" >"$RUN/hostapd.pid"\n', 1)
+    connection = """if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
+  # Reassert"""
+    if script.count(connection) != 1:
+        raise ValueError("Review saved Wi-Fi boot loading")
+    script = script.replace(connection, """profile=/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection
+if test -r "$profile"; then
+  if ! nmcli connection load "$profile" >/dev/null 2>&1; then
+    write_connect_state recovery_ap "O NetworkManager não conseguiu carregar o perfil. Reconecte ao AP para revisar a rede." "$SAVED_SSID"
+  fi
+fi
+if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
+  SAVED_SSID="$(nmcli --escape no -g 802-11-wireless.ssid connection show PU2PNY-WIFI 2>/dev/null | head -1)"
+  # Reassert""", 1)
+    activation = 'OUT="$(nmcli --wait 45 connection up PU2PNY-WIFI ifname "$SAVED_IF" 2>&1)"'
+    if script.count(activation) != 1:
+        raise ValueError("Review saved Wi-Fi activation timeout")
+    script = script.replace(activation,
+        'OUT="$(timeout -k 2 38 /usr/bin/nmcli --wait 32 connection up PU2PNY-WIFI ifname "$SAVED_IF" 2>&1)"', 1)
+    probe = 'if test "$RC" = 0 && wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then'
+    if script.count(probe) != 1:
+        raise ValueError("Review saved Wi-Fi association verification")
+    script = script.replace(probe, 'if wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then', 1)
+    recovery = 'write_connect_state recovery_ap "Não foi possível entrar no Wi-Fi salvo. O perfil foi preservado e o AP PU2PNY-OS voltou para recuperação." "$SAVED_SSID"'
+    if script.count(recovery) != 1:
+        raise ValueError("Review boot recovery status")
+    script = script.replace(recovery, """case "${OUT,,}" in
+      *secrets*|*authentication*|*password*) summary="A autenticação do Wi-Fi não foi confirmada. Confira a senha e a segurança da rede." ;;
+      *dhcp*|*"ip configuration"*) summary="O Wi-Fi não recebeu um endereço IPv4 do roteador." ;;
+      *) summary="A associação ao Wi-Fi salvo não foi confirmada." ;;
+    esac
+    write_connect_state recovery_ap "$summary Reconecte ao AP para tentar novamente." "$SAVED_SSID" """.rstrip(), 1)
+    network.write_text(script)
 
     switch = target / "usr/local/sbin/2pny-network-switch"
     script = switch.read_text()

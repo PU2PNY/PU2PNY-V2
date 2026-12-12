@@ -47,6 +47,19 @@ if sys.argv[3:] == ["--buildroot"]:
         + connect_start, 1)
     source = source.replace('"18", "/usr/local/sbin/2pny-network-switch", "scan-json"',
                             '"38", "/usr/local/sbin/2pny-network-switch", "scan-json"', 1)
+    setup_route = '\thttp.HandleFunc("/healthz", healthzHandler)'
+    assert source.count(setup_route) == 1
+    source = source.replace(setup_route, setup_route +
+                            '\n\thttp.HandleFunc("/api/setup/ready", setupReadyHandler)', 1)
+    basic_guard = 'func basicApplyHandler(w http.ResponseWriter, r *http.Request) {'
+    assert source.count(basic_guard) == 1
+    source = source.replace(basic_guard, basic_guard + """
+	if r.Method == http.MethodPost && !fileExists(provisionedFile) &&
+		!setupHasInternet(cachedConnectivitySnapshot()) {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "Conecte o hotspot à internet antes de configurar o rádio."})
+		return
+	}
+""", 1)
     update_handler = "func updateStatusHandler("
     assert source.count(update_handler) == 1, 'review the inherited update handler'
     source = source.replace(update_handler, "func legacyUpdateStatusHandler(", 1)
