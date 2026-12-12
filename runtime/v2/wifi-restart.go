@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +91,6 @@ func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 	if err := writeAtomicFile("/var/lib/2pny", "wifi-direct.ssid", []byte(ssid+"\n"), 0644); err != nil {
 		return fmt.Errorf("O hotspot não conseguiu gravar o nome da rede Wi-Fi no cartão.")
 	}
-	// Remove stale NetworkManager profile so NM never competes with wpa_supplicant on wlan0.
 	_ = os.Remove("/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection")
 	return nil
 }
@@ -131,8 +131,66 @@ func writeAtomicFile(dir, filename string, data []byte, perm os.FileMode) error 
 	}
 	return nil
 }
+
 func writeBootWiFiProfile(dir string, profile []byte) error {
 	return writeAtomicFile(dir, "PU2PNY-WIFI.nmconnection", profile, 0600)
+}
+
+func directWiFiLink(wifis []string) (string, string, int, string, float64) {
+	candidates := wifis
+	if len(candidates) == 0 {
+		candidates = []string{"wlan0"}
+	}
+	for _, iface := range candidates {
+		out, err := exec.Command("iw", "dev", iface, "link").Output()
+		if err != nil {
+			continue
+		}
+		text := string(out)
+		if !strings.Contains(text, "Connected to ") {
+			continue
+		}
+		var ssid string
+		var rssi float64
+		for _, line := range strings.Split(text, "\n") {
+			t := strings.TrimSpace(line)
+			if strings.HasPrefix(t, "SSID:") {
+				ssid = strings.TrimSpace(strings.TrimPrefix(t, "SSID:"))
+			} else if strings.HasPrefix(t, "signal:") {
+				fields := strings.Fields(strings.TrimPrefix(t, "signal:"))
+				if len(fields) > 0 {
+					if v, err := strconv.ParseFloat(fields[0], 64); err == nil {
+						rssi = v
+					}
+				}
+			}
+		}
+		if ssid == "" {
+			continue
+		}
+		pct := 0
+		if rssi < 0 {
+			pct = int(2 * (rssi + 100))
+			if pct < 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+		}
+		qual := "Bom"
+		switch {
+		case pct >= 75:
+			qual = "Excelente"
+		case pct >= 50:
+			qual = "Bom"
+		case pct >= 25:
+			qual = "Regular"
+		default:
+			qual = "Fraco"
+		}
+		return iface, ssid, pct, qual, rssi
+	}
+	return "", "", 0, "", 0
 }
 
 // The browser polls this after the reboot. A responding recovery AP is not
