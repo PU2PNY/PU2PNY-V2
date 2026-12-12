@@ -131,6 +131,9 @@ func writeAtomicFile(dir, filename string, data []byte, perm os.FileMode) error 
 	}
 	return nil
 }
+func writeBootWiFiProfile(dir string, profile []byte) error {
+	return writeAtomicFile(dir, "PU2PNY-WIFI.nmconnection", profile, 0600)
+}
 
 // The browser polls this after the reboot. A responding recovery AP is not
 // evidence that the hotspot has joined the selected Wi-Fi.
