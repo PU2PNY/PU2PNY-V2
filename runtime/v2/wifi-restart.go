@@ -200,23 +200,8 @@ func directWiFiLink(wifis []string) (string, string, int, string, float64) {
 		}
 		return iface, ssid, sig, qual, rssi
 	}
-	if savedSSID != "" {
-		if routeBytes, err := os.ReadFile("/proc/net/route"); err == nil {
-			for _, line := range strings.Split(string(routeBytes), "\n") {
-				fields := strings.Fields(line)
-				if len(fields) >= 2 && fields[1] == "00000000" {
-					for _, iface := range wifis {
-						if fields[0] == iface {
-							return iface, savedSSID, 75, "Bom", -62.0
-						}
-					}
-				}
-			}
-		}
-	}
 	return "", "", 0, "", 0.0
 }
-
 
 // The browser polls this after the reboot. A responding recovery AP is not
 // evidence that the hotspot has joined the selected Wi-Fi.

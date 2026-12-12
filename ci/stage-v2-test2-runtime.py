@@ -170,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R5'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R6'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -225,59 +225,70 @@ html[data-theme=light] .result.success {color:#07543a}
     script = script.replace(connection, r"""DIRECT_CONF="$STATE/wifi-direct.conf"
 if test -r "$DIRECT_CONF"; then
   WIFI_BOOT_OK=0
-  systemctl stop wpa_supplicant.service >/dev/null 2>&1 || true
   SAVED_SSID="$(cat "$STATE/wifi-direct.ssid" 2>/dev/null | head -1 || true)"
   SAVED_IF="$(wifi_list | head -1)"
-  test -n "$SAVED_IF" || SAVED_IF=wlan0
   log "connecting directly via wpa_supplicant on $SAVED_IF (SSID=$SAVED_SSID)"
   nmcli device disconnect "$SAVED_IF" >/dev/null 2>&1 || true
   nmcli device set "$SAVED_IF" managed no >/dev/null 2>&1 || true
-  pkill -f "wpa_supplicant.*$SAVED_IF" >/dev/null 2>&1 || true
+  systemctl stop wpa_supplicant.service >/dev/null 2>&1 || true
   rm -f "/run/wpa_supplicant/$SAVED_IF"
   rfkill unblock wifi >/dev/null 2>&1 || true
   REG="$(cat "$STATE/wifi-country" 2>/dev/null || echo BR)"; [[ "$REG" =~ ^[A-Z]{2}$ ]] || REG=BR
   iw reg set "$REG" >/dev/null 2>&1 || true
-  sysctl -w "net.ipv6.conf.${SAVED_IF}.disable_ipv6=1" >/dev/null 2>&1 || true
   ip link set "$SAVED_IF" down >/dev/null 2>&1 || true
   ip addr flush dev "$SAVED_IF" >/dev/null 2>&1 || true
   ip link set "$SAVED_IF" up >/dev/null 2>&1 || true
   iw dev "$SAVED_IF" set power_save off >/dev/null 2>&1 || true
   mkdir -p /run/wpa_supplicant "$RUN"
-  wpa_supplicant -B -i "$SAVED_IF" -c "$DIRECT_CONF" -D nl80211,wext -f "$RUN/wpa-boot.log" >/dev/null 2>&1 || true
+  WPA_PIDFILE="$RUN/wpa-direct.pid"
+  DHCP_PID=""
   WPA_LINK=0
-  for _ in $(seq 1 40); do
-    if iw dev "$SAVED_IF" link 2>/dev/null | grep -q 'Connected to'; then
-      WPA_LINK=1
-      break
-    fi
-    sleep 0.5
-  done
+  WPA_STARTED=0
+  rm -f "$WPA_PIDFILE"
+  if test -n "$SAVED_IF" && wpa_supplicant -B -P "$WPA_PIDFILE" -i "$SAVED_IF" \
+      -c "$DIRECT_CONF" -D nl80211 >"$RUN/wpa-boot.log" 2>&1; then
+    WPA_STARTED=1
+    for _ in $(seq 1 60); do
+      if wpa_cli -p /run/wpa_supplicant -i "$SAVED_IF" status 2>/dev/null |
+         grep -qx 'wpa_state=COMPLETED'; then
+        WPA_LINK=1
+        break
+      fi
+      sleep 0.5
+    done
+  fi
   if test "$WPA_LINK" = 1; then
     cat >"$RUN/udhcpc.sh" <<'DHCEOF'
 #!/bin/sh
 case "$1" in
   deconfig)
-    ip addr flush dev "$interface" 2>/dev/null || true
+    ip -4 addr flush dev "$interface" scope global 2>/dev/null || true
     ;;
   bound|renew)
-    ip addr flush dev "$interface" 2>/dev/null || true
-    ip addr add "$ip/${mask:-24}" dev "$interface" 2>/dev/null || true
-    if [ -n "$router" ]; then
-      for r in $router; do
-        ip route replace default via "$r" dev "$interface" 2>/dev/null && break
-      done
-    fi
+    ip -4 addr replace "$ip/${mask:-24}" dev "$interface" || exit 1
+    for r in $router; do
+      ip -4 route replace default via "$r" dev "$interface" && break
+    done
     if [ -n "$dns" ]; then
-      : > /etc/resolv.conf
-      for d in $dns; do
-        echo "nameserver $d" >> /etc/resolv.conf
-      done
+      if command -v resolvectl >/dev/null && resolvectl dns "$interface" $dns 2>/dev/null; then
+        resolvectl domain "$interface" '~.' 2>/dev/null || true
+      elif [ ! -L /etc/resolv.conf ]; then
+        for d in $dns; do
+          printf 'nameserver %s\n' "$d"
+        done > /etc/resolv.conf
+      fi
     fi
     ;;
 esac
 DHCEOF
     chmod 0755 "$RUN/udhcpc.sh"
-    udhcpc -i "$SAVED_IF" -n -q -t 10 -T 2 -s "$RUN/udhcpc.sh" >/dev/null 2>&1 || busybox udhcpc -i "$SAVED_IF" -n -q -t 10 -T 2 -s "$RUN/udhcpc.sh" >/dev/null 2>&1 || true
+    busybox udhcpc -f -n -i "$SAVED_IF" -t 10 -T 2 -s "$RUN/udhcpc.sh" >"$RUN/udhcpc-boot.log" 2>&1 &
+    DHCP_PID=$!
+    for _ in $(seq 1 50); do
+      has_global_v4 "$SAVED_IF" && break
+      alive "$DHCP_PID" || break
+      sleep .5
+    done
     if has_global_v4 "$SAVED_IF"; then
       WIFI_BOOT_OK=1
       touch "$STATE/ap-disabled"
@@ -291,10 +302,15 @@ DHCEOF
     fi
   fi
   if test "${WIFI_BOOT_OK:-0}" != 1; then
-    pkill -f "wpa_supplicant.*$SAVED_IF" >/dev/null 2>&1 || true
+    test -z "$DHCP_PID" || kill "$DHCP_PID" 2>/dev/null || true
+    WPA_PID="$(readpid "$WPA_PIDFILE")"
+    test -z "$WPA_PID" || kill "$WPA_PID" 2>/dev/null || true
+    rm -f "$WPA_PIDFILE"
     rm -f "/run/wpa_supplicant/$SAVED_IF" "$STATE/ap-disabled" "$STATE/ap-auto-disabled"
     if test "$WPA_LINK" = 1; then
       write_connect_state recovery_ap "Associou ao Wi-Fi, mas o roteador não entregou IP via DHCP. Reconecte ao AP." "$SAVED_SSID"
+    elif test "$WPA_STARTED" != 1; then
+      write_connect_state recovery_ap "O serviço Wi-Fi não conseguiu iniciar a interface cliente. Reconecte ao AP para diagnóstico." "$SAVED_SSID"
     else
       write_connect_state recovery_ap "Não foi possível autenticar no Wi-Fi salvo. Confira a senha e se a rede é 2.4 GHz." "$SAVED_SSID"
     fi
@@ -319,10 +335,6 @@ if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
     if sae_flip in script:
         script = script.replace(sae_flip,
             '      2:wpa-psk) iw dev "$SAVED_IF" set power_save off >/dev/null 2>&1 || true ;;', 1)
-    strip_114 = "  sed -i '/^dhcp-option-force=114,/d' \"$RUN/dnsmasq-ap.conf\" 2>/dev/null || true"
-    if strip_114 in script:
-        script = script.replace(strip_114,
-            '  # Mantem dhcp-option-force=114 (RFC 8910) para abertura automatica do portal cativo', 1)
     probe = 'if test "$RC" = 0 && wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then'
     if script.count(probe) != 1:
         raise ValueError("Review saved Wi-Fi association verification")
