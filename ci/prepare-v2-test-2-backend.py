@@ -51,6 +51,10 @@ if sys.argv[3:] == ["--buildroot"]:
     assert source.count(setup_route) == 1
     source = source.replace(setup_route, setup_route +
                             '\n\thttp.HandleFunc("/api/setup/ready", setupReadyHandler)', 1)
+    wifi_link_anchor = '\twifiIface, ssid, wifiSignal, wifiQuality, wifiRSSI := currentWiFiLink()'
+    assert source.count(wifi_link_anchor) == 1
+    source = source.replace(wifi_link_anchor, wifi_link_anchor +
+                            '\n\tif wifiIface == "" { wifiIface, ssid, wifiSignal, wifiQuality, wifiRSSI = directWiFiLink(wifis) }', 1)
     basic_guard = 'func basicApplyHandler(w http.ResponseWriter, r *http.Request) {'
     assert source.count(basic_guard) == 1
     source = source.replace(basic_guard, basic_guard + """
