@@ -170,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R4'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R5'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -202,11 +202,101 @@ html[data-theme=light] .result.success {color:#07543a}
         raise ValueError("Review hostapd PID handling")
     script = script.replace(pid,
         pid + '  printf "%s\\n" "$HOSTAPD_PID" >"$RUN/hostapd.pid"\n', 1)
+    old_active = """active_wifi(){
+  nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$2=="wifi" && $3=="connected"{print $1;exit}'
+}"""
+    if script.count(old_active) == 1:
+        script = script.replace(old_active, r"""active_wifi(){
+  for _w in $(wifi_list); do
+    if iw dev "$_w" link 2>/dev/null | grep -q 'Connected to' && has_global_v4 "$_w"; then
+      printf '%s\n' "$_w"
+      return 0
+    fi
+  done
+  nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null | awk -F: '$2=="wifi" && $3=="connected"{print $1;exit}'
+}""", 1)
     connection = """if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
   # Reassert"""
     if script.count(connection) != 1:
         raise ValueError("Review saved Wi-Fi boot loading")
-    script = script.replace(connection, """profile=/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection
+    script = script.replace(connection, r"""DIRECT_CONF="$STATE/wifi-direct.conf"
+if test -r "$DIRECT_CONF"; then
+  SAVED_SSID="$(cat "$STATE/wifi-direct.ssid" 2>/dev/null | head -1 || true)"
+  SAVED_IF="$(wifi_list | head -1)"
+  test -n "$SAVED_IF" || SAVED_IF=wlan0
+  log "connecting directly via wpa_supplicant on $SAVED_IF (SSID=$SAVED_SSID)"
+  nmcli device disconnect "$SAVED_IF" >/dev/null 2>&1 || true
+  nmcli device set "$SAVED_IF" managed no >/dev/null 2>&1 || true
+  pkill -f "wpa_supplicant.*$SAVED_IF" >/dev/null 2>&1 || true
+  rm -f "/run/wpa_supplicant/$SAVED_IF"
+  rfkill unblock wifi >/dev/null 2>&1 || true
+  REG="$(cat "$STATE/wifi-country" 2>/dev/null || echo BR)"; [[ "$REG" =~ ^[A-Z]{2}$ ]] || REG=BR
+  iw reg set "$REG" >/dev/null 2>&1 || true
+  sysctl -w "net.ipv6.conf.${SAVED_IF}.disable_ipv6=1" >/dev/null 2>&1 || true
+  ip link set "$SAVED_IF" down >/dev/null 2>&1 || true
+  ip addr flush dev "$SAVED_IF" >/dev/null 2>&1 || true
+  ip link set "$SAVED_IF" up >/dev/null 2>&1 || true
+  iw dev "$SAVED_IF" set power_save off >/dev/null 2>&1 || true
+  mkdir -p /run/wpa_supplicant "$RUN"
+  wpa_supplicant -B -i "$SAVED_IF" -c "$DIRECT_CONF" -D nl80211,wext -f "$RUN/wpa-boot.log" >/dev/null 2>&1 || true
+  WPA_LINK=0
+  for _ in $(seq 1 40); do
+    if iw dev "$SAVED_IF" link 2>/dev/null | grep -q 'Connected to'; then
+      WPA_LINK=1
+      break
+    fi
+    sleep 0.5
+  done
+  if test "$WPA_LINK" = 1; then
+    cat >"$RUN/udhcpc.sh" <<'DHCEOF'
+#!/bin/sh
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    ip addr flush dev "$interface" 2>/dev/null || true
+    ip addr add "$ip/${mask:-24}" dev "$interface" 2>/dev/null || true
+    if [ -n "$router" ]; then
+      for r in $router; do
+        ip route replace default via "$r" dev "$interface" 2>/dev/null && break
+      done
+    fi
+    if [ -n "$dns" ]; then
+      : > /etc/resolv.conf
+      for d in $dns; do
+        echo "nameserver $d" >> /etc/resolv.conf
+      done
+    fi
+    ;;
+esac
+DHCEOF
+    chmod 0755 "$RUN/udhcpc.sh"
+    udhcpc -i "$SAVED_IF" -n -q -t 10 -T 2 -s "$RUN/udhcpc.sh" >/dev/null 2>&1 || busybox udhcpc -i "$SAVED_IF" -n -q -t 10 -T 2 -s "$RUN/udhcpc.sh" >/dev/null 2>&1 || true
+    if has_global_v4 "$SAVED_IF"; then
+      WIFI_BOOT_OK=1
+      touch "$STATE/ap-disabled"
+      rm -f "$STATE/ap-auto-disabled" "$STATE/wifi-pending"
+      WIFI_IP="$(ip -4 -o addr show dev "$SAVED_IF" scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
+      test -n "$WIFI_IP" && printf '%s\n' "$WIFI_IP" >"$STATE/uplink-ipv4"
+      systemctl restart avahi-daemon.service >/dev/null 2>&1 || true
+      /usr/local/sbin/2pny-mdns-guard >/dev/null 2>&1 || true
+      write_connect_state connected "Wi-Fi conectado ($WIFI_IP). Continue a configuração." "$SAVED_SSID"
+      log "direct wpa_supplicant connected on $SAVED_IF ip=$WIFI_IP"
+    fi
+  fi
+  if test "$WIFI_BOOT_OK" != 1; then
+    pkill -f "wpa_supplicant.*$SAVED_IF" >/dev/null 2>&1 || true
+    rm -f "/run/wpa_supplicant/$SAVED_IF" "$STATE/ap-disabled" "$STATE/ap-auto-disabled"
+    if test "$WPA_LINK" = 1; then
+      write_connect_state recovery_ap "Associou ao Wi-Fi, mas o roteador não entregou IP via DHCP. Reconecte ao AP." "$SAVED_SSID"
+    else
+      write_connect_state recovery_ap "Não foi possível autenticar no Wi-Fi salvo. Confira a senha e se a rede é 2.4 GHz." "$SAVED_SSID"
+    fi
+    log "direct wpa_supplicant failed (WPA_LINK=$WPA_LINK); falling back to AP"
+  fi
+fi
+profile=/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection
 if test -r "$profile"; then
   if ! nmcli connection load "$profile" >/dev/null 2>&1; then
     write_connect_state recovery_ap "O NetworkManager não conseguiu carregar o perfil. Reconecte ao AP para revisar a rede." "$SAVED_SSID"
