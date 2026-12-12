@@ -1,4 +1,4 @@
-name: Pi Zero W Wi-Fi R3
+name: Pi Zero W Wi-Fi R4
 on:
   push:
     branches: [build/v2-zero-w-wifi-restart]
@@ -62,19 +62,22 @@ jobs:
           grep -Fq 'Salvar Wi‑Fi e reiniciar' "$work/root/usr/share/2pny/wizard.html"
           test -x "$work/root/usr/bin/timeout"
           grep -Fq "ReadWritePaths=/var/lib/2pny /run /etc/NetworkManager/system-connections" "$work/root/etc/systemd/system/2pnyd.service"
-          grep -Fq "V2 · Wi-Fi R3" "$work/root/usr/share/2pny/wizard.html"
+          grep -Fq "V2 · Wi-Fi R4" "$work/root/usr/share/2pny/wizard.html"
           bash -n "$work/root/usr/local/sbin/2pny-network-core"
+          sudo dd if=/dev/zero of="$work/root/.zero.tmp" bs=1M 2>/dev/null || true
+          sudo rm -f "$work/root/.zero.tmp"
+          sync
           sudo umount "$work/root"
           sudo e2fsck -fn "${loop}p2"
           test "$(sudo sha256sum "${loop}p1")" = "$boot_before"
           mkdir out
-          name=PU2PNY-V2-Zero-W-WiFi-R3.img.xz
-          xz -T2 -6 -c "$work/disk.img" > "out/$name"
+          name=PU2PNY-V2-Zero-W-WiFi-R4.img.xz
+          xz -T2 -9e -c "$work/disk.img" > "out/$name"
           xz -t "out/$name"
           test "$(stat -c %s "out/$name")" -lt 80000000
           (cd out && sha256sum "$name" > "$name.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: PU2PNY-V2-Zero-W-WiFi-R3
+          name: PU2PNY-V2-Zero-W-WiFi-R4
           path: out/
           if-no-files-found: error
