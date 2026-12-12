@@ -143,6 +143,7 @@ func findIWBinary() string {
 		}
 	}
 	return "iw"
+}
 
 func directWiFiLink(wifis []string) (string, string, int, string, int) {
 	savedSSID := ""
