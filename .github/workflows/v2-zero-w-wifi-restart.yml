@@ -1,0 +1,77 @@
+name: Pi Zero W Wi-Fi R1
+on:
+  push:
+    branches: [build/v2-zero-w-wifi-restart]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm32-integration-build-not-release
+          run-id: 48902792580
+          github-token: ${{ github.token }}
+          path: base
+      - name: Prepare and validate SD image
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          (cd base && grep -Fxq 'source_commit=9ec460045109d3e743e55802f1a342219e8380f7' status.txt &&
+            sha256sum -c pu2pny-v2-arm32-integration.img.xz.sha256)
+          xz -dc base/pu2pny-v2-arm32-integration.img.xz > "$work/disk.img"
+          mkdir "$work/root"
+          loop="$(sudo losetup --find --show --partscan "$work/disk.img")"
+          cleanup() {
+            if mountpoint -q "$work/root"; then sudo umount "$work/root"; fi
+            sudo losetup -d "$loop"
+          }
+          trap cleanup EXIT
+          sudo udevadm settle
+          boot_before="$(sudo sha256sum "${loop}p1")"
+          sudo e2fsck -fn "${loop}p2"
+          sudo mount "${loop}p2" "$work/root"
+
+          python3 ci/prepare-v2-test-2-backend.py "$work/backend" arm32 --buildroot
+          (
+            cd "$work/backend"
+            GO111MODULE=off CGO_ENABLED=0 go test ./...
+            GO111MODULE=off CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 go build -trimpath -ldflags='-s -w' -o "$work/2pnyd" .
+          )
+          go version -m "$work/2pnyd" | grep -E 'build[[:space:]]+GOARM=6(,|$)'
+          sudo install -m 0755 "$work/2pnyd" "$work/root/usr/local/bin/2pnyd"
+          sudo env PYTHONDONTWRITEBYTECODE=1 python3 - "$work/root" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, 'ci')
+          import importlib
+          stage = importlib.import_module('stage-v2-test2-runtime')
+          stage.stage_wifi_restart(Path(sys.argv[1]))
+          PY
+          bash -n "$work/root/usr/local/sbin/2pny-network-switch"
+          grep -Fq 'Salvar Wi-Fi e reiniciar' "$work/root/usr/share/2pny/wizard.html"
+          test -x "$work/root/usr/bin/timeout"
+          sudo umount "$work/root"
+          sudo e2fsck -fn "${loop}p2"
+          test "$(sudo sha256sum "${loop}p1")" = "$boot_before"
+          mkdir out
+          name=PU2PNY-V2-Zero-W-WiFi-R1.img.xz
+          xz -T2 -6 -c "$work/disk.img" > "out/$name"
+          xz -t "out/$name"
+          test "$(stat -c %s "out/$name")" -lt 80000000
+          (cd out && sha256sum "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PU2PNY-V2-Zero-W-WiFi-R1
+          path: out/
+          if-no-files-found: error
