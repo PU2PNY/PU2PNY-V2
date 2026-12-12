@@ -59,7 +59,7 @@ jobs:
           stage.stage_wifi_restart(Path(sys.argv[1]))
           PY
           bash -n "$work/root/usr/local/sbin/2pny-network-switch"
-          grep -Fq 'Salvar Wi-Fi e reiniciar' "$work/root/usr/share/2pny/wizard.html"
+          grep -Fq 'Salvar Wi‑Fi e reiniciar' "$work/root/usr/share/2pny/wizard.html"
           test -x "$work/root/usr/bin/timeout"
           sudo umount "$work/root"
           sudo e2fsck -fn "${loop}p2"
