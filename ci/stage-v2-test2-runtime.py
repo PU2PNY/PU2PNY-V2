@@ -124,6 +124,88 @@ def stage_first_access(target):
     wizard.write_text(page)
 
 
+
+def stage_wifi_restart(target):
+    wizard = target / "usr/share/2pny/wizard.html"
+    page = wizard.read_text()
+    changes = (
+        ('>Conectar Wi‑Fi</button>', '>Salvar Wi‑Fi e reiniciar</button>'),
+        ("  q('wifiConnect').disabled=true;",
+         "  if(!window.confirm('O hotspot vai salvar esta rede, desligar o AP e reiniciar. "
+         "Depois, conecte este aparelho ao mesmo Wi-Fi para reabrir o painel.'))return;\n"
+         "  q('wifiConnect').disabled=true;\n  showReconnect(ssid);"),
+        ("keep_ap:q('keepap').checked", "keep_ap:false,restart:true"),
+        ("Preparando a troca para o Wi-Fi escolhido. Mantenha esta página aberta.",
+         "Salvando a rede. O AP será desligado durante o reinício do hotspot."),
+        ("O acesso pelo AP foi interrompido.", "O hotspot está reiniciando e o AP foi desconectado."),
+        ("      q('wifiConnect').disabled=false;\n      box.className='result error';\n"
+         "      box.textContent=e.message;",
+         "      q('wifiConnect').disabled=false;\n      q('reconnectOverlay').hidden=true;\n"
+         "      box.className='result error';\n      box.textContent=e.message;"),
+        ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
+         "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
+         "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R1'"),
+    )
+    for before, after in changes:
+        if page.count(before) != 1:
+            raise ValueError(f"Review Wi-Fi restart wizard anchor: {before}")
+        page = page.replace(before, after, 1)
+    wizard.write_text(page)
+
+    switch = target / "usr/local/sbin/2pny-network-switch"
+    script = switch.read_text()
+    anchor = 'LOCK_WAIT=3; test "${1:-}" = connect && LOCK_WAIT=150'
+    if script.count(anchor) != 1:
+        raise ValueError("Review the Wi-Fi switch lock")
+    script = script.replace(anchor, anchor + '\nif test "${1:-}" = stage; then LOCK_WAIT=45; fi', 1)
+    start = script.index("stage_wifi(){")
+    end = script.index("connect_wifi(){", start)
+    staged = script[start:end]
+    for failure in ("return 8;", "return 9;"):
+        if staged.count(failure) != 1:
+            raise ValueError("Review staged Wi-Fi rollback")
+        staged = staged.replace(failure, "rollback_stage; " + failure)
+    switch.write_text(script[:start] + staged + script[end:])
+
+    utility = target / "usr/bin/timeout"
+    utility.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "runtime/v2/zero-w/timeout", utility)
+    utility.chmod(0o755)
+
+    restore = target / "etc/systemd/system/2pny-operational-restore.service"
+    unit = restore.read_text()
+    after = "After=NetworkManager.service network-online.target mosquitto.service"
+    if unit.count(after) != 1:
+        raise ValueError("Review operational restore dependencies")
+    restore.write_text(unit.replace(after, after + " 2pny-network-core.service 2pny-profile-autostart.service", 1))
+
+    operational = target / "usr/local/sbin/2pny-operational-apply"
+    script = operational.read_text()
+    saved = ' c=config();proto=str(c.get("protocol") or "").upper();unit=GATEWAYS.get(proto)'
+    if script.count(saved) != 1:
+        raise ValueError("Review the saved operational profile")
+    script = script.replace(saved, ''' c=config()
+ if a=="restore":
+  try:
+   hardware=json.loads((STATE/"hardware-probe.json").read_text())
+   confirmed=hardware.get("mmdvm",{}).get("detected") is True
+  except (OSError, ValueError, AttributeError):
+   confirmed=False
+  if not confirmed:
+   result({"ok":False,"operational":False,"state":"pending","error":"MMDVM ainda não confirmada."});raise SystemExit(3)
+  try:
+   proven=json.loads((STATE/"last-active-profile.json").read_text())
+   profile=proven.get("profile")
+   prior=str(proven.get("protocol") or "").upper().replace("-","")
+   if prior in GATEWAYS and isinstance(profile,dict):c={"protocol":prior}
+  except (OSError, ValueError, AttributeError):
+   pass
+ proto=str(c.get("protocol") or "").upper();unit=GATEWAYS.get(proto)''', 1)
+    compile(script, str(operational), "exec")
+    operational.write_text(script)
+
+
 def copy_runtime(baseline, target):
     baseline, target = baseline.resolve(), target.resolve()
     if baseline == Path("/") or target == Path("/") or baseline == target or baseline in target.parents:
@@ -153,6 +235,7 @@ def copy_runtime(baseline, target):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
     stage_first_access(target)
+    stage_wifi_restart(target)
 
     # The first boot must offer an actual offline catalog, beyond built-in seeds.
     catalog = target / "usr/local/sbin/2pny-server-catalog"

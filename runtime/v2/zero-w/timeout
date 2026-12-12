@@ -1,0 +1,55 @@
+#!/usr/bin/python3
+"""Run a command with the TERM and kill-after timeouts used by PU2PNY."""
+import argparse
+import os
+import signal
+import subprocess
+
+
+def duration(value):
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    return float(value[:-1]) * units[value[-1]] if value[-1:] in units else float(value)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("-k", "--kill-after", type=duration)
+    parser.add_argument("seconds", type=duration)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if not args.command:
+        parser.error("missing command")
+    try:
+        child = subprocess.Popen(args.command, start_new_session=True)
+    except FileNotFoundError:
+        return 127
+    except OSError:
+        return 126
+
+    def signal_group(sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def terminate(sig, _frame):
+        signal_group(sig)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, terminate)
+
+    try:
+        status = child.wait(timeout=args.seconds or None)
+        return status if status >= 0 else 128 - status
+    except subprocess.TimeoutExpired:
+        signal_group(signal.SIGTERM)
+        try:
+            child.wait(timeout=args.kill_after)
+        except subprocess.TimeoutExpired:
+            signal_group(signal.SIGKILL)
+            child.wait()
+        return 124
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

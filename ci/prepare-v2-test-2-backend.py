@@ -36,10 +36,21 @@ if sys.argv[3:] == ["--buildroot"]:
         modern = f'fileExists(filepath.Join("/sys/class/net", {iface}, "phy80211"))'
         assert source.count(legacy) == 1, f"review Wi-Fi detection for {iface}"
         source = source.replace(legacy, f"({modern} || {legacy})", 1)
+    # The AP wizard saves the persistent profile before rebooting.
+    keep_ap = '\t\tKeepAP bool `json:"keep_ap"`'
+    assert source.count(keep_ap) == 1
+    source = source.replace(keep_ap, keep_ap + '\n\t\tRestart bool `json:"restart"`', 1)
+    connect_start = '\tsnap := connectivitySnapshot()\n\twriteNetworkConnectState("associating",'
+    assert source.count(connect_start) == 1
+    source = source.replace(connect_start,
+        '\tif in.Restart { saveWiFiAndRestart(w, r, in.SSID, in.Password, in.BSSID); return }\n'
+        + connect_start, 1)
+    source = source.replace('"18", "/usr/local/sbin/2pny-network-switch", "scan-json"',
+                            '"38", "/usr/local/sbin/2pny-network-switch", "scan-json"', 1)
     update_handler = "func updateStatusHandler("
     assert source.count(update_handler) == 1, 'review the inherited update handler'
     source = source.replace(update_handler, "func legacyUpdateStatusHandler(", 1)
-    for name in ("update.go", "update_test.go"):
+    for name in ("update.go", "update_test.go", "wifi-restart.go"):
         (out / name).write_bytes((repo / "runtime/v2" / name).read_bytes())
 elif sys.argv[3:]:
     raise SystemExit("Unknown V2 backend option")
