@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,18 +24,20 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 		return
 	}
 
-	writeNetworkConnectState("saving", "Salvando a rede Wi-Fi no hotspot…", ssid)
-	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": "saving", "ssid": ssid, "will_reboot": true})
+	cleanSSID := strings.TrimSpace(ssid)
+	writeNetworkConnectState("saving", "Salvando a rede Wi-Fi no hotspot…", cleanSSID)
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": "saving", "ssid": cleanSSID, "will_reboot": true})
 	go func() {
 		defer wifiRestartMu.Unlock()
-		if err := saveBootWiFiProfile(ssid, password, bssid == ""); err != nil {
-			writeNetworkConnectState("error", err.Error(), ssid)
+		if err := saveBootWiFiProfile(cleanSSID, password, false); err != nil {
+			writeNetworkConnectState("error", err.Error(), cleanSSID)
 			return
 		}
-		writeNetworkConnectState("restarting", "Rede Wi-Fi salva. Reiniciando o hotspot…", ssid)
-		time.Sleep(2 * time.Second)
+		writeNetworkConnectState("restarting", "Rede Wi-Fi salva. Reiniciando o hotspot…", cleanSSID)
+		_ = exec.Command("sync").Run()
+		time.Sleep(1500 * time.Millisecond)
 		if err := exec.Command("systemctl", "--no-block", "reboot").Run(); err != nil {
-			writeNetworkConnectState("error", "Rede salva, mas o hotspot não conseguiu reiniciar. Reinicie pelo menu Sistema.", ssid)
+			writeNetworkConnectState("error", "Rede salva, mas o hotspot não conseguiu reiniciar. Reinicie pelo menu Sistema.", cleanSSID)
 		}
 	}()
 }
@@ -42,18 +45,36 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 // Generate the persistent keyfile without asking the running NetworkManager
 // to configure the radio while hostapd still owns it.
 func saveBootWiFiProfile(ssid, password string, hidden bool) error {
+	if ssid == "" {
+		return fmt.Errorf("Informe o nome da rede Wi-Fi (SSID).")
+	}
+	if password != "" && (len(password) < 8 || len(password) > 64) {
+		return fmt.Errorf("A senha WPA/WPA2 deve ter entre 8 e 63 caracteres.")
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	args := []string{"--offline", "connection", "add", "type", "wifi",
-		"con-name", "PU2PNY-WIFI", "ifname", "*", "ssid", ssid,
-		"connection.autoconnect", "yes", "connection.autoconnect-priority", "200",
-		"ipv4.method", "auto", "ipv6.method", "auto"}
+	args := []string{
+		"--offline", "connection", "add",
+		"type", "wifi",
+		"con-name", "PU2PNY-WIFI",
+		"ifname", "wlan0",
+		"ssid", ssid,
+		"connection.autoconnect", "yes",
+		"connection.autoconnect-priority", "200",
+		"connection.autoconnect-retries", "0",
+		"802-11-wireless.powersave", "2",
+		"ipv4.method", "auto",
+		"ipv6.method", "auto",
+	}
 	if hidden {
 		args = append(args, "802-11-wireless.hidden", "yes")
 	}
 	if password != "" {
-		args = append(args, "802-11-wireless-security.key-mgmt", "wpa-psk",
-			"802-11-wireless-security.psk", password)
+		args = append(args,
+			"802-11-wireless-security.key-mgmt", "wpa-psk",
+			"802-11-wireless-security.psk", password,
+		)
 	}
 	profile, err := exec.CommandContext(ctx, "/usr/bin/nmcli", args...).Output()
 	if err != nil || len(profile) == 0 {
@@ -66,24 +87,40 @@ func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 }
 
 func writeBootWiFiProfile(dir string, profile []byte) error {
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
 	file, err := os.CreateTemp(dir, ".pu2pny-wifi-*")
 	if err != nil {
 		return err
 	}
 	name := file.Name()
 	defer os.Remove(name)
-	defer file.Close()
 
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		return err
+	}
 	if _, err := file.Write(profile); err != nil {
+		_ = file.Close()
 		return err
 	}
 	if err := file.Sync(); err != nil {
+		_ = file.Close()
 		return err
 	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, filepath.Join(dir, "PU2PNY-WIFI.nmconnection"))
+	target := filepath.Join(dir, "PU2PNY-WIFI.nmconnection")
+	if err := os.Rename(name, target); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // The browser polls this after the reboot. A responding recovery AP is not
