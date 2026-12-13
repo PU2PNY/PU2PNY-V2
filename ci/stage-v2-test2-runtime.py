@@ -206,6 +206,11 @@ def stage_wifi_restart(target):
     if page.count(main_script) != 1:
         raise ValueError("Review wizard diagnostic initialization")
     page = page.replace(main_script, '<script>\n' + trace + '\n</script>\n' + main_script, 1)
+    connection_dropped = "      if(!offlineShown){q('reconnectText')"
+    if page.count(connection_dropped) != 1:
+        raise ValueError("Review browser handoff trace")
+    page = page.replace(connection_dropped,
+        '      if(!offlineShown)pu2pnyWiFiLog("hotspot_unreachable");\n' + connection_dropped, 1)
     light_styles = """
 <style>
 html[data-theme=light] .notice,html[data-theme=light] .info {color:#154468}
@@ -284,9 +289,18 @@ if test -r "$DIRECT_CONF"; then
       -c "$DIRECT_CONF" -D nl80211 >"$RUN/wpa-boot.log" 2>&1; then
     WPA_STARTED=1
     note_wifi_boot supplicant_started
+    LAST_WPA_STATE=""
     for _ in $(seq 1 60); do
-      if wpa_cli -p /run/wpa_supplicant -i "$SAVED_IF" status 2>/dev/null |
-         grep -qx 'wpa_state=COMPLETED'; then
+      WPA_STATE="$(wpa_cli -p /run/wpa_supplicant -i "$SAVED_IF" status 2>/dev/null |
+        sed -n 's/^wpa_state=//p' | head -1)"
+      if test "$WPA_STATE" != "$LAST_WPA_STATE"; then
+        case "$WPA_STATE" in
+          DISCONNECTED|INACTIVE|SCANNING|AUTHENTICATING|ASSOCIATING|ASSOCIATED|4WAY_HANDSHAKE|GROUP_HANDSHAKE|COMPLETED)
+            note_wifi_boot "wpa_state=$WPA_STATE" ;;
+        esac
+        LAST_WPA_STATE="$WPA_STATE"
+      fi
+      if test "$WPA_STATE" = COMPLETED; then
         WPA_LINK=1
         note_wifi_boot authentication_confirmed
         break

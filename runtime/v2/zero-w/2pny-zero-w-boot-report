@@ -64,11 +64,20 @@ if phase in ("starting", "supplicant_failed", "authentication_failed", "dhcp_fai
     print("wifi_boot_stage=" + phase)
 PYTHON
     test ! -d /sys/module/brcmfmac || printf 'brcmfmac_module=present\n'
-    printf '\\nEventos do assistente e do servidor\\n'
+    printf '\nEventos do assistente e do servidor\n'
     tail -n 100 /var/lib/2pny/wifi-diagnostic.log 2>/dev/null || true
-    printf '\\nEventos do boot (segundos desde inicialização)\\n'
+    printf '\nEventos do boot (segundos desde inicialização)\n'
     tail -n 100 /run/2pny/wifi-boot-events 2>/dev/null || true
-    printf '\\nEstado do driver\\n'
+    if grep -Eiq 'WRONG_KEY|pre-shared key may be incorrect' /run/2pny/wpa-boot.log 2>/dev/null; then
+        printf 'wpa_error=key_rejected\n'
+    fi
+    if grep -Eiq 'device or resource busy|failed to set interface' /run/2pny/wpa-boot.log 2>/dev/null; then
+        printf 'wpa_error=interface_unavailable\n'
+    fi
+    if grep -Eiq 'no lease|lease fail' /run/2pny/udhcpc-boot.log 2>/dev/null; then
+        printf 'dhcp_error=no_lease\n'
+    fi
+    printf '\nEstado do driver\n'
     printf 'wifi_driver_mentioned='; kernel_state 'brcmfmac'
     printf 'wifi_firmware_load_error='; kernel_state 'brcmfmac.*(fail|error)|[Ff]ailed.*brcmfmac'
     iw dev 2>/dev/null | awk '$1 == "Interface" {print "wifi_interface=" $2} $1 == "type" {print "wifi_mode=" $2}' || true
