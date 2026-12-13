@@ -156,6 +156,9 @@ def stage_wifi_restart(target):
         ("if(location.hostname==='10.43.0.1'&&await continueAfterReconnect())return",
          "if(await continueAfterReconnect(ssid))return"),
         ("        if(await continueAfterReconnect())return", "        if(await continueAfterReconnect(ssid))return"),
+        ('let access=(n.resume_urls&&n.resume_urls.length?n.resume_urls[0]:"http://pu2pny-v2.local");box.innerHTML=',
+         'let access=(n.resume_urls||[]).map(url=>esc(url)).join(" · ")||"http://pu2pny-v2.local";box.innerHTML='),
+        ('+esc(access)+"</b>. O endereço 10.43.0.1', '+access+"</b>. O endereço 10.43.0.1'),
         ("if(st.ssid!==ssid){await new Promise(r=>setTimeout(r,400));continue}",
          "if(st.ssid!==ssid&&st.state!=='recovery_ap'){await new Promise(r=>setTimeout(r,400));continue}"),
 
