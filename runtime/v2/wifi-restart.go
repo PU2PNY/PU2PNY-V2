@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/sha1"
 	"encoding/hex"
@@ -32,7 +33,7 @@ func saveWiFiAndRestart(w http.ResponseWriter, r *http.Request, ssid, password, 
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": "saving", "ssid": cleanSSID, "will_reboot": true})
 	go func() {
 		defer wifiRestartMu.Unlock()
-		if err := saveBootWiFiProfile(cleanSSID, password, false); err != nil {
+		if err := saveBootWiFiProfile(cleanSSID, password, bssid == ""); err != nil {
 			writeNetworkConnectState("error", err.Error(), cleanSSID)
 			return
 		}
@@ -61,55 +62,40 @@ func wifiPSK(ssid, password string) (string, error) {
 	return hex.EncodeToString(key), nil
 }
 
-// Write a direct wpa_supplicant config under /var/lib/2pny/wifi-direct.conf
-// so boot connects directly via wpa_supplicant + udhcpc without NetworkManager races.
+// Save a persistent NetworkManager profile while hostapd still owns the radio.
+// On reboot, NetworkManager uses the same supplicant executable as PU2PNY-OS 5.10.
 func saveBootWiFiProfile(ssid, password string, hidden bool) error {
 	if ssid == "" || len(ssid) > 32 || strings.ContainsAny(ssid, "\r\n\x00") {
 		return fmt.Errorf("Informe um nome de rede Wi-Fi válido, de até 32 bytes.")
 	}
-	psk := ""
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	args := []string{"--offline", "connection", "add", "type", "wifi",
+		"con-name", "PU2PNY-WIFI", "ifname", "*", "ssid", ssid,
+		"connection.autoconnect", "yes", "connection.autoconnect-priority", "200",
+		"ipv4.method", "auto", "ipv4.dhcp-timeout", "30", "ipv6.method", "auto",
+		"802-11-wireless.powersave", "2"}
+	if hidden {
+		args = append(args, "802-11-wireless.hidden", "yes")
+	}
 	if password != "" {
-		var err error
-		psk, err = wifiPSK(ssid, password)
+		psk, err := wifiPSK(ssid, password)
 		if err != nil {
 			return err
 		}
+		args = append(args, "802-11-wireless-security.key-mgmt", "wpa-psk",
+			"802-11-wireless-security.psk", psk)
 	}
-
-	country := "BR"
-	if raw, err := os.ReadFile("/var/lib/2pny/wifi-country"); err == nil {
-		c := strings.TrimSpace(strings.ToUpper(string(raw)))
-		if len(c) == 2 {
-			country = c
-		}
+	profile, err := exec.CommandContext(ctx, "/usr/bin/nmcli", args...).Output()
+	if err != nil || len(profile) == 0 {
+		return fmt.Errorf("O NetworkManager não conseguiu gerar o perfil de Wi-Fi.")
 	}
-
-	var b strings.Builder
-	b.WriteString("ctrl_interface=/run/wpa_supplicant\n")
-	b.WriteString("update_config=0\n")
-	b.WriteString("country=" + country + "\n\n")
-	b.WriteString("network={\n")
-	b.WriteString("\tssid=" + hex.EncodeToString([]byte(ssid)) + "\n")
-	if hidden {
-		b.WriteString("\tscan_ssid=1\n")
-	} else {
-		b.WriteString("\tscan_ssid=0\n")
+	if err := writeBootWiFiProfile("/etc/NetworkManager/system-connections", profile); err != nil {
+		return fmt.Errorf("O hotspot não conseguiu gravar o perfil de Wi-Fi no cartão.")
 	}
-	if password == "" {
-		b.WriteString("\tkey_mgmt=NONE\n")
-	} else {
-		b.WriteString("\tkey_mgmt=WPA-PSK\n")
-		b.WriteString("\tpsk=" + psk + "\n")
+	if err := os.Remove(filepath.Join(dataDir, "wifi-direct.conf")); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("O hotspot não conseguiu desativar o perfil Wi-Fi direto anterior.")
 	}
-	b.WriteString("}\n")
-
-	if err := writeAtomicFile("/var/lib/2pny", "wifi-direct.conf", []byte(b.String()), 0600); err != nil {
-		return fmt.Errorf("O hotspot não conseguiu gravar a configuração Wi-Fi no cartão.")
-	}
-	if err := writeAtomicFile("/var/lib/2pny", "wifi-direct.ssid", []byte(ssid+"\n"), 0644); err != nil {
-		return fmt.Errorf("O hotspot não conseguiu gravar o nome da rede Wi-Fi no cartão.")
-	}
-	_ = os.Remove("/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection")
 	return nil
 }
 

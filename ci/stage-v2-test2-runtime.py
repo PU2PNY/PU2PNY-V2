@@ -170,7 +170,7 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R8'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R9'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
@@ -257,7 +257,10 @@ html[data-theme=light] .result.success {color:#07543a}
   # Reassert"""
     if script.count(connection) != 1:
         raise ValueError("Review saved Wi-Fi boot loading")
-    script = script.replace(connection, r"""DIRECT_CONF="$STATE/wifi-direct.conf"
+    script = script.replace(connection, r"""note_wifi_boot(){
+    printf '%s %s\n' "$(cut -d' ' -f1 /proc/uptime)" "$1" >>"$RUN/wifi-boot-events"
+}
+DIRECT_CONF="$STATE/wifi-direct.conf"
 if test -r "$DIRECT_CONF"; then
   WIFI_BOOT_OK=0
   SAVED_SSID="$(cat "$STATE/wifi-direct.ssid" 2>/dev/null | head -1 || true)"
@@ -279,9 +282,6 @@ if test -r "$DIRECT_CONF"; then
   DHCP_PID=""
   WPA_LINK=0
   WPA_STARTED=0
-  note_wifi_boot(){
-    printf '%s %s\n' "$(cut -d' ' -f1 /proc/uptime)" "$1" >>"$RUN/wifi-boot-events"
-  }
   note_wifi_boot profile_loaded
   printf "%s\n" starting >"$RUN/wifi-boot-stage"
   rm -f "$WPA_PIDFILE"
@@ -379,7 +379,9 @@ DHCEOF
 fi
 profile=/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection
 if test -r "$profile"; then
+  note_wifi_boot nm_profile_found
   if ! nmcli connection load "$profile" >/dev/null 2>&1; then
+    note_wifi_boot nm_profile_load_failed
     write_connect_state recovery_ap "O NetworkManager não conseguiu carregar o perfil. Reconecte ao AP para revisar a rede." "$SAVED_SSID"
   fi
 fi
@@ -414,6 +416,16 @@ if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
     script = script.replace(marker, '\nwrite_status\n'
         'systemctl start --no-block 2pny-zero-w-boot-report.service >/dev/null 2>&1 || true\n'
         'maybe_maintenance\n', 1)
+    activity = 'log "trying saved Wi-Fi profile at boot (attempt $attempt)"'
+    if script.count(activity) != 1:
+        raise ValueError("Review NetworkManager attempt reporting")
+    script = script.replace(activity, activity + '\n    note_wifi_boot "nm_attempt=$attempt"', 1)
+    rc = '    RC=$?\n    set -e\n    CAND="$(active_wifi)"'
+    if script.count(rc) != 1:
+        raise ValueError("Review NetworkManager result reporting")
+    script = script.replace(rc, rc + '\n    note_wifi_boot "nm_exit=$RC"', 1)
+    script = script.replace('    if wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then',
+        '    if wifi_profile_link_ok "$CAND" "$SAVED_SSID"; then\n      note_wifi_boot nm_ipv4_ready', 1)
     network.write_text(script)
 
     switch = target / "usr/local/sbin/2pny-network-switch"

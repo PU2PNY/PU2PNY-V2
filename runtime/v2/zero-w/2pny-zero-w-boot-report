@@ -46,7 +46,8 @@ def read_status(name):
         return {}
     return data if isinstance(data, dict) else {}
 
-print("wifi_profile=" + ("present" if (state / "wifi-direct.conf").is_file() else "absent"))
+profile = Path("/etc/NetworkManager/system-connections/PU2PNY-WIFI.nmconnection")
+print("wifi_profile=" + ("present" if profile.is_file() or (state / "wifi-direct.conf").is_file() else "absent"))
 connection = read_status("network-connect.json").get("state")
 allowed = ("idle", "saving", "restarting", "associating", "associated",
            "ipv4", "route", "dns", "connected", "error", "recovery_ap")
