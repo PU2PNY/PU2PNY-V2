@@ -64,10 +64,20 @@ if sys.argv[3:] == ["--buildroot"]:
 		return
 	}
 """, 1)
+    for anchor, instrumentation in (
+        ('func writeWiFiScanState(state, message string, networks any) {',
+         '\n\tif state == "scanning" || state == "ready" || state == "error" { recordWiFiEvent("scan=" + state) }'),
+        ('func writeNetworkConnectState(state, message, ssid string) {',
+         '\n\trecordWiFiEvent("connect=" + state)'),
+        ('\thttp.HandleFunc("/healthz", healthzHandler)',
+         '\n\thttp.HandleFunc("/api/network/diagnostic", wifiDiagnosticsHandler)'),
+    ):
+        assert source.count(anchor) == 1, anchor
+        source = source.replace(anchor, anchor + instrumentation, 1)
     update_handler = "func updateStatusHandler("
     assert source.count(update_handler) == 1, 'review the inherited update handler'
     source = source.replace(update_handler, "func legacyUpdateStatusHandler(", 1)
-    for name in ("update.go", "update_test.go", "wifi-restart.go", "wifi-restart_test.go"):
+    for name in ("update.go", "update_test.go", "wifi-restart.go", "wifi-restart_test.go", "wifi-diagnostics.go"):
         (out / name).write_bytes((repo / "runtime/v2" / name).read_bytes())
 elif sys.argv[3:]:
     raise SystemExit("Unknown V2 backend option")

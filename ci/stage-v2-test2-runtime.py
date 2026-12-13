@@ -170,12 +170,42 @@ def stage_wifi_restart(target):
         ("if(st.state==='error')throw new Error(st.message||'Falha ao buscar redes');",
          "if(st.state==='error'){renderNetworks([]);hint.textContent=st.message||'Falha ao buscar redes';"
          "btn.disabled=false;btn.textContent='↻ Buscar redes';return}"),
-        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R7'"),
+        ("vs.version||'PU2PNY-V2'", "'V2 · Wi-Fi R8'"),
     )
     for before, after in changes:
         if page.count(before) != 1:
             raise ValueError(f"Review Wi-Fi restart wizard anchor: {before}")
         page = page.replace(before, after, 1)
+    runtime = Path(__file__).resolve().parents[1] / "runtime/v2"
+    trace = (runtime / "wifi-diagnostics.js").read_text()
+    button = '<button class="btn" type="button" data-wifi-diagnostic>Baixar log da conexão</button>'
+    for anchor in ('<div class="languagebox">', '<div class="reconnectbox">',
+                   '<section id="step1">', '<section id="step2" class="hidden">',
+                   '<section id="step3" class="hidden">', '<section id="step4" class="hidden">'):
+        if page.count(anchor) != 1:
+            raise ValueError(f"Review diagnostic button: {anchor}")
+        page = page.replace(anchor, anchor + '\n' + button, 1)
+    for anchor, event in (
+        ('  if(n>1&&!alreadyProvisioned&&!setupOnline(lastConnectivity))n=1;', '"screen=" + n'),
+        ("  let ov=q('reconnectOverlay');ov.hidden=false;", '"reconnect_overlay"'),
+        ("    let v=sel.value;localStorage.setItem('pu2pny-language',v);", '"language_selected"'),
+        ("  btn.disabled=true;btn.textContent='Buscando...';", '"scan_requested"'),
+        ("      if(st.ssid!==ssid&&st.state!=='recovery_ap')", None),
+        ("  q('wifiConnect').disabled=true;\n  showReconnect(ssid);", '"save_requested"'),
+        ("      location.replace(base+'/');", '"lan_ready"'),
+    ):
+        if page.count(anchor) != 1:
+            raise ValueError(f"Review wizard trace: {anchor}")
+        if event is None:
+            page = page.replace(anchor,
+                '      if(["saving","restarting","connected","error","recovery_ap"].includes(st.state)) '
+                'pu2pnyWiFiLog("connect=" + st.state);\n' + anchor, 1)
+        else:
+            page = page.replace(anchor, anchor + '\n    pu2pnyWiFiLog(' + event + ');', 1)
+    main_script = '<script>\nconst q=id=>document.getElementById(id);'
+    if page.count(main_script) != 1:
+        raise ValueError("Review wizard diagnostic initialization")
+    page = page.replace(main_script, '<script>\n' + trace + '\n</script>\n' + main_script, 1)
     light_styles = """
 <style>
 html[data-theme=light] .notice,html[data-theme=light] .info {color:#154468}
@@ -244,15 +274,21 @@ if test -r "$DIRECT_CONF"; then
   DHCP_PID=""
   WPA_LINK=0
   WPA_STARTED=0
+  note_wifi_boot(){
+    printf '%s %s\n' "$(cut -d' ' -f1 /proc/uptime)" "$1" >>"$RUN/wifi-boot-events"
+  }
+  note_wifi_boot profile_loaded
   printf "%s\n" starting >"$RUN/wifi-boot-stage"
   rm -f "$WPA_PIDFILE"
   if test -n "$SAVED_IF" && wpa_supplicant -B -P "$WPA_PIDFILE" -i "$SAVED_IF" \
       -c "$DIRECT_CONF" -D nl80211 >"$RUN/wpa-boot.log" 2>&1; then
     WPA_STARTED=1
+    note_wifi_boot supplicant_started
     for _ in $(seq 1 60); do
       if wpa_cli -p /run/wpa_supplicant -i "$SAVED_IF" status 2>/dev/null |
          grep -qx 'wpa_state=COMPLETED'; then
         WPA_LINK=1
+        note_wifi_boot authentication_confirmed
         break
       fi
       sleep 0.5
@@ -283,6 +319,7 @@ case "$1" in
 esac
 DHCEOF
     chmod 0755 "$RUN/udhcpc.sh"
+    note_wifi_boot dhcp_started
     busybox udhcpc -f -n -i "$SAVED_IF" -t 10 -T 2 -s "$RUN/udhcpc.sh" >"$RUN/udhcpc-boot.log" 2>&1 &
     DHCP_PID=$!
     for _ in $(seq 1 50); do
@@ -292,6 +329,7 @@ DHCEOF
     done
     if has_global_v4 "$SAVED_IF"; then
       WIFI_BOOT_OK=1
+      note_wifi_boot ipv4_ready
       printf "%s\n" ipv4_ready >"$RUN/wifi-boot-stage"
       touch "$STATE/ap-disabled"
       rm -f "$STATE/ap-auto-disabled" "$STATE/wifi-pending"
@@ -311,12 +349,15 @@ DHCEOF
     rm -f "/run/wpa_supplicant/$SAVED_IF" "$STATE/ap-disabled" "$STATE/ap-auto-disabled"
     if test "$WPA_LINK" = 1; then
       printf "%s\n" dhcp_failed >"$RUN/wifi-boot-stage"
+      note_wifi_boot dhcp_failed
       write_connect_state recovery_ap "Associou ao Wi-Fi, mas o roteador não entregou IP via DHCP. Reconecte ao AP." "$SAVED_SSID"
     elif test "$WPA_STARTED" != 1; then
       printf "%s\n" supplicant_failed >"$RUN/wifi-boot-stage"
+      note_wifi_boot supplicant_failed
       write_connect_state recovery_ap "O serviço Wi-Fi não conseguiu iniciar a interface cliente. Reconecte ao AP para diagnóstico." "$SAVED_SSID"
     else
       printf "%s\n" authentication_failed >"$RUN/wifi-boot-stage"
+      note_wifi_boot authentication_failed
       write_connect_state recovery_ap "Não foi possível autenticar no Wi-Fi salvo. Confira a senha e se a rede é 2.4 GHz." "$SAVED_SSID"
     fi
     log "direct wpa_supplicant failed (WPA_LINK=$WPA_LINK); falling back to AP"
@@ -353,6 +394,12 @@ if nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq 'PU2PNY-WIFI'; then
       *) summary="A associação ao Wi-Fi salvo não foi confirmada." ;;
     esac
     write_connect_state recovery_ap "$summary Reconecte ao AP para tentar novamente." "$SAVED_SSID" """.rstrip(), 1)
+    marker = '\nwrite_status\nmaybe_maintenance\n'
+    if script.count(marker) != 1:
+        raise ValueError("Review initial network report checkpoint")
+    script = script.replace(marker, '\nwrite_status\n'
+        'systemctl start --no-block 2pny-zero-w-boot-report.service >/dev/null 2>&1 || true\n'
+        'maybe_maintenance\n', 1)
     network.write_text(script)
 
     switch = target / "usr/local/sbin/2pny-network-switch"

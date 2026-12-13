@@ -64,6 +64,11 @@ if phase in ("starting", "supplicant_failed", "authentication_failed", "dhcp_fai
     print("wifi_boot_stage=" + phase)
 PYTHON
     test ! -d /sys/module/brcmfmac || printf 'brcmfmac_module=present\n'
+    printf '\\nEventos do assistente e do servidor\\n'
+    tail -n 100 /var/lib/2pny/wifi-diagnostic.log 2>/dev/null || true
+    printf '\\nEventos do boot (segundos desde inicialização)\\n'
+    tail -n 100 /run/2pny/wifi-boot-events 2>/dev/null || true
+    printf '\\nEstado do driver\\n'
     printf 'wifi_driver_mentioned='; kernel_state 'brcmfmac'
     printf 'wifi_firmware_load_error='; kernel_state 'brcmfmac.*(fail|error)|[Ff]ailed.*brcmfmac'
     iw dev 2>/dev/null | awk '$1 == "Interface" {print "wifi_interface=" $2} $1 == "type" {print "wifi_mode=" $2}' || true
