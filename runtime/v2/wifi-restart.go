@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -211,13 +212,67 @@ func directWiFiLink(wifis []string) (string, string, int, string, float64) {
 // evidence that the hotspot has joined the selected Wi-Fi.
 func setupReadyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	wanted := r.URL.Query().Get("ssid")
+	if wanted == "" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	} else {
+		origin := r.Header.Get("Origin")
+		w.Header().Set("Vary", "Origin")
+		if origin == "http://"+setup513IP || origin == "http://pu2pny-v2.local" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+		} else if !sameOrigin(r) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	}
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	ready := !captive513Request(r) && setupHasInternet(cachedConnectivitySnapshot())
+	ready := false
+	if !captive513Request(r) {
+		if wanted != "" {
+			ready = setupWiFiHasIPv4(r.Context(), wanted)
+		} else {
+			ready = setupHasInternet(cachedConnectivitySnapshot())
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ready": ready})
+}
+
+func setupWiFiHasIPv4(ctx context.Context, wanted string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, name := range wifiInterfaces() {
+		link, err := exec.CommandContext(ctx, findIWBinary(), "dev", name, "link").Output()
+		if err != nil || !wifiLinkMatchesSSID(string(link), wanted) {
+			continue
+		}
+		iface, err := net.InterfaceByName(name)
+		if err != nil {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, addr := range addrs {
+			if ip, ok := addr.(*net.IPNet); ok && ip.IP.To4() != nil &&
+				ip.IP.IsGlobalUnicast() && ip.IP.String() != setup513IP {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func wifiLinkMatchesSSID(link, wanted string) bool {
+	if !strings.HasPrefix(link, "Connected to ") {
+		return false
+	}
+	for _, line := range strings.Split(link, "\n") {
+		if ssid, ok := strings.CutPrefix(strings.TrimLeft(line, " \t"), "SSID: "); ok {
+			return ssid == wanted
+		}
+	}
+	return false
 }
 
 func setupHasInternet(c ConnectivityStatus) bool {

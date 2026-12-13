@@ -43,3 +43,19 @@ func TestWiFiPSK(t *testing.T) {
 		t.Fatal("accepted invalid passphrase")
 	}
 }
+
+func TestWiFiLinkMatchesSSID(t *testing.T) {
+	for _, tt := range []struct {
+		link   string
+		wanted string
+		match  bool
+	}{
+		{"Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n\tSSID: Rede Casa\n", "Rede Casa", true},
+		{"Connected to aa:bb:cc:dd:ee:ff (on wlan0)\n\tSSID: Rede Casa 2\n", "Rede Casa", false},
+		{"Not connected.\n", "Rede Casa", false},
+	} {
+		if got := wifiLinkMatchesSSID(tt.link, tt.wanted); got != tt.match {
+			t.Errorf("wifiLinkMatchesSSID(%q, %q) = %v, want %v", tt.link, tt.wanted, got, tt.match)
+		}
+	}
+}

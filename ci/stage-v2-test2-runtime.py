@@ -147,10 +147,15 @@ def stage_wifi_restart(target):
         ("setTimeout(()=>ctl.abort(),900)", "setTimeout(()=>ctl.abort(),3500)"),
         ("await fetch(base+'/healthz?ts='+Date.now(),{mode:'no-cors',cache:'no-store',signal:ctl?ctl.signal:undefined});\n"
          "    if(t)clearTimeout(t);return true",
-         "let response=await fetch(base+'/api/setup/ready',{cache:'no-store',signal:ctl?ctl.signal:undefined});\n"
+         "let readyURL=base+'/api/setup/ready'+(ssid?'?ssid='+encodeURIComponent(ssid):'');\n"
+         "    let response=await fetch(readyURL,{cache:'no-store',signal:ctl?ctl.signal:undefined});\n"
          "    if(t)clearTimeout(t);return response.ok&&(await response.json()).ready===true"),
+        ("async function reachable(base){", "async function reachable(base,ssid){"),
+        ("async function continueAfterReconnect(){", "async function continueAfterReconnect(ssid){"),
+        ("    if(await reachable(base)){", "    if(await reachable(base,ssid)){"),
         ("if(location.hostname==='10.43.0.1'&&await continueAfterReconnect())return",
-         "if(await continueAfterReconnect())return"),
+         "if(await continueAfterReconnect(ssid))return"),
+        ("        if(await continueAfterReconnect())return", "        if(await continueAfterReconnect(ssid))return"),
         ("if(st.ssid!==ssid){await new Promise(r=>setTimeout(r,400));continue}",
          "if(st.ssid!==ssid&&st.state!=='recovery_ap'){await new Promise(r=>setTimeout(r,400));continue}"),
 
@@ -192,11 +197,13 @@ def stage_wifi_restart(target):
         ("  btn.disabled=true;btn.textContent='Buscando...';", '"scan_requested"'),
         ("      if(st.ssid!==ssid&&st.state!=='recovery_ap')", None),
         ("  q('wifiConnect').disabled=true;\n  showReconnect(ssid);", '"save_requested"'),
-        ("      location.replace(base+'/');", '"lan_ready"'),
+        ("      location.replace(base+'/');", None),
     ):
         if page.count(anchor) != 1:
             raise ValueError(f"Review wizard trace: {anchor}")
-        if event is None:
+        if anchor == "      location.replace(base+'/');":
+            page = page.replace(anchor, '      pu2pnyWiFiLog("wifi_ipv4_confirmed");\n' + anchor, 1)
+        elif event is None:
             page = page.replace(anchor,
                 '      if(["saving","restarting","connected","error","recovery_ap"].includes(st.state)) '
                 'pu2pnyWiFiLog("connect=" + st.state);\n' + anchor, 1)
