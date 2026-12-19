@@ -12,7 +12,7 @@
   <div class="navtools"><span class="pill"><span id="clockLocal">--:--:--</span></span><button class="btn" id="themeToggle">☀ Claro</button></div>
 </header>
 <main class="main">
-<div class="top"><div><h1>APRS / D-PRS</h1><p>Mensagens APRS. Esta instalação não publica posição, GPS nem beacon; o APRS é usado somente para mensagens.</p></div><button class="btn" id="refresh">Atualizar agora</button></div>
+<div class="top"><div><h1>APRS / D-PRS</h1><p>Mensagens APRS e, opcionalmente, posição manual publicada na rede APRS-IS (internet). O rádio digital não envia APRS por RF.</p></div><button class="btn" id="refresh">Atualizar agora</button></div>
 <section class="section"><div class="grid2">
 <article class="card"><h2>Enviar mensagem</h2>
   <label>Indicativo destino</label><input id="to" placeholder="Ex.: PU2ABC" autocapitalize="characters" maxlength="9">
@@ -26,15 +26,37 @@
 </article>
 <article class="card"><h2>Mensagens</h2><div id="messages"><div class="muted">Sem mensagens.</div></div></article>
 </div></section>
+<section class="section"><article class="card"><h2>Localização (manual)</h2>
+  <p class="muted">Publica a posição do hotspot na rede APRS (aparece no aprs.fi) pela internet. Útil ao mover o hotspot (ex.: no carro) — atualize e salve. O rádio digital não envia APRS por RF.</p>
+  <label><input type="checkbox" id="posEnabled" style="width:auto"> Publicar posição</label>
+  <div class="grid2" style="margin-top:10px">
+    <div class="field"><label>Latitude</label><input id="lat" inputmode="decimal" placeholder="-23.3170"></div>
+    <div class="field"><label>Longitude</label><input id="lon" inputmode="decimal" placeholder="-46.2230"></div>
+  </div>
+  <div class="grid2" style="margin-top:10px">
+    <div class="field"><label>Símbolo (2 caracteres)</label><input id="sym" maxlength="2" placeholder="/-"></div>
+    <div class="field"><label>Intervalo (min)</label><input id="interval" inputmode="numeric" placeholder="30"></div>
+  </div>
+  <label style="margin-top:10px">Comentário (até 43)</label><input id="comment" maxlength="43" placeholder="PU2PNY hotspot">
+  <button class="btn primary" id="savePos" style="margin-top:12px">Salvar posição</button>
+  <p id="posResult" class="statusmsg"></p>
+  <div class="row" data-real-only style="margin-top:8px"><span>Última posição enviada</span><b id="lastBeacon">—</b></div>
+</article></section>
 </main></div>
 <script src="ui-common.js"></script><script>
 PNY.nav('aprs');PNY.initTheme();
 var params=new URLSearchParams(location.search);if(params.get('to'))PNY.q('to').value=params.get('to');
-async function load(){try{var d=await PNY.getj('/api/aprs'),st=d.status||{},msgs=st.messages||[];
+async function load(){try{var d=await PNY.getj('/api/aprs'),st=d.status||{},msgs=st.messages||[];window.aprsSettings=d.settings||{};
   PNY.q('login').textContent=st.login_state||st.login||'—';PNY.q('lastRx').textContent=st.last_rx?PNY.fmtTime(st.last_rx):'—';PNY.q('lastTx').textContent=st.last_tx?PNY.fmtTime(st.last_tx):'—';
   var host=PNY.q('messages');
   if(!msgs.length){host.innerHTML='<div class="muted">Sem mensagens.</div>'}
   else host.innerHTML=msgs.slice(-40).reverse().map(function(m){var dir=m.direction==='in'?'in':'out';return '<div class="msg"><span class="dir '+dir+'">'+(dir==='in'?'RX':'TX')+'</span><div><b>'+PNY.esc(m.station||'—')+'</b><div class="muted">'+PNY.esc(m.text||'')+'</div></div><span class="when">'+PNY.esc(PNY.fmtTime(m.timestamp))+'</span></div>'}).join('');
+  if(!window.aprsPosInit){window.aprsPosInit=true;var set=window.aprsSettings||{};
+    PNY.q('posEnabled').checked=!!set.position_enabled;
+    if(set.latitude!=null)PNY.q('lat').value=set.latitude;
+    if(set.longitude!=null)PNY.q('lon').value=set.longitude;
+    PNY.q('sym').value=set.aprs_symbol||'/-';PNY.q('interval').value=set.beacon_interval_min||30;PNY.q('comment').value=set.aprs_comment||'';}
+  PNY.q('lastBeacon').textContent=st.last_beacon?PNY.fmtTime(st.last_beacon):'—';
   PNY.sweepRealOnly(document);
 }catch(e){}}
 PNY.q('send').onclick=async function(){var to=PNY.q('to').value.trim().toUpperCase(),text=PNY.q('text').value.trim();
@@ -42,6 +64,17 @@ PNY.q('send').onclick=async function(){var to=PNY.q('to').value.trim().toUpperCa
   var op=PNY.operation('Enviando mensagem APRS','Publicando via APRS-IS e aguardando confirmação...');
   try{await PNY.getj('/api/aprs/message',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:to,text:text}),pnySilent:true},15000);op.done('Mensagem enviada.');PNY.q('text').value='';setTimeout(load,800)}
   catch(e){op.error(e.message);PNY.q('sendResult').textContent=e.message}
+};
+PNY.q('savePos').onclick=async function(){var s=window.aprsSettings||{};
+  var body={enabled:!!s.enabled,server:s.server||'',port:s.port||0,ssid:(s.ssid==null?10:s.ssid),
+    position_enabled:PNY.q('posEnabled').checked,
+    latitude:parseFloat(PNY.q('lat').value),longitude:parseFloat(PNY.q('lon').value),
+    aprs_symbol:(PNY.q('sym').value||'/-'),aprs_comment:PNY.q('comment').value,
+    beacon_interval_min:parseInt(PNY.q('interval').value,10)||30};
+  if(body.position_enabled&&(isNaN(body.latitude)||isNaN(body.longitude))){PNY.q('posResult').textContent='Preencha latitude e longitude válidas.';return}
+  var op=PNY.operation('Salvando posição','Aplicando e reiniciando o serviço APRS...');
+  try{await PNY.getj('/api/aprs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),pnySilent:true},15000);op.done('Posição salva.');PNY.q('posResult').textContent=body.position_enabled?'Posição ativa. Beacon a cada '+body.beacon_interval_min+' min.':'Posição desativada.';setTimeout(load,800)}
+  catch(e){op.error(e.message);PNY.q('posResult').textContent=e.message}
 };
 PNY.q('refresh').onclick=load;load();setInterval(function(){if(!document.hidden)load()},8000);
 </script></body></html>
