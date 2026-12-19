@@ -152,5 +152,11 @@ def apply(root, board, backend, xombe_dir):
     put('etc/systemd/system/pu2pny-crossmode.service', SERVICE, 0o644)
     put('etc/2pny/crossmode-codec', 'xombe 2f0a8e7 armv6hf (MIT); crossmode OPT-IN/OFF\n', 0o644)
 
+    # Diagnostic collector (read-only, sanitized) for the Expert page / support.
+    # Installed as a reachable tool now; the Expert button that runs it and the
+    # standard MMDVMHost-native multi-display path are wired next.
+    put('usr/local/sbin/2pny-diag-collect',
+        (REPO / 'runtime/diag/2pny-diag-collect').read_text(), 0o755)
+
     put('etc/2pny/v2-build', 'PU2PNY-V2-TEST-3\n', 0o644)
     return changed
