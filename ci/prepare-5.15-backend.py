@@ -10,13 +10,15 @@ Additional 5.15 blocks (profile-apply speed, YSF resilience) are appended here
 as they are implemented.
 """
 from pathlib import Path
+import os
 import subprocess
 import sys
 
 repo = Path(__file__).resolve().parents[1]
 out = Path(sys.argv[1]).resolve()
 arch = sys.argv[2]
-subprocess.run([sys.executable, str(repo / 'ci/prepare-5.14-backend.py'), str(out), arch], check=True)
+subprocess.run([sys.executable, str(repo / 'ci/prepare-5.14-backend.py'), str(out), arch], check=True,
+               env={**os.environ, 'PU2PNY_DAEMON_SOURCE': 'src/2pnyd-main-0.3.30.go'})
 main = out / 'main.go'
 source = main.read_text()
 

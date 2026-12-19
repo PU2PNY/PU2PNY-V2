@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reconstruct the published backend, then apply only the 5.02 scope."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -8,7 +9,7 @@ repo = Path(__file__).resolve().parents[1]
 out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 base = out/'main.go'
-subprocess.run([sys.executable, str(repo/'ci/patch-backend-5.00.000.py'), str(repo/'src/2pnyd-main-0.3.27.go'), str(base)], check=True)
+subprocess.run([sys.executable, str(repo/'ci/patch-backend-5.00.000.py'), str(repo / os.environ.get('PU2PNY_DAEMON_SOURCE', 'src/2pnyd-main-0.3.27.go')), str(base)], check=True)
 subprocess.run([sys.executable, str(repo/'ci/patch-display-5.00.001.py'), 'go', str(base), str(base)], check=True)
 text = base.read_text()
 for old, new in (

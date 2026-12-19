@@ -14,6 +14,16 @@ on:
       - 'ci/prepare-v2-test-2-backend.py'
       - 'ci/prepare-v2-backend.py'
       - 'panel/**'
+      - 'src/2pnyd-main-0.3.30.go'
+      - 'src/2pny-update-manager-0.3.31.113.py'
+      - 'src/2pny-config-tool-0.3.0.py'
+      - 'src/2pny-aprs-0.3.28.py'
+      - 'ci/prepare-5.15-backend.py'
+      - 'ci/prepare-5.02-backend.py'
+      - 'ci/patch-backend-0.3.31.117.py'
+      - 'ci/test-ota-*.py'
+      - 'ci/test-config-tool.py'
+      - 'ci/test-aprs-position.py'
   workflow_dispatch:
 env:
   SOURCE_COMMIT: ${{ github.sha }}
@@ -44,6 +54,10 @@ jobs:
           python3 ci/prepare-v2-test-2-backend.py "$RUNNER_TEMP/backend" arm32
           python3 ci/test-5.13.py
           python3 ci/test-5.15.py
+          python3 ci/test-ota-package.py
+          python3 ci/test-ota-download.py
+          python3 ci/test-config-tool.py
+          python3 ci/test-aprs-position.py
           cd "$RUNNER_TEMP/backend"
           env -u GOOS -u GOARCH -u GOARM go test ./...
           go build -trimpath -o "$RUNNER_TEMP/2pnyd" .
@@ -114,6 +128,11 @@ jobs:
           Base: TEST-2 (Raspbian 5.12.002), caminho RF Normal INTOCADO. Crossmode é OPT-IN e
           vem DESLIGADO (ENABLED=0): sem ligar, o hotspot funciona igual ao TEST-2.
 
+          Inclui PRs #3, #4 e #5: daemon 0.3.30 (versão interna 5.15.000),
+          gerenciador OTA 0.3.31.113, backup/importação/reset 0.3.0 e APRS-IS 0.3.28
+          com posição manual opt-in. Testes SW dos quatro componentes são obrigatórios.
+          A release TEST-3 anterior fica preservada para rollback.
+
           Novo: codec AMBE **xombe** (MIT, C99) — AMBE 2400 (D-Star) + AMBE+2 (DMR/YSF),
           transcodificação D-Star<->DMR em espaço de parâmetros. Cross-compilado ARMv6 hard-float
           (roda no Pi Zero W e no Pi 4), auto-teste (88/88) e verificação sob qemu passaram na CI.
@@ -126,9 +145,10 @@ jobs:
           xombe avisa que patentes AMBE podem estar em vigor em algumas jurisdições; distribuído sob
           a licença MIT dele, por decisão do dono.
           EOF
-          gh release create pu2pny-v2-test-3 \
+          tag="pu2pny-v2-test-3-${SOURCE_COMMIT:0:12}"
+          gh release create "$tag" \
             ./pu2pny-32-v2-test-3.img.xz ./pu2pny-32-v2-test-3.img.xz.sha256 ./BUILD-INFO-32.json \
             --repo "$GITHUB_REPOSITORY" --target "$SOURCE_COMMIT" --prerelease \
             --title 'PU2PNY-V2 TEST-3 (xombe AMBE codec, crossmode opt-in/OFF) — TEST, não aprovado' \
             --notes-file RELEASE-NOTES.md
-          gh release view pu2pny-v2-test-3 --repo "$GITHUB_REPOSITORY" --json tagName,assets
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,assets

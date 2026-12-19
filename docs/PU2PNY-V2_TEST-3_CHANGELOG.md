@@ -55,3 +55,15 @@ against the real 5.12.002 base with zero undeclared/missing paths and zero prote
 violations; crossmode verified OFF by default and the service verified non-autostart;
 xz/SHA-256/ext4 fsck/read-only remount/bootloader gates enforced by `ci/build-v2-test-3.py`.
 RF / live crossmode / audio: NOT verified on hardware.
+
+## 2026-12-19 — integração do handoff V2
+
+- PRs #3 → #4 → #5 incorporadas em `build/v2-test-3`, sem recomeçar ou substituir a base.
+- Daemon 0.3.30 passa pela cadeia histórica completa até 5.15.000; overlay instala
+  manager 0.3.31.113, config-tool 0.3.0 e APRS 0.3.28 com modo executável.
+- APRS posição manual é opt-in; RF normal, Nextion, bootloader e base 5.12.002 preservados.
+- SW local: preparação completa e os quatro testes do handoff PASS; teste estático 5.15 PASS.
+- Go ARMv6, montagem da imagem, SHA-256 e integridade XZ: pendentes de CI.
+- Release anterior preservada; nova tag por commit evita sobrescrever rollback.
+- HW / PROD: NÃO VERIFICADO / NÃO APROVADO. Checklist físico: boot/AP, Wi-Fi,
+  painel, DMR simplex, D-Star, YSF, Nextion, OTA/rollback, backup/importação e APRS-IS.

@@ -116,6 +116,14 @@ def main():
             assert hdr[:4] == b'\x7fELF' and hdr[4] == ELF_CLASS and \
                 struct.unpack('<H', hdr[18:20])[0] == 40, bin_name
         assert (root / 'usr/local/bin/2pnyd').read_bytes() == backend.read_bytes()
+        for name, source in (
+            ('2pny-update-manager', '2pny-update-manager-0.3.31.113.py'),
+            ('2pny-config-tool', '2pny-config-tool-0.3.0.py'),
+            ('2pny-aprs', '2pny-aprs-0.3.28.py'),
+        ):
+            installed = root / 'usr/local/sbin' / name
+            assert installed.read_bytes() == (REPO / 'src' / source).read_bytes(), name
+            assert installed.stat().st_mode & 0o777 == 0o755, name
         for p, v in after.items():
             assert v['uid'] != 1001 and v['gid'] != 1001, ('CI owner leaked', p)
         run(['sync'])

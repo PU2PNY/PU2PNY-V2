@@ -158,5 +158,15 @@ def apply(root, board, backend, xombe_dir):
     put('usr/local/sbin/2pny-diag-collect',
         (REPO / 'runtime/diag/2pny-diag-collect').read_text(), 0o755)
 
+    # V2 handoff: install the exact SW-tested helper versions (retain backups).
+    for name, source in (
+        ('2pny-update-manager', '2pny-update-manager-0.3.31.113.py'),
+        ('2pny-config-tool', '2pny-config-tool-0.3.0.py'),
+        ('2pny-aprs', '2pny-aprs-0.3.28.py'),
+    ):
+        data = (REPO / 'src' / source).read_bytes()
+        compile(data, source, 'exec')
+        put('usr/local/sbin/' + name, data, 0o755)
+
     put('etc/2pny/v2-build', 'PU2PNY-V2-TEST-3\n', 0o644)
     return changed

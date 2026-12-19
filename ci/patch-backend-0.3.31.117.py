@@ -14,7 +14,8 @@ def one(old,new,label):
     if n!=1: raise SystemExit(f'{label}: anchor count={n}')
     s=s.replace(old,new,1)
 
-one('appVersion            = "0.3.27-alpha"','appVersion            = "0.3.31.117"','version')
+version = '0.3.30-alpha' if 'appVersion            = "0.3.30-alpha"' in s else '0.3.27-alpha'
+one('appVersion            = "'+version+'"','appVersion            = "0.3.31.117"','version')
 one('''\t\tov := map[string]any{\n\t\t\t"enabled": false, "type": "nextion_mmdvm", "layout": 9,\n\t\t\t"renderer": "pu2pny-modern-v2", "model_profile": "auto", "resolution": "",\n\t\t}''',
     '''\t\tov := map[string]any{\n\t\t\t"enabled": false, "type": "nextion_mmdvm", "layout": 2,\n\t\t\t"renderer": "mmdvmhost-native", "model_profile": "auto", "resolution": "",\n\t\t}''','display GET default')
 one('''\t\tif in.Renderer == "" {\n\t\t\tif in.Layout == 2 || in.Layout == 3 { in.Renderer = "mmdvmhost-native" } else { in.Renderer = "pu2pny-modern-v2" }\n\t\t}''',
