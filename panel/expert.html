@@ -42,6 +42,16 @@
   <div class="actions" style="margin-top:10px"><button class="btn primary" id="fullReport">Gerar relatório completo</button><a class="btn hidden" id="reportDownload" download="pu2pny-relatorio-completo.txt">Baixar relatório</a></div>
   <p id="reportResult" class="statusmsg"></p>
 </article></section>
+<section class="section"><article class="card"><h2>Configuração</h2>
+  <p class="muted">Backup, restauração e padrão de fábrica. O backup <b>não inclui senhas</b> de Wi-Fi nem QRZ.</p>
+  <div class="actions" style="margin-top:10px">
+    <a class="btn primary" href="/api/config/export">Baixar backup</a>
+    <input type="file" id="cfgFile" accept=".gz,.tgz,application/gzip" style="display:none">
+    <button class="btn" id="cfgPick">Importar backup…</button>
+    <button class="btn danger" id="cfgReset">Restaurar padrão de fábrica</button>
+  </div>
+  <p id="cfgResult" class="statusmsg"></p>
+</article></section>
 <section class="section"><div class="card"><h2>Detalhes técnicos</h2><details><summary>Ver JSON do estado</summary><pre id="raw" style="max-height:340px;overflow:auto;white-space:pre-wrap">Carregando...</pre></details></div></section>
 </main></div>
 <script src="ui-common.js"></script><script>
@@ -77,6 +87,26 @@ q('fullReport').onclick=async function(){
     }
     q('reportResult').textContent='Relatório completo gerado em '+(r.generated?PNY.fmtTime(r.generated):new Date().toLocaleString(PNY.locale()))+'.';
   }catch(e){op.error(e.message);q('reportResult').textContent='Não foi possível gerar o relatório completo. '+e.message}
+};
+q('cfgPick').onclick=function(){q('cfgFile').click()};
+q('cfgFile').onchange=async function(){var f=this.files&&this.files[0];if(!f){return}
+  var op=PNY.operation('Importando configuração','Enviando e validando o arquivo de backup...');
+  try{var fd=new FormData();fd.append('file',f);
+    var r=await fetch('/api/config/import',{method:'POST',body:fd}),j=await r.json().catch(function(){return{}});
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+    op.done('Configuração importada.');q('cfgResult').textContent='Importado. Reinicie o hotspot para aplicar.';
+    if(j.reboot_required&&confirm('Configuração importada. Reiniciar o hotspot agora para aplicar?')){PNY.getj('/api/system',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reboot'}),pnySilent:true},5000).catch(function(){})}
+  }catch(e){op.error(e.message);q('cfgResult').textContent=e.message}
+  this.value='';
+};
+q('cfgReset').onclick=async function(){
+  if(!confirm('Restaurar padrão de fábrica? Isso apaga indicativo, ID, protocolo, redes Wi-Fi e demais ajustes. Um backup será salvo no próprio aparelho.'))return;
+  if(!confirm('Tem certeza? O hotspot volta ao modo de configuração inicial (rede PU2PNY-V2 + assistente).'))return;
+  var op=PNY.operation('Restaurando padrão de fábrica','Salvando backup e apagando a configuração...');
+  try{var j=await PNY.getj('/api/system',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'factory-reset'}),pnySilent:true},30000);
+    op.done(j.message||'Configuração apagada.');q('cfgResult').textContent=j.message||'Configuração apagada.';
+    if(j.reboot_required&&confirm('Reiniciar agora para voltar ao assistente?')){PNY.getj('/api/system',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reboot'}),pnySilent:true},5000).catch(function(){})}
+  }catch(e){op.error(e.message);q('cfgResult').textContent=e.message}
 };
 q('refresh').onclick=load;load();setInterval(function(){if(!document.hidden)load()},5000);
 </script></body></html>
