@@ -1,0 +1,189 @@
+--- main.go	2026-12-20 11:57:23.339509700 -0300
++++ main.go	2026-12-20 11:57:23.339509700 -0300
+@@ -2550,7 +2550,7 @@
+ 	}
+ 	if r.Method!=http.MethodGet { http.Error(w,"GET or POST required",405);return }
+ 	client:=&http.Client{Timeout:6*time.Second}
+-	req,_:=http.NewRequest(http.MethodGet,"https://api.github.com/repos/PU2PNY/2PNY-OS/releases?per_page=12",nil);req.Header.Set("User-Agent","PU2PNY-OS/"+appVersion)
++	req,_:=http.NewRequest(http.MethodGet,"https://api.github.com/repos/PU2PNY/PU2PNY-V2/releases?per_page=12",nil);req.Header.Set("User-Agent","PU2PNY-OS/"+appVersion)
+ 	resp,err:=client.Do(req)
+ 	updater:=map[string]any{"state":"idle","backups":[]any{}}
+ 	if out,e:=exec.Command("/usr/local/sbin/2pny-update-manager","status").CombinedOutput();e==nil { _=json.Unmarshal(out,&updater) }
+@@ -2715,6 +2715,63 @@
+ 	v:=readPublicJSON(settings);if _,ok:=v["enabled"];!ok{v["enabled"]=true};if _,ok:=v["language"];!ok{v["language"]="pt"};return v,fileExists(hourly)
+ }
+ 
++func configExportHandler(w http.ResponseWriter, r *http.Request) {
++	if r.Method != http.MethodGet {
++		http.Error(w, "GET required", 405)
++		return
++	}
++	tmp, err := os.CreateTemp("", "2pny-config-*.tar.gz")
++	if err != nil {
++		writeJSON(w, 500, map[string]any{"error": "não foi possível preparar o backup"})
++		return
++	}
++	tmpPath := tmp.Name()
++	tmp.Close()
++	defer os.Remove(tmpPath)
++	out, err := exec.Command("/usr/local/sbin/2pny-config-tool", "export", tmpPath).CombinedOutput()
++	if err != nil {
++		writeJSON(w, 500, map[string]any{"error": "falha ao gerar o backup da configuração", "detail": strings.TrimSpace(string(out))})
++		return
++	}
++	name := "pu2pny-config-" + time.Now().UTC().Format("20060102-150405") + ".tar.gz"
++	w.Header().Set("Content-Type", "application/gzip")
++	w.Header().Set("Content-Disposition", "attachment; filename=\""+name+"\"")
++	http.ServeFile(w, r, tmpPath)
++}
++
++func configImportHandler(w http.ResponseWriter, r *http.Request) {
++	if r.Method != http.MethodPost || !sameOrigin(r) {
++		http.Error(w, "request rejected", 403)
++		return
++	}
++	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
++	file, _, err := r.FormFile("file")
++	if err != nil {
++		writeJSON(w, 400, map[string]any{"error": "nenhum arquivo enviado"})
++		return
++	}
++	defer file.Close()
++	tmp, err := os.CreateTemp("", "2pny-import-*.tar.gz")
++	if err != nil {
++		writeJSON(w, 500, map[string]any{"error": "falha ao receber o arquivo"})
++		return
++	}
++	tmpPath := tmp.Name()
++	defer os.Remove(tmpPath)
++	if _, err := io.Copy(tmp, file); err != nil {
++		tmp.Close()
++		writeJSON(w, 400, map[string]any{"error": "falha ao ler o arquivo enviado"})
++		return
++	}
++	tmp.Close()
++	out, err := exec.Command("/usr/local/sbin/2pny-config-tool", "import", tmpPath).CombinedOutput()
++	if err != nil {
++		writeJSON(w, 400, map[string]any{"error": "arquivo de configuração inválido", "detail": strings.TrimSpace(string(out))})
++		return
++	}
++	writeJSON(w, 200, map[string]any{"ok": true, "reboot_required": true, "message": "Configuração importada. Reinicie o hotspot para aplicar.", "detail": strings.TrimSpace(string(out))})
++}
++
+ func systemControlHandler(w http.ResponseWriter, r *http.Request) {
+ 	if r.Method == http.MethodGet {
+ 		tz := strings.TrimSpace(string(func() []byte {
+@@ -3028,12 +3093,24 @@
+ 	ssid := 10
+ 	if v, ok := old["ssid"].(float64); ok && v >= 0 && v <= 15 { ssid = int(v) }
+ 	if v, ok := old["ssid"].(int); ok && v >= 0 && v <= 15 { ssid = v }
+-	// APRS-013: distribution is message-only. Deliberately do not carry
+-	// latitude, longitude, beacon interval, symbol, comment or map metadata.
++	// APRS-013: message-only BY DEFAULT. Position fields are opt-in and carried
++	// through only when the operator has enabled the beacon.
++	posEnabled := false
++	if v, ok := old["position_enabled"].(bool); ok { posEnabled = v }
++	var lat, lon any = old["latitude"], old["longitude"]
++	symbol := "/-"
++	if v, ok := old["aprs_symbol"].(string); ok && strings.TrimSpace(v) != "" { symbol = v }
++	comment := ""
++	if v, ok := old["aprs_comment"].(string); ok { comment = v }
++	interval := 30
++	if v, ok := old["beacon_interval_min"].(float64); ok && v >= 10 && v <= 240 { interval = int(v) }
++	if v, ok := old["beacon_interval_min"].(int); ok && v >= 10 && v <= 240 { interval = v }
+ 	settings := map[string]any{
+ 		"enabled": enabled, "callsign": callsign,
+ 		"server": server, "port": port, "ssid": ssid,
+-		"message_only": true,
++		"message_only": !posEnabled,
++		"position_enabled": posEnabled, "latitude": lat, "longitude": lon,
++		"aprs_symbol": symbol, "aprs_comment": comment, "beacon_interval_min": interval,
+ 	}
+ 	raw, _ := json.MarshalIndent(settings, "", "  ")
+ 	tmp := settingsPath + ".tmp"
+@@ -3057,10 +3134,16 @@
+ 	}
+ 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+ 	var in struct {
+-		Enabled bool   `json:"enabled"`
+-		Server  string `json:"server"`
+-		Port    int    `json:"port"`
+-		SSID    int    `json:"ssid"`
++		Enabled         bool     `json:"enabled"`
++		Server          string   `json:"server"`
++		Port            int      `json:"port"`
++		SSID            int      `json:"ssid"`
++		PositionEnabled bool     `json:"position_enabled"`
++		Latitude        *float64 `json:"latitude"`
++		Longitude       *float64 `json:"longitude"`
++		Symbol          string   `json:"aprs_symbol"`
++		Comment         string   `json:"aprs_comment"`
++		BeaconInterval  int      `json:"beacon_interval_min"`
+ 	}
+ 	if json.NewDecoder(r.Body).Decode(&in) != nil {
+ 		http.Error(w, "invalid JSON", http.StatusBadRequest)
+@@ -3077,15 +3160,38 @@
+ 		http.Error(w, "Servidor APRS-IS inválido", http.StatusBadRequest)
+ 		return
+ 	}
++	if in.PositionEnabled {
++		if in.Latitude == nil || in.Longitude == nil ||
++			*in.Latitude < -90 || *in.Latitude > 90 ||
++			*in.Longitude < -180 || *in.Longitude > 180 {
++			http.Error(w, "Latitude/longitude inválidas para a posição", http.StatusBadRequest)
++			return
++		}
++	}
++	if in.BeaconInterval == 0 { in.BeaconInterval = 30 }
++	if in.BeaconInterval < 10 || in.BeaconInterval > 240 {
++		http.Error(w, "Intervalo do beacon deve ficar entre 10 e 240 minutos", http.StatusBadRequest)
++		return
++	}
++	symbol := strings.TrimSpace(in.Symbol)
++	if len([]rune(symbol)) != 2 { symbol = "/-" }
++	comment := in.Comment
++	if len([]rune(comment)) > 43 { comment = string([]rune(comment)[:43]) }
+ 	var cfg Config
+ 	if b, err := os.ReadFile(configFile); err != nil || json.Unmarshal(b, &cfg) != nil || cfg.Callsign == "" {
+ 		http.Error(w, "Configure o indicativo do hotspot antes do APRS", http.StatusConflict)
+ 		return
+ 	}
++	svcEnabled := in.Enabled || in.PositionEnabled
+ 	obj := map[string]any{
+-		"enabled": in.Enabled, "callsign": strings.ToUpper(strings.TrimSpace(cfg.Callsign)),
+-		"server": in.Server, "port": in.Port, "ssid": in.SSID, "message_only": true,
++		"enabled": svcEnabled, "callsign": strings.ToUpper(strings.TrimSpace(cfg.Callsign)),
++		"server": in.Server, "port": in.Port, "ssid": in.SSID,
++		"message_only":     !in.PositionEnabled,
++		"position_enabled": in.PositionEnabled,
++		"aprs_symbol":      symbol, "aprs_comment": comment, "beacon_interval_min": in.BeaconInterval,
+ 	}
++	if in.Latitude != nil { obj["latitude"] = *in.Latitude }
++	if in.Longitude != nil { obj["longitude"] = *in.Longitude }
+ 	raw, _ := json.MarshalIndent(obj, "", "  ")
+ 	tmp := settingsPath + ".tmp"
+ 	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+@@ -3095,12 +3201,12 @@
+ 		http.Error(w, "Falha ao aplicar APRS", 500); return
+ 	}
+ 	action := "restart"
+-	if !in.Enabled { action = "stop" }
++	if !svcEnabled { action = "stop" }
+ 	if out, err := exec.Command("systemctl", action, "2pny-aprs.service").CombinedOutput(); err != nil {
+ 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": strings.TrimSpace(string(out))})
+ 		return
+ 	}
+-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": in.Enabled, "message_only": true})
++	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": svcEnabled, "position_enabled": in.PositionEnabled, "message_only": !in.PositionEnabled})
+ }
+ 
+ func aprsMessageHandler(w http.ResponseWriter, r *http.Request) {
+@@ -3278,6 +3384,8 @@
+ 	http.HandleFunc("/api/netdiag", netdiagHandler)
+ 	http.HandleFunc("/api/history/summary", historySummaryHandler)
+ 	http.HandleFunc("/api/system", systemControlHandler)
++	http.HandleFunc("/api/config/export", configExportHandler)
++	http.HandleFunc("/api/config/import", configImportHandler)
+ 	http.HandleFunc("/api/system/timezones", systemTimezonesHandler)
+ 	http.HandleFunc("/api/language", languageHandler)
+ 	http.HandleFunc("/api/update", updateStatusHandler)
