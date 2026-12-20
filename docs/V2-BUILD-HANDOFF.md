@@ -1,39 +1,43 @@
 # PU2PNY-V2 — Handoff para gerar a imagem
 
-> Para quem vai concluir (inclui ChatGPT/Codex). LEIA as regras do projeto antes:
-> NÃO reiniciar do zero, NÃO forkar Pi-Star, preservar baseline, testar antes de
-> afirmar. Isto NÃO é um sistema novo — é a continuação da V2. Só falta montar a
-> imagem com o código já escrito e testado em software.
+## ALVO ATUAL (decisão do dono, 19/12/2026)
+Imagem **COMPLETA em Buildroot**, tamanho **<= 500 MB (ideal ~150 MB)**. NÃO é 30 MB:
+com painel + Python + todos os gateways, 30 MB é impossível; ~150 MB é a meta realista.
+Isto substitui a entrega na linha Raspbian test-3 (que funciona, mas é grande) como alvo final.
 
-## Versões correntes (as que valem)
-- Daemon: `src/2pnyd-main-0.3.30.go` -> `/usr/local/bin/2pnyd`
-- Update manager (OTA): `src/2pny-update-manager-0.3.31.113.py` -> `/usr/local/sbin/2pny-update-manager` (núcleo 0.3.31.112 preservado dentro)
-- APRS: `src/2pny-aprs-0.3.28.py` -> `/usr/local/sbin/2pny-aprs`
-- Config backup/reset: `src/2pny-config-tool-0.3.0.py` -> `/usr/local/sbin/2pny-config-tool`
-- Painel: pasta `panel/` (entra pela reescrita do overlay test-1)
+> Regras do projeto valem: NÃO reiniciar do zero, NÃO forkar Pi-Star/WPSD, preservar baseline,
+> testar antes de afirmar, fazer POR ETAPAS mantendo o AP vivo (tentar num tiro só já quebrou o AP).
 
-## PRs abertos (testados só em SW), mesclar nesta ordem
-1. #3 motor OTA (download %, instalar, rollback; daemon lê releases de PU2PNY-V2)
-2. #4 Expert: backup/exportar + importar + reset de fábrica
-3. #5 APRS: localização manual (beacon APRS-IS)
+## De onde partir
+A linha Buildroot JÁ existe e chegou ao stage3: releases `pu2pny-v2-lean-stage1/2/3`
+(pizerow e pi4). Continuar dessa linha, não começar outra.
 
-## Passos para gerar a imagem (build roda no GitHub Actions)
-1. Mesclar #3 -> #4 -> #5 chegando em `build/v2-test-3`.
-2. Daemon: na cadeia `ci/prepare-5.15-backend.py` (copia o 2pnyd-main para main.go e fixa appVersion="5.15.000"), apontar a fonte do daemon de 0.3.27 para `src/2pnyd-main-0.3.30.go`. Conferir que os âncoras usados por `ci/prepare-v2-backend.py` e `ci/prepare-v2-test-2-backend.py` existem no .30 (`http.HandleFunc("/ui-0.3.0.css"...)` e `case "reboot":`) e manter a reescrita de appVersion para "5.15.000".
-3. Overlay `ci/patch-image-v2-test-3.py`: no fim de apply(), com o helper put() que já existe, instalar (modo 0o755):
-   - src/2pny-update-manager-0.3.31.113.py -> usr/local/sbin/2pny-update-manager
-   - src/2pny-config-tool-0.3.0.py -> usr/local/sbin/2pny-config-tool
-   - src/2pny-aprs-0.3.28.py -> usr/local/sbin/2pny-aprs
-4. Painel: nada a fazer (expert.html/aprs.html já entram pelo overlay test-1).
-5. Disparar `.github/workflows/v2-test-3-release.yml` (push em build/v2-test-3 ou workflow_dispatch). ~1,5-2h.
-6. Baixar o .img.xz do release/artifact, gravar e testar no rádio (imagem de TESTE, não validada em HW).
+## O que portar pra cima do Buildroot (código já pronto e testado em SW)
+- Daemon Go `src/2pnyd-main-0.3.30.go` -> `/usr/local/bin/2pnyd` (binário estático ARM, roda no lean sem dependência).
+- Painel: pasta `panel/` servida pelo daemon.
+- Helpers em Python (EXIGEM python3 no Buildroot — é isso que puxa o tamanho pra ~dezenas de MB):
+  - `src/2pny-update-manager-0.3.31.113.py` (OTA) -> `/usr/local/sbin/2pny-update-manager`
+  - `src/2pny-config-tool-0.3.0.py` (backup/reset) -> `/usr/local/sbin/2pny-config-tool`
+  - `src/2pny-aprs-0.3.28.py` (APRS) -> `/usr/local/sbin/2pny-aprs`
+- Protocolos (pacotes a cross-compilar p/ ARM): MMDVMHost (g4klx, versão antiga c/ tela), DMRGateway,
+  YSFClients, F4FXL/DStarGateway, P25Clients, NXDNClients; telas NextionDriver (on7lds) + ArduiPi_OLED;
+  transcode xombe (já cross-compilado na linha test-3).
 
-## Riscos conhecidos (onde o CI pode falhar)
-- Testes que fixam versão/conteúdo do daemon: `ci/test-5.15.py` exige appVersion="5.15.000"; `ci/test-0.3.29-regressions.py` compara o .27. Ajustar as referências para o conteúdo novo quando falharem.
-- Compilar o daemon local antes: GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0 go build.
+## Plano por etapas (testar CADA etapa no HW antes da próxima)
+1. Base Buildroot mínima + AP PU2PNY-V2 + assistente (já provado ~28 MB, stage3).
+2. + python3 no defconfig + daemon/painel + os 3 helpers (OTA, config, APRS). Conferir tamanho.
+3. + MMDVMHost + DMRGateway (DMR funcionando: simplex e duplex).
+4. + YSFGateway, DStarGateway (+xombe), depois P25/NXDN.
+5. + telas Nextion/OLED (layout ON7LDS).
+6. Fechar tamanho <=500 MB (ideal ~150). Se estourar, cortar o que menos importa.
 
-## Testes em SW que devem continuar passando
-- ci/test-ota-package.py, ci/test-ota-download.py, ci/test-config-tool.py, ci/test-aprs-position.py
+## Decisão de tamanho (se bater no teto)
+Se Python + tudo passar de 500 MB: reescrever os 3 helpers em Go (dobra no daemon, sem python3)
+derruba muito o tamanho. Só fazer isso se precisar.
+
+## Build e validação
+Build no GitHub Actions (grátis). Cada etapa: gerar .img.xz + SHA-256, gravar e testar no rádio.
+É imagem de TESTE até validar no hardware. Preservar o release anterior pra rollback.
 
 ## Regra de limpeza
-Não apagar as versões antigas (2pnyd-main-0.2.x, 2pny-aprs-0.3.x, build-5.x, patch-image-*): o build e a validação ainda referenciam. Só remover com certeza de que não é requisito/evidência/referência.
+Não apagar versões antigas (2pnyd-main-0.2.x, build-5.x, patch-image-*, aprs-0.3.x): o build ainda referencia.
