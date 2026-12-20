@@ -1,0 +1,9 @@
+# Add Python only; continue the exact Stage 3 Buildroot 2024.11.3 configuration.
+BR2_PACKAGE_PYTHON3=y
+BR2_PACKAGE_PYTHON3_SSL=y
+BR2_PACKAGE_PYTHON3_ZLIB=y
+BR2_PACKAGE_PYTHON3_BZIP2=y
+BR2_PACKAGE_PYTHON3_XZ=y
+BR2_PACKAGE_CA_CERTIFICATES=y
+# Stock Stage 3 rootfs is 120M. Reserve capacity for Python and later additions.
+BR2_TARGET_ROOTFS_EXT2_SIZE="256M"

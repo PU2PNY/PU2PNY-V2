@@ -1,0 +1,192 @@
+name: PU2PNY-V2 lean Stage 4A (Buildroot Python + handoff payload, AP preserved)
+on:
+  push:
+    branches: [build/v2-lean-stage4a]
+  workflow_dispatch:
+env:
+  BR_VERSION: '2024.11.3'
+  SOURCE_COMMIT: ${{ github.sha }}
+permissions:
+  contents: read
+concurrency:
+  group: pu2pny-v2-lean-stage4a
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: pizerow
+            defconfig: raspberrypi0w_defconfig
+            cpu: arm1176
+          - board: pi4
+            defconfig: raspberrypi4_defconfig
+            cpu: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - name: Preserve Stage 3 and run handoff software gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code fcc6f991bc2031ff2f3ab043fc4dc3f664cdbca7 HEAD -- buildroot/lean-stage1 buildroot/lean-stage2 buildroot/lean-stage3 buildroot/external-stage3
+          (cd buildroot/lean-stage3/daemon && go vet ./... && go test ./...)
+          for test in ci/test-ota-package.py ci/test-ota-download.py ci/test-config-tool.py ci/test-aprs-position.py; do
+            python3 "$test"
+          done
+      - name: Build both static Go binaries ARMv6 and stage the isolated payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
+          (cd buildroot/lean-stage3/daemon && go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean" .)
+          chmod 0755 buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean
+          GO111MODULE=off go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/2pnyd" src/2pnyd-main-0.3.30.go
+          file "$RUNNER_TEMP/2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
+          file buildroot/lean-stage3/rootfs-overlay/usr/local/bin/pu2pnyd-lean | grep -Eq 'ELF 32-bit.*ARM'
+          python3 ci/stage-lean-stage4a.py "$RUNNER_TEMP/stage4a-overlay" "$RUNNER_TEMP/2pnyd"
+          mkdir -p buildroot/lean-stage1/rootfs-overlay/etc/pu2pny
+          git rev-parse --short HEAD > buildroot/lean-stage1/rootfs-overlay/etc/pu2pny/version
+      - name: Free disk space and install host build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils qemu-user-static e2fsprogs fdisk
+          df -h /
+      - name: Fetch pinned Buildroot
+        run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
+      - name: Configure exact Stage 3 + Stage 4A Python fragment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-stage3" ${{ matrix.defconfig }}
+          base_cfg=$(sed -n 's/^BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="\(.*\)"/\1/p' .config)
+          test -n "$base_cfg" && test -f "$base_cfg"
+          cp "$base_cfg" "$GITHUB_WORKSPACE/stage4a_config.txt"
+          printf '\n# Stage 3 preserved UART\nenable_uart=1\n' >> "$GITHUB_WORKSPACE/stage4a_config.txt"
+          cat "$GITHUB_WORKSPACE/buildroot/lean-stage3/stage3.fragment" "$GITHUB_WORKSPACE/buildroot/lean-stage4a/stage4a.fragment" >> .config
+          printf 'BR2_ROOTFS_OVERLAY="%s %s %s"\n' "$GITHUB_WORKSPACE/buildroot/lean-stage1/rootfs-overlay" "$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay" "$RUNNER_TEMP/stage4a-overlay" >> .config
+          printf 'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%s"\n' "$GITHUB_WORKSPACE/buildroot/lean-stage1/busybox.fragment" >> .config
+          printf 'BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="%s"\n' "$GITHUB_WORKSPACE/stage4a_config.txt" >> .config
+          make olddefconfig
+          for k in BR2_PACKAGE_PYTHON3 BR2_PACKAGE_PYTHON3_SSL BR2_PACKAGE_PYTHON3_ZLIB BR2_PACKAGE_PYTHON3_BZIP2 BR2_PACKAGE_PYTHON3_XZ BR2_PACKAGE_CA_CERTIFICATES BR2_PACKAGE_HOSTAPD BR2_PACKAGE_DNSMASQ BR2_PACKAGE_WPA_SUPPLICANT BR2_PACKAGE_PU2PNY_MMDVM_HOST BR2_PACKAGE_MOSQUITTO; do
+            grep -qx "$k=y" .config
+          done
+          grep -qx 'BR2_TARGET_ROOTFS_EXT2_SIZE="256M"' .config
+      - name: Build (same Stage 3 external MMDVMHost, toolchain, kernel, plus Python)
+        run: cd br && make -j"$(nproc)"
+      - name: Gate rootfs, AP baseline, helper dependencies and target Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          T="$GITHUB_WORKSPACE/br/output/target"
+          R="$GITHUB_WORKSPACE/buildroot/lean-stage3/rootfs-overlay"
+          cmp "$T/etc/init.d/S50pu2pnyap" "$R/etc/init.d/S50pu2pnyap"
+          cmp "$T/usr/local/sbin/pu2pny-ap" "$R/usr/local/sbin/pu2pny-ap"
+          cmp "$T/usr/local/sbin/pu2pny-radio" "$R/usr/local/sbin/pu2pny-radio"
+          cmp "$T/www/wizard.html" "$R/www/wizard.html"
+          cmp "$T/www/hotspot.html" "$R/www/hotspot.html"
+          cmp "$T/etc/hostapd/hostapd.conf" buildroot/lean-stage1/rootfs-overlay/etc/hostapd/hostapd.conf
+          for executable in "$T/usr/local/bin/pu2pnyd-lean" "$T/usr/local/bin/2pnyd" "$T/usr/local/bin/MMDVM-Host"; do
+            test -x "$executable"
+            file "$executable" | grep -Eq 'ELF 32-bit.*ARM'
+          done
+          cmp "$T/usr/local/bin/2pnyd" "$RUNNER_TEMP/2pnyd"
+          test -x "$T/usr/sbin/wpa_supplicant"
+          test -x "$T/usr/sbin/hostapd"
+          test -e "$T/usr/sbin/dnsmasq" -o -e "$T/usr/bin/dnsmasq"
+          test -e "$T/usr/sbin/mosquitto" -o -e "$T/usr/bin/mosquitto"
+          test -s "$T/www/index.html"
+          if [ "${{ matrix.board }}" = pizerow ]; then
+            test -s "$T/lib/firmware/brcm/brcmfmac43430-sdio.bin"
+            test -s "$T/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,model-zero-w.txt"
+          else
+            test -s "$T/lib/firmware/brcm/brcmfmac43455-sdio.bin"
+          fi
+          for entry in 2pny-update-manager:2pny-update-manager-0.3.31.113.py 2pny-config-tool:2pny-config-tool-0.3.0.py 2pny-aprs:2pny-aprs-0.3.28.py; do
+            name="${entry%%:*}"; source="${entry#*:}"
+            test -x "$T/usr/local/sbin/$name"
+            cmp "$T/usr/local/sbin/$name" "src/$source"
+          done
+          for p in panel/*; do cmp "$p" "$T/usr/share/2pny/$(basename "$p")"; done
+          grep -qx 'activation=disabled' "$T/etc/pu2pny/stage4a"
+          grep -q 'pu2pnyd-lean' "$T/etc/init.d/S50pu2pnyap"
+          ! grep -Eq '/usr/local/bin/2pnyd([[:space:]]|$)' "$T/etc/init.d/S50pu2pnyap"
+          grep -rqs 'enable_uart=1' br/output/images/
+          # Run target Python under QEMU in the target filesystem. No radio or network.
+          sudo install -m 0755 "$(command -v qemu-arm-static)" "$T/qemu-arm-stage4a"
+          trap 'sudo rm -f "$T/qemu-arm-stage4a"' EXIT
+          sudo chroot "$T" /qemu-arm-stage4a -cpu "${{ matrix.cpu }}" /usr/bin/python3 -B -c 'import ssl,zlib,bz2,lzma,hashlib,tarfile,fcntl,urllib.request,dataclasses,socket,runpy; ssl.create_default_context(); runpy.run_path("/usr/local/sbin/2pny-aprs",run_name="stage4a_smoke"); print("TARGET_PYTHON_PASS")'
+          sudo chroot "$T" /qemu-arm-stage4a -cpu "${{ matrix.cpu }}" /usr/bin/python3 -B /usr/local/sbin/2pny-update-manager --help
+          sudo chroot "$T" /qemu-arm-stage4a -cpu "${{ matrix.cpu }}" /usr/bin/python3 -B /usr/local/sbin/2pny-config-tool --help
+          sudo rm -f "$T/qemu-arm-stage4a"
+          trap - EXIT
+          e2fsck -fn br/output/images/rootfs.ext4
+          sfdisk --json br/output/images/sdcard.img
+      - name: Package stage image and checksum, enforce 500 MB
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="pu2pny-v2-lean-stage4a-${{ matrix.board }}.img"
+          mkdir -p out
+          test -s br/output/images/sdcard.img
+          cp br/output/images/sdcard.img "out/$name"
+          cd out
+          raw=$(stat -c%s "$name")
+          xz -T0 -6 "$name"
+          test -s "$name.xz"
+          xz -t "$name.xz"
+          xzb=$(stat -c%s "$name.xz")
+          test "$xzb" -le 500000000
+          sha256sum "$name.xz" > "$name.xz.sha256"
+          sha256sum -c "$name.xz.sha256"
+          printf '%s\n' "build=PU2PNY-V2-LEAN-STAGE4A" "board=${{ matrix.board }}" "buildroot=$BR_VERSION" "commit=$SOURCE_COMMIT" "raw_img_bytes=$raw" "xz_img_bytes=$xzb" "daemon=0.3.30-alpha (installed, inactive)" "helpers=0.3.31.113,0.3.0,0.3.28 (installed, inactive)" "AP_owner=pu2pnyd-lean" "classification=TEST_PAYLOAD_ONLY_NOT_APPROVED" "hardware_validation=NOT_VERIFIED" > BUILD-INFO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage4a-${{ matrix.board }}
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  publish:
+    needs: build
+    strategy:
+      matrix:
+        board: [pizerow, pi4]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-lean-stage4a-${{ matrix.board }}
+          path: artifacts
+      - name: Verify and publish immutable test candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          name="pu2pny-v2-lean-stage4a-${{ matrix.board }}.img.xz"
+          test -s "$name"
+          test "$(stat -c%s "$name")" -le 500000000
+          xz -t "$name"
+          sha256sum -c "$name.sha256"
+          grep -qx "commit=$SOURCE_COMMIT" BUILD-INFO.txt
+          grep -qx 'hardware_validation=NOT_VERIFIED' BUILD-INFO.txt
+          tag="pu2pny-v2-lean-stage4a-${{ matrix.board }}-${SOURCE_COMMIT:0:12}"
+          gh release create "$tag" "$name" "$name.sha256" BUILD-INFO.txt --target "$SOURCE_COMMIT" --prerelease --title "PU2PNY-V2 Stage 4A (${{ matrix.board }}) — TESTE de empacotamento" --notes "Continuação Stage 3 em Buildroot. Python e payload 0.3.30 + helpers instalados, inativos. AP, assistente, daemon lean e MMDVMHost preservados. Teste físico obrigatório antes da ativação. Releases anteriores preservados para rollback."
+          gh release view "$tag" --json tagName,assets
