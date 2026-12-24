@@ -9,7 +9,7 @@ define PU2PNY_NXDNCLIENTS_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_NXDNCLIENTS_VERSION)' > $(@D)/NXDNGateway/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/NXDNGateway -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lpthread -lmosquitto" \
 		NXDNGateway

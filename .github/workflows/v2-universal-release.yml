@@ -67,6 +67,14 @@ jobs:
       - name: Fetch pinned Buildroot ${{ env.BR_VERSION }}
         run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
 
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: br/dl
+          key: br-dl-${{ env.BR_VERSION }}-${{ hashFiles('buildroot/v2-universal/universal.fragment', 'buildroot/external-v2/package/*/*.mk') }}
+          restore-keys: |
+            br-dl-${{ env.BR_VERSION }}-
+
       - name: Configure universal ARMv6hf Buildroot (all gateways, displays, xombe, Python 3)
         shell: bash
         run: |

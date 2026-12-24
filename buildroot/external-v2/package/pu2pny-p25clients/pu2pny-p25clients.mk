@@ -9,7 +9,7 @@ define PU2PNY_P25CLIENTS_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_P25CLIENTS_VERSION)' > $(@D)/P25Gateway/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/P25Gateway -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -pthread -MMD -MD" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lpthread -lmosquitto" \
 		P25Gateway

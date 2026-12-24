@@ -8,7 +8,7 @@ define PU2PNY_M17GATEWAY_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_M17GATEWAY_VERSION)' > $(@D)/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -DHAVE_LOG_H -std=c++17 -pthread" \
+		CFLAGS="$(TARGET_CXXFLAGS) -DHAVE_LOG_H -std=c++17 -pthread -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lpthread" \
 		M17Gateway

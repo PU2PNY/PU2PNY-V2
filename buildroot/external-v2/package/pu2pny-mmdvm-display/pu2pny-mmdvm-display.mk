@@ -9,7 +9,7 @@ define PU2PNY_MMDVM_DISPLAY_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_MMDVM_DISPLAY_VERSION)' > $(@D)/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -std=c++11 -pthread -MMD -MD -DUSE_OLED" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++11 -pthread -MMD -MD -DUSE_OLED -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lArduiPi_OLED -li2c -lpthread -lutil -lmosquitto" \
 		MMDVM-Display

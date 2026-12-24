@@ -10,13 +10,13 @@ define PU2PNY_YSFCLIENTS_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_YSFCLIENTS_VERSION)' > $(@D)/DGIdGateway/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/YSFGateway -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lm -lpthread -lmosquitto" \
 		YSFGateway
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D)/DGIdGateway -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -Wno-psabi -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lm -lpthread -lmosquitto" \
 		DGIdGateway

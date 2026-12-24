@@ -8,7 +8,7 @@ PU2PNY_MMDVM_HOST_DEPENDENCIES = mosquitto json-for-modern-cpp
 define PU2PNY_MMDVM_HOST_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_MMDVM_HOST_VERSION)' > $(@D)/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -o GitVersion.h \
-		CXX="$(TARGET_CXX)" CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -pthread -MMD -MD" \
+		CXX="$(TARGET_CXX)" CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" MMDVM-Host
 endef
 

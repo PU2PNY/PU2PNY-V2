@@ -6,7 +6,11 @@ PU2PNY_XOMBE_CONF_OPTS = -DCMAKE_BUILD_TYPE=Release -DXOMBE_WERROR=OFF -DXOMBE_B
 
 define PU2PNY_XOMBE_INSTALL_TARGET_CMDS
 	for b in xombe-xc xombe-enc xombe-dec; do \
-		if [ -x $(@D)/$$b ]; then $(INSTALL) -D -m 0755 $(@D)/$$b $(TARGET_DIR)/usr/local/bin/$$b; fi; \
+		if [ -x "$(PU2PNY_XOMBE_BUILDDIR)/$$b" ]; then \
+			$(INSTALL) -D -m 0755 "$(PU2PNY_XOMBE_BUILDDIR)/$$b" "$(TARGET_DIR)/usr/local/bin/$$b"; \
+		elif [ -x "$(@D)/$$b" ]; then \
+			$(INSTALL) -D -m 0755 "$(@D)/$$b" "$(TARGET_DIR)/usr/local/bin/$$b"; \
+		fi; \
 	done
 endef
 

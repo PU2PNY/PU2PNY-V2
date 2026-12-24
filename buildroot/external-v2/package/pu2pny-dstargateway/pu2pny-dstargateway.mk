@@ -11,7 +11,7 @@ define PU2PNY_DSTARGATEWAY_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) \
 		CC="$(TARGET_CXX)" \
 		AR="$(TARGET_AR)" \
-		CPPFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -O2 -Wno-error" \
+		CPPFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -O2 -Wno-error -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS) -lcurl -pthread" \
 		DStarGateway/dstargateway DGWRemoteControl/dgwremotecontrol
 endef

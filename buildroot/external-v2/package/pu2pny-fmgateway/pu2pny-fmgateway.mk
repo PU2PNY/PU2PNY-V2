@@ -9,7 +9,7 @@ define PU2PNY_FMGATEWAY_BUILD_CMDS
 	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_FMGATEWAY_VERSION)' > $(@D)/GitVersion.h
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -o GitVersion.h \
 		CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CXXFLAGS) -pthread -MMD -MD" \
+		CFLAGS="$(TARGET_CXXFLAGS) -pthread -MMD -MD -include cstdint" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		LIBS="-lpthread -lmd -lmosquitto -lresolv" \
 		FMGateway
