@@ -157,7 +157,7 @@ jobs:
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/out"
           raw=$(stat -c%s pu2pny-v2-universal.img)
-          xz -T0 -6 pu2pny-v2-universal.img
+          xz -T1 -6 pu2pny-v2-universal.img
           xz -t pu2pny-v2-universal.img.xz
           xzb=$(stat -c%s pu2pny-v2-universal.img.xz)
           test "$xzb" -le 500000000

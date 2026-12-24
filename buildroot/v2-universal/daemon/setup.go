@@ -127,11 +127,61 @@ func wizardHandler(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, filepath.Join(wwwDir, "wizard.html"))
 }
 
+func hasConfiguredProtocol() bool {
+	c := loadConfig()
+	return strings.TrimSpace(c.Callsign) != "" && strings.TrimSpace(c.Protocol) != "" && c.RXHz > 0
+}
+
+func healthzHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"ok":true,"service":"pu2pnyd"}`))
+}
+
+var pageAliases = map[string]string{
+	"/dashboard": "index.html",
+	"/live":      "index.html",
+	"/internet":  "internet.html",
+	"/hotspot":   "hotspot.html",
+	"/protocols": "hotspot.html",
+	"/direct":    "direct.html",
+	"/aprs":      "aprs.html",
+	"/history":   "history.html",
+	"/display":   "display.html",
+	"/system":    "system.html",
+	"/expert":    "expert.html",
+}
+
 func rootOrStaticHandler() http.Handler {
 	files := http.FileServer(http.Dir(wwwDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" && !setupIsComplete() {
-			http.Redirect(w, r, "/wizard", http.StatusFound)
+		if r.URL.Path == "/" {
+			// 1. If initial setup not completed yet:
+			//    - If Wi-Fi STA is already connected (e.g. user reconnected after AP handoff),
+			//      go straight to Protocolos (/hotspot.html) unless protocol is already configured!
+			//    - Otherwise open the initial setup wizard (/wizard).
+			st := getWifi()
+			wifiUp := st["state"] == "connected"
+			if !wifiUp {
+				_, _, _, staUp := wifiLinkMetrics()
+				wifiUp = staUp && len(ipv4Of(apIface)) > 0
+			}
+			if !setupIsComplete() && !wifiUp {
+				http.Redirect(w, r, "/wizard", http.StatusFound)
+				return
+			}
+			// 2. NEVER dump an unconfigured hotspot onto Ao Vivo (index.html)!
+			//    Until Callsign + Protocol + Frequency are configured, land on Protocolos!
+			if !hasConfiguredProtocol() {
+				http.Redirect(w, r, "/hotspot.html", http.StatusFound)
+				return
+			}
+		}
+		if target, ok := pageAliases[r.URL.Path]; ok {
+			w.Header().Set("Cache-Control", "no-store")
+			http.ServeFile(w, r, filepath.Join(wwwDir, target))
 			return
 		}
 		files.ServeHTTP(w, r)

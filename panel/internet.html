@@ -135,12 +135,20 @@ PNY.q('scan').onclick=scan;
 document.querySelectorAll('[data-showpass]').forEach(function(b){b.onclick=function(){var x=PNY.q(b.dataset.showpass);if(!x)return;var show=x.type==='password';x.type=show?'text':'password';b.textContent=show?'Ocultar':'Mostrar'}});
 PNY.q('savePrimary').onclick=async function(){var sel=PNY.q('primarySelect'),o=sel.options[sel.selectedIndex],manual=PNY.q('primaryManual').value.trim(),ssid=manual||sel.value,bssid=manual?'':(o?o.dataset.bssid||'':'');
   if(!ssid){PNY.q('wifiResult').textContent='Busque uma rede ou informe o SSID manualmente.';return}
-  var op=PNY.operation('Aplicando rede principal','Validando senha, associação e endereço IP. A rede anterior fica como recuperação...');
+  if(!confirm('O hotspot vai desconectar da rede atual (ou do AP PU2PNY-V2) para conectar em "'+ssid+'". Conecte seu dispositivo à mesma rede Wi-Fi e aguarde o retorno em http://pu2pny.local. Se falhar, a rede anterior ou o AP voltará automaticamente. Deseja continuar?'))return;
+  var op=PNY.operation('Trocando para '+ssid,'Desconectando da rede atual/AP e conectando em '+ssid+'. Aguarde o retorno automático em http://pu2pny.local...');
   try{await PNY.getj('/api/network/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:ssid,password:PNY.q('primaryPass').value,bssid:bssid,keep_ap:false}),pnySilent:true},12000).catch(function(){return {}});
-    for(var i=0;i<75;i++){await new Promise(function(r){setTimeout(r,400)});try{var st=await PNY.getj('/api/network/connect/status',null,3500);
-      if(st.state==='connected'){op.done(st.message||'Rede principal conectada.');PNY.q('primaryPass').value='';PNY.q('primaryManual').value='';reveal(null);load();return}
-      if(st.state==='error'||st.state==='recovery_ap')throw new Error(st.message||'A rede não foi aplicada; a anterior foi preservada.')}catch(e){if(i>45&&e.message)throw e}}
-    throw new Error('A nova rede não confirmou conexão dentro do limite; tente novamente.');
+    for(var i=0;i<75;i++){await new Promise(function(r){setTimeout(r,800)});
+      try{var st=await PNY.getj('/api/network/connect/status',null,3500);
+        if(st.state==='connected'){op.done(st.message||'Rede principal conectada.');PNY.q('primaryPass').value='';PNY.q('primaryManual').value='';reveal(null);load();return}
+        if(st.state==='error'||st.state==='recovery_ap')throw new Error(st.message||'A rede não foi aplicada; a anterior/AP foi restaurada.')}
+      catch(e){
+        if(e&&e.message&&/restaurada|não foi aplicada|Falha/i.test(e.message))throw e;
+        op.step('Aguardando o hotspot retornar na rede '+ssid+' (http://pu2pny.local)...');
+        try{await fetch('http://pu2pny.local/healthz?ts='+Date.now(),{mode:'no-cors',cache:'no-store'});op.done('Conexão restabelecida em http://pu2pny.local!',1000);setTimeout(function(){location.replace('http://pu2pny.local/internet.html')},900);return}catch(_){}
+      }
+    }
+    throw new Error('A nova rede não confirmou conexão dentro do limite; verifique http://pu2pny.local ou tente novamente.');
   }catch(e){op.error(e.message);PNY.q('wifiResult').textContent=e.message}
 };
 PNY.q('saveSecond').onclick=async function(){var sel=PNY.q('secondSelect'),o=sel.options[sel.selectedIndex],manual=PNY.q('secondManual').value.trim(),ssid=manual||sel.value,bssid=manual?'':(o?o.dataset.bssid||'':'');

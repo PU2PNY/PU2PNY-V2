@@ -350,9 +350,11 @@ func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
 	go joinNetworkTransactional(prof)
 
 	writeJSON(w, 202, map[string]any{
-		"ok":      true,
-		"state":   "connecting",
-		"message": "Conectando à rede " + ssid + ". Acesse http://pu2pny.local na sua rede. Se a senha ou DHCP falharem, o AP PU2PNY-V2 volta automaticamente.",
+		"ok":          true,
+		"state":       "connecting",
+		"eta_seconds": 30,
+		"resume_urls": []string{"http://pu2pny.local", "http://pu2pny-v2.local"},
+		"message":     "O hotspot vai desconectar do AP PU2PNY-V2 e conectar na rede " + ssid + ". Reconecte seu dispositivo à sua rede Wi-Fi e aguarde o retorno automático em http://pu2pny.local (se falhar, o AP PU2PNY-V2 volta automaticamente).",
 	})
 }
 
@@ -366,7 +368,7 @@ func joinNetworkTransactional(newProf WifiProfile) {
 	defer wifiConnectMu.Unlock()
 
 	// Allow HTTP 202 response to reach the client before dropping the AP
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(1500 * time.Millisecond)
 
 	st := loadWifiProfiles()
 	prevPrimary := st.Primary
@@ -379,36 +381,64 @@ func joinNetworkTransactional(newProf WifiProfile) {
 		st.Primary = &newProf
 		st.Country = country
 		_ = saveWifiProfiles(st)
-		setWifi("connected", "Conectado a "+newProf.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{
-			"ssid": newProf.SSID, "ip": ip,
+		cleanIP := strings.Split(ip, "/")[0]
+		resumeURLs := []string{"http://pu2pny.local", "http://pu2pny-v2.local"}
+		if cleanIP != "" {
+			resumeURLs = append(resumeURLs, "http://"+cleanIP)
+		}
+		setWifi("connected", "Conectado a "+newProf.SSID+" (IP "+cleanIP+"). Abrindo configuração de protocolos...", map[string]any{
+			"ssid":        newProf.SSID,
+			"ip":          cleanIP,
+			"resume_urls": resumeURLs,
 		})
+		// Auto-download fresh public hostfiles in the background as soon as Wi-Fi connects
+		go func() {
+			if _, statErr := os.Stat(filepath.Join(hostsDataDir(), ".updated")); statErr != nil {
+				time.Sleep(2 * time.Second)
+				refreshHostfiles()
+			}
+		}()
 		return
 	} else {
 		// Transactional rollback: try previous primary, then backup, then recovery AP
 		if prevPrimary != nil && prevPrimary.SSID != "" && prevPrimary.SSID != newProf.SSID {
 			if ip, rerr := connectProfile(*prevPrimary, country, 18); rerr == nil {
-				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede anterior "+prevPrimary.SSID+" restaurada (IP "+ip+").", map[string]any{
-					"ssid": prevPrimary.SSID, "ip": ip, "failed_reason": err.Error(),
+				cleanIP := strings.Split(ip, "/")[0]
+				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede anterior "+prevPrimary.SSID+" restaurada (IP "+cleanIP+").", map[string]any{
+					"ssid": prevPrimary.SSID, "ip": cleanIP, "failed_reason": err.Error(),
 				})
 				return
 			}
 		}
 		if st.Secondary != nil && st.Secondary.SSID != "" && st.Secondary.SSID != newProf.SSID {
 			if ip, rerr := connectProfile(*st.Secondary, country, 18); rerr == nil {
-				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede backup "+st.Secondary.SSID+" ativada (IP "+ip+").", map[string]any{
-					"ssid": st.Secondary.SSID, "ip": ip, "failed_reason": err.Error(),
+				cleanIP := strings.Split(ip, "/")[0]
+				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede backup "+st.Secondary.SSID+" ativada (IP "+cleanIP+").", map[string]any{
+					"ssid": st.Secondary.SSID, "ip": cleanIP, "failed_reason": err.Error(),
 				})
 				return
 			}
 		}
-		_, _ = run(15*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
 		setWifi("recovery_ap", "Não foi possível conectar a "+newProf.SSID+" ("+err.Error()+"). O AP PU2PNY-V2 foi restaurado.", map[string]any{
 			"failed_reason": err.Error(),
 		})
 	}
 }
 
-func wifiStatusHandler(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, getWifi()) }
+func wifiStatusHandler(w http.ResponseWriter, r *http.Request) {
+	st := getWifi()
+	if st["state"] == "connected" {
+		if _, ok := st["resume_urls"]; !ok {
+			urls := []string{"http://pu2pny.local", "http://pu2pny-v2.local"}
+			if ip, ok := st["ip"].(string); ok && ip != "" {
+				urls = append(urls, "http://"+strings.Split(ip, "/")[0])
+			}
+			st["resume_urls"] = urls
+		}
+	}
+	writeJSON(w, 200, st)
+}
 
 func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {

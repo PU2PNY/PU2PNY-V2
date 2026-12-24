@@ -323,3 +323,103 @@ func TestWizardAndCaptiveDeduplication(t *testing.T) {
 		t.Fatalf("second probe from same client should be 204, got %d", w2.Code)
 	}
 }
+
+func TestRootRedirectsToProtocolsUntilRadioConfigured(t *testing.T) {
+	setupTestEnv(t)
+	_ = os.WriteFile(filepath.Join(wwwDir, "hotspot.html"), []byte("<html>hotspot</html>"), 0o644)
+	setWifi("idle", "", nil)
+	mux := buildMux()
+
+	// 1. Before Wi-Fi & setup-complete -> /wizard
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/wizard" {
+		t.Fatalf("expected /wizard before Wi-Fi/setup, got %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// 2. After Wi-Fi connected (even without setup-complete), NO protocol yet -> /hotspot.html (NEVER Ao Vivo!)
+	setWifi("connected", "ok", map[string]any{"ssid": "PU2PNY_800MB", "ip": "192.168.68.109"})
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec2.Code != http.StatusFound || rec2.Header().Get("Location") != "/hotspot.html" {
+		t.Fatalf("expected /hotspot.html after Wi-Fi connected without protocol, got %d %s", rec2.Code, rec2.Header().Get("Location"))
+	}
+
+	// 3. After configuring identity + protocol via MHz string -> / serves Ao Vivo (200 OK)
+	req := httptest.NewRequest(http.MethodPost, "/api/protocol/profiles", strings.NewReader(
+		`{"action":"apply","activate":true,"protocol":"DMR","callsign":"PU2PNY","dmr_id":"7241234","rx":"438.800","use_mode":"hotspot","network_kind":"BrandMeister","server_name":"BM_7242_Brazil","server_address":"7242.master.brandmeister.network","server_port":62031,"server_password":"secret","color_code":1,"dmr_slot":"2"}`))
+	req.Host = "pu2pny.local"
+	req.Header.Set("Origin", "http://pu2pny.local")
+	wSave := httptest.NewRecorder()
+	mux.ServeHTTP(wSave, req)
+	if wSave.Code != 200 {
+		t.Fatalf("protocol save failed: %d %s", wSave.Code, wSave.Body.String())
+	}
+
+	rec3 := httptest.NewRecorder()
+	mux.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec3.Code != 200 {
+		t.Fatalf("expected 200 Ao Vivo once protocol configured, got %d %s", rec3.Code, rec3.Header().Get("Location"))
+	}
+	setWifi("idle", "", nil)
+}
+
+func TestServerCatalogAllProtocolsAndDStarZeroPort(t *testing.T) {
+	setupTestEnv(t)
+	mux := buildMux()
+
+	// /healthz returns 200 with CORS header
+	hw := httptest.NewRecorder()
+	mux.ServeHTTP(hw, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if hw.Code != 200 || hw.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("unexpected /healthz response: %d %v", hw.Code, hw.Header())
+	}
+
+	// /api/servers returns non-empty catalog for ALL 8 protocols + APRS
+	for _, proto := range []string{"DMR", "DSTAR", "YSF", "P25", "NXDN", "POCSAG", "M17", "FM", "APRS"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/servers?protocol="+proto, nil))
+		if rec.Code != 200 {
+			t.Fatalf("GET /api/servers?protocol=%s returned %d", proto, rec.Code)
+		}
+		var body struct {
+			Servers []ServerEntry `json:"servers"`
+			Total   int           `json:"total"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Total == 0 || len(body.Servers) == 0 {
+			t.Fatalf("protocol %s returned empty catalog: %s", proto, rec.Body.String())
+		}
+	}
+
+	// D-Star XLX with port 0 (managed by DStarGateway) must be accepted cleanly
+	req := httptest.NewRequest(http.MethodPost, "/api/protocol/profiles", strings.NewReader(
+		`{"action":"apply","activate":true,"protocol":"DSTAR","callsign":"PU2PNY","rx":"438.800","use_mode":"hotspot","network_kind":"XLX","server_name":"XLX026","server_address":"82.152.175.30","server_port":0,"module":"D","dstar_local_module":"B"}`))
+	req.Host = "pu2pny.local"
+	req.Header.Set("Origin", "http://pu2pny.local")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("D-Star XLX port 0 save failed: %d %s", rec.Code, rec.Body.String())
+	}
+	cfgText := readFile(filepath.Join(mmdvmDir, "dstargateway.cfg"))
+	if !strings.Contains(cfgText, "reflector=XLX026 D") || !strings.Contains(cfgText, "band=B") {
+		t.Fatalf("dstargateway.cfg missing expected reflector/band:\n%s", cfgText)
+	}
+
+	// /api/protocol/status and /api/rf/ber-calibration
+	sw := httptest.NewRecorder()
+	mux.ServeHTTP(sw, httptest.NewRequest(http.MethodGet, "/api/protocol/status", nil))
+	if sw.Code != 200 || !strings.Contains(sw.Body.String(), `"DSTAR"`) {
+		t.Fatalf("unexpected /api/protocol/status: %d %s", sw.Code, sw.Body.String())
+	}
+
+	bw := httptest.NewRecorder()
+	breq := httptest.NewRequest(http.MethodPost, "/api/rf/ber-calibration", strings.NewReader(`{"action":"save","rx_offset_hz":-300}`))
+	breq.Host = "pu2pny.local"
+	breq.Header.Set("Origin", "http://pu2pny.local")
+	mux.ServeHTTP(bw, breq)
+	if bw.Code != 200 || !strings.Contains(bw.Body.String(), `-300`) {
+		t.Fatalf("unexpected /api/rf/ber-calibration POST: %d %s", bw.Code, bw.Body.String())
+	}
+}
+

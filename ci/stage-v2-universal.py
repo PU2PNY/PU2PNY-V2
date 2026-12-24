@@ -21,22 +21,62 @@ HELPERS = {
 }
 
 OFFLINE_HOSTS = {
+    "DMR_Hosts.txt": (
+        "# PU2PNY-V2 offline starter DMR catalog\n"
+        "BM_7242_Brazil\t7242\t7242.master.brandmeister.network\tpassw0rd\t62031\n"
+        "BM_3102_United_States\t3102\t3102.master.brandmeister.network\tpassw0rd\t62031\n"
+        "BM_3103_United_States\t3103\t3103.master.brandmeister.network\tpassw0rd\t62031\n"
+        "BM_2681_Portugal\t2681\t2681.master.brandmeister.network\tpassw0rd\t62031\n"
+        "BM_2141_Spain\t2141\t2141.master.brandmeister.network\tpassw0rd\t62031\n"
+        "TGIF_Network\t31665\ttgif.network\tpassw0rd\t62031\n"
+        "FreeDMR_Brasil\t724\tbr.freedmr.uk\tpassw0rd\t62031\n"
+        "DMR+_IPSC2_Brazil\t7240\tipsc2.dmrbrasil.net\tPASSWORD\t55555\n"
+    ),
+    "XLXHosts.txt": (
+        "# PU2PNY-V2 offline starter XLX catalog\n"
+        "026;82.152.175.30;4003\n"
+        "300;xlx300.ampr.org;4004\n"
+    ),
+    "DPlus_Hosts.txt": (
+        "# PU2PNY-V2 offline starter DPlus catalog\n"
+        "REF001\tref001.dstargateway.org\n"
+        "REF018\tref018.dstargateway.org\n"
+        "REF030\tref030.dstargateway.org\n"
+    ),
+    "DExtra_Hosts.txt": (
+        "# PU2PNY-V2 offline starter DExtra catalog\n"
+        "XRF002\txrf002.openquad.net\n"
+    ),
+    "DCS_Hosts.txt": (
+        "# PU2PNY-V2 offline starter DCS catalog\n"
+        "DCS001\tdcs001.xreflector.net\n"
+        "DCS018\tdcs018.xreflector.net\n"
+    ),
     "YSFHosts.txt": (
         "# PU2PNY-V2 offline starter YSF catalog\n"
-        "00001;YSF-BRASIL;YSF Brasil;ysfbrasil.ddns.net;42000;001\n"
-        "00002;XLX026-YSF;XLX026 Multi-Protocolo;xlx026.net;42000;001\n"
+        "72426;BR-XLX026;YSF XLX026 Brasil;82.152.175.30;42000;001\n"
+        "72401;BR-YSF-BRASIL;YSF Brasil;ysfbrasil.ddns.net;42000;001\n"
+        "21493;US-AmericaLink;AmericaLink YSF;americalink.ysfreflector.de;42000;001\n"
+    ),
+    "FCSHosts.txt": (
+        "# PU2PNY-V2 offline starter FCS catalog\n"
+        "FCS001\tfcs001.xreflector.net\n"
+        "FCS002\tfcs002.xreflector.net\n"
     ),
     "P25Hosts.txt": (
         "# PU2PNY-V2 offline starter P25 catalog\n"
         "10200\tp25.reflector.ampr.org\t41000\n"
+        "724\tp25.dmrbrasil.net\t41000\n"
     ),
     "NXDNHosts.txt": (
         "# PU2PNY-V2 offline starter NXDN catalog\n"
         "65000\tnxdn.reflector.ampr.org\t41400\n"
+        "724\tnxdn.dmrbrasil.net\t41400\n"
     ),
     "M17Hosts.txt": (
         "# PU2PNY-V2 offline starter M17 catalog\n"
         "M17-M17\tref.m17.link\t17000\n"
+        "M17-BRA\tm17-bra.m17.link\t17000\n"
     ),
 }
 

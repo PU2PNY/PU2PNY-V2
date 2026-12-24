@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type ProtocolProfile struct {
 	ServerPassword string `json:"server_password,omitempty"`
 	NetworkKind    string `json:"network_kind"` // BrandMeister, TGIF, DMR+, XLX, YSF, DG-ID, D-Star, P25, NXDN, DAPNET, M17, FM
 	Module         string `json:"module,omitempty"`
+	DStarLocalMod  string `json:"dstar_local_module,omitempty"`
 	ColorCode      int    `json:"color_code,omitempty"`
 	DMRSlot        string `json:"dmr_slot,omitempty"`
 	ESSID          string `json:"essid,omitempty"`
@@ -53,9 +55,13 @@ type Config struct {
 	ServerPassword string                     `json:"server_password,omitempty"`
 	NetworkKind    string                     `json:"network_kind"`
 	Module         string                     `json:"module,omitempty"`
+	DStarLocalMod  string                     `json:"dstar_local_module,omitempty"`
 	ColorCode      int                        `json:"color_code"`
 	DMRSlot        string                     `json:"dmr_slot"`
 	ESSID          string                     `json:"essid,omitempty"`
+	DGID           int                        `json:"dgid,omitempty"`
+	NAC            int                        `json:"nac,omitempty"`
+	RAN            int                        `json:"ran,omitempty"`
 	RXHz           int64                      `json:"rx_hz"`
 	TXHz           int64                      `json:"tx_hz"`
 	UseMode        string                     `json:"use_mode"`
@@ -97,16 +103,19 @@ func configPath() string { return setupStatePath("config.json") }
 
 func defaultConfig() Config {
 	return Config{
-		DMRSlot:     "2",
-		UseMode:     "hotspot",
-		ColorCode:   1,
-		Public:      true,
-		RFLevel:     100,
-		RXLevel:     50,
-		TXLevel:     50,
-		TXInvert:    1,
-		TalkerAlias: true,
-		Profiles:    map[string]ProtocolProfile{},
+		DMRSlot:       "2",
+		UseMode:       "hotspot",
+		ColorCode:     1,
+		DStarLocalMod: "B",
+		NAC:           293,
+		RAN:           1,
+		Public:        true,
+		RFLevel:       100,
+		RXLevel:       50,
+		TXLevel:       50,
+		TXInvert:      1,
+		TalkerAlias:   true,
+		Profiles:      map[string]ProtocolProfile{},
 	}
 }
 
@@ -122,6 +131,15 @@ func loadConfig() Config {
 	}
 	if c.UseMode == "" {
 		c.UseMode = "hotspot"
+	}
+	if c.DStarLocalMod == "" {
+		c.DStarLocalMod = "B"
+	}
+	if c.NAC <= 0 {
+		c.NAC = 293
+	}
+	if c.RAN <= 0 {
+		c.RAN = 1
 	}
 	if c.RFLevel <= 0 || c.RFLevel > 100 {
 		c.RFLevel = 100
@@ -161,29 +179,34 @@ func saveConfig(c Config) error {
 func configAsMap() map[string]any {
 	c := loadConfig()
 	return map[string]any{
-		"callsign":       c.Callsign,
-		"operator_name":  c.OperatorName,
-		"dmr_id":         c.DMRID,
-		"protocol":       c.Protocol,
-		"server_name":    c.ServerName,
-		"server_address": c.ServerAddress,
-		"server_port":    c.ServerPort,
-		"network_kind":   c.NetworkKind,
-		"module":         c.Module,
-		"color_code":     c.ColorCode,
-		"dmr_slot":       c.DMRSlot,
-		"essid":          c.ESSID,
-		"rx_hz":          c.RXHz,
-		"tx_hz":          c.TXHz,
-		"use_mode":       c.UseMode,
-		"public":         c.Public,
-		"rx_offset":      c.RXOffset,
-		"tx_offset":      c.TXOffset,
-		"rf_level":       c.RFLevel,
-		"rx_level":       c.RXLevel,
-		"tx_level":       c.TXLevel,
-		"modem_port":     effectiveModemPort(c),
-		"talker_alias":   c.TalkerAlias,
+		"callsign":           c.Callsign,
+		"operator_name":      c.OperatorName,
+		"dmr_id":             c.DMRID,
+		"protocol":           c.Protocol,
+		"server_name":        c.ServerName,
+		"server_address":     c.ServerAddress,
+		"server_port":        c.ServerPort,
+		"password_set":       c.ServerPassword != "",
+		"network_kind":       c.NetworkKind,
+		"module":             c.Module,
+		"dstar_local_module": nonEmpty(c.DStarLocalMod, "B"),
+		"color_code":         c.ColorCode,
+		"dmr_slot":           c.DMRSlot,
+		"essid":              c.ESSID,
+		"dgid":               c.DGID,
+		"nac":                nonZeroInt(c.NAC, 293),
+		"ran":                nonZeroInt(c.RAN, 1),
+		"rx_hz":              c.RXHz,
+		"tx_hz":              c.TXHz,
+		"use_mode":           c.UseMode,
+		"public":             c.Public,
+		"rx_offset":          c.RXOffset,
+		"tx_offset":          c.TXOffset,
+		"rf_level":           c.RFLevel,
+		"rx_level":           c.RXLevel,
+		"tx_level":           c.TXLevel,
+		"modem_port":         effectiveModemPort(c),
+		"talker_alias":       c.TalkerAlias,
 	}
 }
 
@@ -249,10 +272,12 @@ func renderMMDVMHostINI(c Config) string {
 	if ccVal < 0 || ccVal > 15 {
 		ccVal = 1
 	}
-	mod := strings.ToUpper(strings.TrimSpace(c.Module))
+	mod := strings.ToUpper(strings.TrimSpace(c.DStarLocalMod))
 	if mod == "" {
 		mod = "B"
 	}
+	nacVal := nonZeroInt(c.NAC, 293)
+	ranVal := nonZeroInt(c.RAN, 1)
 	port := effectiveModemPort(c)
 	slot1 := 1
 	slot2 := 1
@@ -344,7 +369,7 @@ RemoteGateway=0
 
 [P25]
 Enable=%d
-NAC=293
+NAC=%d
 SelfOnly=%d
 OverrideUIDCheck=0
 RemoteGateway=0
@@ -352,7 +377,7 @@ TXHang=5
 
 [NXDN]
 Enable=%d
-RAN=1
+RAN=%d
 SelfOnly=%d
 RemoteGateway=0
 TXHang=5
@@ -444,8 +469,8 @@ Port=7642
 		protoOn(c.Protocol, "DSTAR"), mod, selfOnly,
 		protoOn(c.Protocol, "DMR"), ccVal, selfOnly, boolInt(c.TalkerAlias),
 		protoOn(c.Protocol, "YSF"), selfOnly,
-		protoOn(c.Protocol, "P25"), selfOnly,
-		protoOn(c.Protocol, "NXDN"), selfOnly,
+		protoOn(c.Protocol, "P25"), nacVal, selfOnly,
+		protoOn(c.Protocol, "NXDN"), ranVal, selfOnly,
 		protoOn(c.Protocol, "POCSAG"), txHz,
 		protoOn(c.Protocol, "FM"), cs,
 		protoOn(c.Protocol, "DSTAR"),
@@ -460,6 +485,7 @@ Port=7642
 }
 
 func writeAllRadioConfigs(c Config) error {
+	ensureHostsSeeded()
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
 	}
@@ -469,7 +495,10 @@ func writeAllRadioConfigs(c Config) error {
 	cleanFlagFiles()
 
 	proto := strings.ToUpper(strings.TrimSpace(c.Protocol))
-	if c.ServerAddress == "" || c.ServerPort == 0 {
+	if proto == "" {
+		return nil
+	}
+	if proto != "DSTAR" && (c.ServerAddress == "" || c.ServerPort == 0) {
 		return nil
 	}
 
@@ -530,7 +559,7 @@ func writeAllRadioConfigs(c Config) error {
 
 func writeDMRGatewayINI(c Config) error {
 	id := c.DMRID
-	if c.ESSID != "" && len(c.ESSID) == 2 {
+	if c.ESSID != "" && len(c.ESSID) == 2 && !strings.EqualFold(c.NetworkKind, "XLX") {
 		id = c.DMRID + c.ESSID
 	}
 	pw := c.ServerPassword
@@ -597,6 +626,7 @@ PassAllTG=2
 }
 
 func writeYSFGatewayINI(c Config) error {
+	hostsFile := filepath.Join(hostsDataDir(), "YSFHosts.txt")
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 Id=%s
@@ -637,7 +667,7 @@ Debug=0
 [YSF Network]
 Enable=1
 Port=42000
-Hosts=/usr/local/share/pu2pny/hosts/YSFHosts.txt
+Hosts=%s
 ReloadTime=60
 ParrotAddress=127.0.0.1
 ParrotPort=42012
@@ -648,14 +678,16 @@ YSF2NXDNPort=42014
 YSF2P25Address=127.0.0.1
 YSF2P25Port=42015
 `, c.Callsign, c.DMRID, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		nonEmpty(c.ServerName, c.ServerAddress))
+		nonEmpty(c.ServerName, c.ServerAddress), hostsFile)
 	return os.WriteFile(filepath.Join(mmdvmDir, "YSFGateway.ini"), []byte(ini), 0o644)
 }
 
 func writeDGIdGatewayINI(c Config) error {
-	dgid := 0
-	if p, ok := c.Profiles["YSF"]; ok && p.DGID > 0 {
-		dgid = p.DGID
+	dgid := c.DGID
+	if dgid == 0 {
+		if p, ok := c.Profiles["YSF"]; ok && p.DGID > 0 {
+			dgid = p.DGID
+		}
 	}
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
@@ -684,15 +716,20 @@ Static=1
 Local=42020
 Address=%s
 Port=%d
-`, c.Callsign, c.DMRID, dgid, c.ServerAddress, c.ServerPort)
+`, c.Callsign, c.DMRID, dgid, c.ServerAddress, nonZeroInt(c.ServerPort, 42000))
 	return os.WriteFile(filepath.Join(mmdvmDir, "DGIdGateway.ini"), []byte(ini), 0o644)
 }
 
 func writeDStarGatewayCFG(c Config) error {
-	mod := nonEmpty(c.Module, "B")
+	localMod := nonEmpty(c.DStarLocalMod, "B")
+	remoteMod := nonEmpty(c.Module, "D")
 	freqMHz := float64(c.RXHz) / 1e6
 	offMHz := float64(c.TXHz-c.RXHz) / 1e6
-	ref := nonEmpty(c.ServerName, "XLX026 "+mod)
+	baseRef := nonEmpty(c.ServerName, "XLX026")
+	ref := baseRef
+	if !strings.Contains(ref, " ") && len(remoteMod) == 1 {
+		ref = baseRef + " " + remoteMod
+	}
 	cfg := fmt.Sprintf(`[Gateway]
 type=hotspot
 callsign=%s
@@ -741,11 +778,16 @@ enabled=true
 [Paths]
 data=/usr/local/share/dstargateway.d/
 log=/var/log/dstargateway/
-`, c.Callsign, c.Latitude, c.Longitude, c.Callsign, mod, c.Callsign, ref, freqMHz, offMHz, c.Callsign)
+`, c.Callsign, c.Latitude, c.Longitude, c.Callsign, localMod, c.Callsign, ref, freqMHz, offMHz, c.Callsign)
 	return os.WriteFile(filepath.Join(mmdvmDir, "dstargateway.cfg"), []byte(cfg), 0o644)
 }
 
 func writeP25GatewayINI(c Config) error {
+	hostsFile := filepath.Join(hostsDataDir(), "P25Hosts.txt")
+	startup := nonEmpty(c.ServerName, "10200")
+	if m := digitsRx.FindString(startup); m != "" {
+		startup = m
+	}
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 RptAddress=127.0.0.1
@@ -765,16 +807,21 @@ Name=p25-gateway
 
 [Network]
 Port=42020
-HostsFile1=/usr/local/share/pu2pny/hosts/P25Hosts.txt
+HostsFile1=%s
 ReloadTime=60
 Startup=%s
 InactivityTimeout=10
 Debug=0
-`, c.Callsign, nonEmpty(c.ServerName, "10200"))
+`, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "P25Gateway.ini"), []byte(ini), 0o644)
 }
 
 func writeNXDNGatewayINI(c Config) error {
+	hostsFile := filepath.Join(hostsDataDir(), "NXDNHosts.txt")
+	startup := nonEmpty(c.ServerName, "65000")
+	if m := digitsRx.FindString(startup); m != "" {
+		startup = m
+	}
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 RptProtocol=Icom
@@ -795,12 +842,12 @@ Name=nxdn-gateway
 
 [Network]
 Port=14050
-HostsFile1=/usr/local/share/pu2pny/hosts/NXDNHosts.txt
+HostsFile1=%s
 ReloadTime=60
 Startup=%s
 InactivityTimeout=10
 Debug=0
-`, c.Callsign, nonEmpty(c.ServerName, "65000"))
+`, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "NXDNGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -834,6 +881,13 @@ Debug=0
 }
 
 func writeM17GatewayINI(c Config) error {
+	hostsFile := filepath.Join(hostsDataDir(), "M17Hosts.txt")
+	baseRef := nonEmpty(c.ServerName, "M17-M17")
+	mod := nonEmpty(c.Module, "C")
+	startup := baseRef
+	if !strings.Contains(startup, " ") && len(mod) == 1 {
+		startup = baseRef + " " + mod
+	}
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 Suffix=M
@@ -845,12 +899,12 @@ Daemon=0
 
 [Network]
 Port=17000
-HostsFile1=/usr/local/share/pu2pny/hosts/M17Hosts.txt
+HostsFile1=%s
 ReloadTime=60
 Startup=%s
 Revert=1
 Debug=0
-`, c.Callsign, nonEmpty(c.ServerName, "M17-M17 C"))
+`, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "M17Gateway.ini"), []byte(ini), 0o644)
 }
 
@@ -999,27 +1053,69 @@ func identityHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "message": "Identidade salva e MMDVMHost reiniciando."})
 }
 
+func parseFreqHz(hz int64, mhzStr string) int64 {
+	if hz > 0 {
+		return hz
+	}
+	s := strings.TrimSpace(strings.ReplaceAll(mhzStr, ",", "."))
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	if v > 1000000 {
+		return int64(v + 0.5)
+	}
+	return int64(v*1000000.0 + 0.5)
+}
+
+func sanitizeProfile(p ProtocolProfile) map[string]any {
+	return map[string]any{
+		"protocol":           p.Protocol,
+		"rx_hz":              p.RXHz,
+		"tx_hz":              p.TXHz,
+		"use_mode":           nonEmpty(p.UseMode, "hotspot"),
+		"server_name":        p.ServerName,
+		"server_address":     p.ServerAddress,
+		"server_port":        p.ServerPort,
+		"password_set":       p.ServerPassword != "",
+		"network_kind":       p.NetworkKind,
+		"module":             p.Module,
+		"dstar_local_module": nonEmpty(p.DStarLocalMod, "B"),
+		"color_code":         p.ColorCode,
+		"dmr_slot":           nonEmpty(p.DMRSlot, "2"),
+		"essid":              p.ESSID,
+		"dgid":               p.DGID,
+		"nac":                nonZeroInt(p.NAC, 293),
+		"ran":                nonZeroInt(p.RAN, 1),
+		"talker_alias":       p.TalkerAlias,
+	}
+}
+
 func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		c := loadConfig()
 		profiles := map[string]any{}
 		for k, p := range c.Profiles {
-			profiles[k] = p
+			profiles[k] = sanitizeProfile(p)
 		}
 		if c.Protocol != "" && c.RXHz > 0 {
 			if _, exists := profiles[c.Protocol]; !exists {
-				profiles[c.Protocol] = ProtocolProfile{
+				profiles[c.Protocol] = sanitizeProfile(ProtocolProfile{
 					Protocol: c.Protocol, RXHz: c.RXHz, TXHz: c.TXHz, UseMode: c.UseMode,
 					ServerName: c.ServerName, ServerAddress: c.ServerAddress, ServerPort: c.ServerPort,
-					NetworkKind: c.NetworkKind, Module: c.Module, ColorCode: c.ColorCode, DMRSlot: c.DMRSlot,
-					TalkerAlias: c.TalkerAlias,
-				}
+					ServerPassword: c.ServerPassword, NetworkKind: c.NetworkKind, Module: c.Module,
+					DStarLocalMod: c.DStarLocalMod, ColorCode: c.ColorCode, DMRSlot: c.DMRSlot,
+					ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias,
+				})
 			}
 		}
 		writeJSON(w, 200, map[string]any{
 			"active_protocol": c.Protocol,
 			"profiles":        profiles,
-			"supported":       []string{"DMR", "DSTAR", "YSF", "P25", "NXDN", "POCSAG", "FM", "M17"},
+			"supported":       []string{"DMR", "DSTAR", "YSF", "P25", "NXDN", "POCSAG", "M17", "FM"},
 		})
 		return
 	}
@@ -1033,28 +1129,41 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action         string `json:"action"`
 		Protocol       string `json:"protocol"`
+		Callsign       string `json:"callsign"`
+		DMRID          string `json:"dmr_id"`
 		RXHz           int64  `json:"rx_hz"`
 		TXHz           int64  `json:"tx_hz"`
+		RXMHz          string `json:"rx"`
+		TXMHz          string `json:"tx"`
 		UseMode        string `json:"use_mode"`
 		ServerName     string `json:"server_name"`
 		ServerAddress  string `json:"server_address"`
 		ServerPort     int    `json:"server_port"`
 		ServerPassword string `json:"server_password"`
+		Password       string `json:"password"`
 		NetworkKind    string `json:"network_kind"`
 		Module         string `json:"module"`
+		DStarLocalMod  string `json:"dstar_local_module"`
 		ColorCode      int    `json:"color_code"`
 		DMRSlot        string `json:"dmr_slot"`
 		ESSID          string `json:"essid"`
 		DGID           int    `json:"dgid"`
+		NAC            int    `json:"nac"`
+		RAN            int    `json:"ran"`
+		RXOffset       *int   `json:"rx_offset"`
+		TXOffset       *int   `json:"tx_offset"`
+		RFLevel        *int   `json:"rf_level"`
+		Public         *bool  `json:"public"`
 		TalkerAlias    *bool  `json:"talker_alias"`
+		Activate       *bool  `json:"activate"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&in) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
 		return
 	}
-	proto := strings.ToUpper(strings.TrimSpace(in.Protocol))
+	proto := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(in.Protocol), "-", ""))
 	if !supportedProtocols[proto] {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "protocolo não suportado (use DMR, DSTAR, YSF, P25, NXDN, POCSAG, FM ou M17)"})
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "protocolo não suportado (use DMR, DSTAR, YSF, P25, NXDN, POCSAG, M17 ou FM)"})
 		return
 	}
 
@@ -1075,36 +1184,82 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if in.Action != "" && in.Action != "save" {
+	if in.Action != "" && in.Action != "save" && in.Action != "apply" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação inválida"})
 		return
 	}
-	if c.Callsign == "" || c.DMRID == "" {
-		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "salve o indicativo e o DMR ID antes de configurar o protocolo"})
+	// Accept optional inline identity so the user can configure identity + protocol seamlessly
+	if cs := strings.ToUpper(strings.TrimSpace(in.Callsign)); cs != "" {
+		if !callsignRx.MatchString(cs) {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "indicativo inválido"})
+			return
+		}
+		c.Callsign = cs
+	}
+	if id := strings.TrimSpace(in.DMRID); id != "" {
+		if !dmrRx.MatchString(id) {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "DMR ID inválido (4 a 9 dígitos)"})
+			return
+		}
+		c.DMRID = id
+	}
+	if c.Callsign == "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "salve seu indicativo antes de configurar o protocolo"})
 		return
 	}
-	if in.RXHz < 1000000 || in.RXHz > 1300000000 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência RX inválida; informe em Hz"})
+	if proto == "DMR" && c.DMRID == "" {
+		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "salve o DMR ID antes de configurar DMR"})
+		return
+	}
+
+	rxHz := parseFreqHz(in.RXHz, in.RXMHz)
+	txHz := parseFreqHz(in.TXHz, in.TXMHz)
+	if rxHz == 0 {
+		if prev, ok := c.Profiles[proto]; ok && prev.RXHz > 0 {
+			rxHz = prev.RXHz
+			if txHz == 0 {
+				txHz = prev.TXHz
+			}
+		} else if c.RXHz > 0 {
+			rxHz = c.RXHz
+			if txHz == 0 {
+				txHz = c.TXHz
+			}
+		}
+	}
+	if rxHz < 1000000 || rxHz > 1300000000 {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência RX inválida; informe em MHz (ex.: 438.800) ou Hz"})
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(in.UseMode))
 	if mode == "" {
-		mode = "hotspot"
+		mode = nonEmpty(c.UseMode, "hotspot")
 	}
 	if mode != "hotspot" && mode != "repeater" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "modo deve ser hotspot ou repeater"})
 		return
 	}
 	if mode == "hotspot" {
-		in.TXHz = in.RXHz
-	} else if in.TXHz < 1000000 || in.TXHz > 1300000000 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência TX inválida; informe em Hz"})
+		txHz = rxHz
+	} else if txHz < 1000000 || txHz > 1300000000 {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência TX inválida para modo repetidora"})
 		return
 	}
 	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
-	if in.ServerAddress == "" || in.ServerPort < 1 || in.ServerPort > 65535 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe endereço e porta válidos do servidor/refletor"})
+	if in.ServerAddress == "" && proto != "FM" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o servidor ou refletor"})
 		return
+	}
+	if proto != "DSTAR" && (in.ServerPort < 1 || in.ServerPort > 65535) {
+		if proto == "FM" && in.ServerPort == 0 {
+			in.ServerPort = 34001
+			if in.ServerAddress == "" {
+				in.ServerAddress = "127.0.0.1"
+			}
+		} else {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe uma porta válida (1 a 65535)"})
+			return
+		}
 	}
 	if in.ServerName == "" {
 		in.ServerName = in.ServerAddress
@@ -1114,16 +1269,21 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Module = strings.ToUpper(strings.TrimSpace(in.Module))
 	if in.Module != "" && (len(in.Module) != 1 || in.Module[0] < 'A' || in.Module[0] > 'Z') {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "módulo deve ser uma letra de A a Z"})
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "módulo remoto deve ser uma letra de A a Z"})
 		return
+	}
+	localMod := strings.ToUpper(strings.TrimSpace(in.DStarLocalMod))
+	if localMod != "" && localMod != "A" && localMod != "B" && localMod != "C" && localMod != "D" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "módulo local D-Star deve ser A, B, C ou D"})
+		return
+	}
+	if localMod == "" {
+		localMod = nonEmpty(c.DStarLocalMod, "B")
 	}
 	if proto == "DMR" {
 		if in.ColorCode < 0 || in.ColorCode > 15 {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "Color Code deve ser de 0 a 15"})
 			return
-		}
-		if in.ColorCode == 0 {
-			in.ColorCode = 1
 		}
 		if in.DMRSlot == "" {
 			in.DMRSlot = "2"
@@ -1133,28 +1293,73 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	pass := in.ServerPassword
+	if pass == "" {
+		pass = in.Password
+	}
+	if pass == "" {
+		if prev, ok := c.Profiles[proto]; ok {
+			pass = prev.ServerPassword
+		} else if c.Protocol == proto {
+			pass = c.ServerPassword
+		}
+	}
 	ta := c.TalkerAlias
 	if in.TalkerAlias != nil {
 		ta = *in.TalkerAlias
 	}
+	if in.Public != nil {
+		c.Public = *in.Public
+	}
+	if in.RXOffset != nil && *in.RXOffset >= -10000 && *in.RXOffset <= 10000 {
+		c.RXOffset = *in.RXOffset
+	}
+	if in.TXOffset != nil && *in.TXOffset >= -10000 && *in.TXOffset <= 10000 {
+		c.TXOffset = *in.TXOffset
+	}
+	if in.RFLevel != nil && *in.RFLevel >= 1 && *in.RFLevel <= 100 {
+		c.RFLevel = *in.RFLevel
+	}
 	prof := ProtocolProfile{
-		Protocol: proto, RXHz: in.RXHz, TXHz: in.TXHz, UseMode: mode,
+		Protocol: proto, RXHz: rxHz, TXHz: txHz, UseMode: mode,
 		ServerName: in.ServerName, ServerAddress: in.ServerAddress, ServerPort: in.ServerPort,
-		ServerPassword: in.ServerPassword, NetworkKind: in.NetworkKind, Module: in.Module,
-		ColorCode: in.ColorCode, DMRSlot: in.DMRSlot, ESSID: in.ESSID, DGID: in.DGID,
-		TalkerAlias: ta,
+		ServerPassword: pass, NetworkKind: in.NetworkKind, Module: in.Module,
+		DStarLocalMod: localMod, ColorCode: in.ColorCode, DMRSlot: in.DMRSlot,
+		ESSID: strings.TrimSpace(in.ESSID), DGID: in.DGID,
+		NAC: nonZeroInt(in.NAC, 293), RAN: nonZeroInt(in.RAN, 1), TalkerAlias: ta,
 	}
 	c.Profiles[proto] = prof
-	applyProfileToConfig(&c, prof)
+
+	shouldActivate := true
+	if in.Activate != nil {
+		shouldActivate = *in.Activate
+	}
+	if shouldActivate || c.Protocol == "" || c.Protocol == proto {
+		applyProfileToConfig(&c, prof)
+	}
 	if err := saveConfig(c); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar perfil"})
 		return
 	}
-	go restartRadio()
+	// Mark initial setup complete once a protocol is configured
+	if !setupIsComplete() {
+		_ = writeSetupState("setup-complete", []byte("complete\n"))
+	}
+	if shouldActivate {
+		go restartRadio()
+		writeJSON(w, 200, map[string]any{
+			"ok":      true,
+			"changed": true,
+			"active":  true,
+			"message": "Perfil " + proto + " salvo e ativado! MMDVM-Host + gateway reiniciando.",
+		})
+		return
+	}
 	writeJSON(w, 200, map[string]any{
 		"ok":      true,
-		"changed": true,
-		"message": "Perfil " + proto + " salvo e MMDVM-Host + gateway reiniciando.",
+		"changed": false,
+		"active":  false,
+		"message": "Perfil " + proto + " salvo sem reiniciar o protocolo ativo.",
 	})
 }
 
@@ -1171,11 +1376,21 @@ func applyProfileToConfig(c *Config, p ProtocolProfile) {
 	}
 	c.NetworkKind = p.NetworkKind
 	c.Module = p.Module
+	if p.DStarLocalMod != "" {
+		c.DStarLocalMod = p.DStarLocalMod
+	}
 	c.ColorCode = p.ColorCode
 	if p.DMRSlot != "" {
 		c.DMRSlot = p.DMRSlot
 	}
 	c.ESSID = p.ESSID
+	c.DGID = p.DGID
+	if p.NAC > 0 {
+		c.NAC = p.NAC
+	}
+	if p.RAN > 0 {
+		c.RAN = p.RAN
+	}
 	c.TalkerAlias = p.TalkerAlias
 }
 
@@ -1184,7 +1399,7 @@ func protocolApplyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST", http.StatusMethodNotAllowed)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16384))
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
 		return
@@ -1195,8 +1410,9 @@ func protocolApplyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := m["action"]; !ok {
-		m["action"] = "save"
+		m["action"] = "apply"
 	}
+	m["activate"] = true
 	encoded, _ := json.Marshal(m)
 	r.Body = io.NopCloser(bytes.NewReader(encoded))
 	protocolProfilesHandler(w, r)

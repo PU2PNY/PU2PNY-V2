@@ -136,7 +136,8 @@ jobs:
           mv "$work/pu2pny-v2-universal.img" out/pu2pny-v2-universal.img
           cd out
           raw=$(stat -c%s pu2pny-v2-universal.img)
-          xz -T0 -6 pu2pny-v2-universal.img
+          # Single-stream XZ (-T1) for full compatibility with Rufus, Raspberry Pi Imager and Balena Etcher
+          xz -T1 -6 pu2pny-v2-universal.img
           xz -t pu2pny-v2-universal.img.xz
           xzb=$(stat -c%s pu2pny-v2-universal.img.xz)
           test "$xzb" -le 500000000
@@ -149,9 +150,8 @@ jobs:
           commit=$GITHUB_SHA
           raw_img_bytes=$raw
           xz_img_bytes=$xzb
-          fixes=gpu_mem=64+start_file/fixup_file(fix RPi boot halt),remove S80dnsmasq/S50mosquitto conflicts,fix /etc/fstab /var/log symlink,direct first-boot AP in S50pu2pny + 45s self-healing AP watchdog,display.go OLED/LED/Nextion panel contract
-          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PENDING
-          hardware_validation=NOT_VERIFIED
+          fixes=R3:PU2PNY-OS AP->WiFi modal handoff & auto-advance to Protocolos,native /api/servers host catalogs for all 8 protocols (DMR/D-Star/YSF-C4FM/P25/NXDN/POCSAG/M17/FM),complete protocol config UI with popups,single-stream xz -T1 for Rufus compatibility
+          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PARTIAL_BOOT_OK
           EOF
           cat BUILD-INFO.txt
           cat pu2pny-v2-universal.img.xz.sha256
@@ -167,11 +167,11 @@ jobs:
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+                 --title "PU2PNY-V2 Universal R3 (32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos + Catálogo de Servidores)" \
                  --notes "Imagem única universal Buildroot 32+64 bits."
           gh release upload "$tag" \
             pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
             -R "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" \
-            --title "PU2PNY-V2 Universal R2 (117 MB · 32+64-bit / Fix Boot + AP + OLED/Nextion) — TESTE"
+            --title "PU2PNY-V2 Universal R3 (32+64-bit / Fix Wizard AP->WiFi + Protocolos Completos + Catálogo de Servidores + Rufus XZ)"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets

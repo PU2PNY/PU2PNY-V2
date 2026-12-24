@@ -447,6 +447,7 @@ func captiveHandler(w http.ResponseWriter, r *http.Request) {
 
 func buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", healthzHandler)
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
@@ -476,8 +477,11 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/direct/hangup", directHangupHandler)
 	mux.HandleFunc("/api/netdiag", netdiagHandler)
 	mux.HandleFunc("/api/identity/apply", identityHandler)
+	mux.HandleFunc("/api/servers", serversHandler)
+	mux.HandleFunc("/api/protocol/status", protocolStatusHandler)
 	mux.HandleFunc("/api/protocol/apply", protocolApplyHandler)
 	mux.HandleFunc("/api/protocol/profiles", protocolProfilesHandler)
+	mux.HandleFunc("/api/rf/ber-calibration", berCalibrationHandler)
 	mux.HandleFunc("/api/wifi/scan", wifiScanHandler)
 	mux.HandleFunc("/api/network/connect", wifiConnectHandler)
 	mux.HandleFunc("/api/network/connect/status", wifiStatusHandler)
@@ -491,6 +495,7 @@ func buildMux() *http.ServeMux {
 }
 
 func main() {
+	ensureHostsSeeded()
 	go sampleCPU()
 	go syncClock()
 	go manageEthernet()

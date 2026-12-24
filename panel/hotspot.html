@@ -1,18 +1,34 @@
 <!doctype html><html lang="pt-BR" data-theme="dark" class="pny-i18n-pending"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark light"><title>PU2PNY-V2</title>
+<meta name="color-scheme" content="dark light"><title>PU2PNY-V2 · Protocolos</title>
 <link rel="icon" type="image/png" href="favicon.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script>(function(){document.documentElement.setAttribute('data-theme',localStorage.getItem('pu2pny-theme')||'dark')})();</script>
 <link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="pny-v2.css">
 <style>
-.protogrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.protocard{border:1px solid var(--line);background:var(--card2);border-radius:14px;padding:14px;text-align:left;cursor:pointer;color:var(--text);font:inherit}
-.protocard:hover{border-color:var(--blue)}.protocard.active{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
-.protocard b{font-size:16px;display:block}.protocard small{color:var(--muted);display:block;margin-top:5px}
-.protocard .st{display:inline-block;margin-top:9px;font-size:11px;font-weight:900;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+.protogrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.protocard{border:1px solid var(--line);background:var(--card2);border-radius:14px;padding:13px;text-align:left;cursor:pointer;color:var(--text);font:inherit;transition:border-color .15s,box-shadow .15s}
+.protocard:hover{border-color:var(--blue)}
+.protocard.selected{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.protocard.active{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.protocard b{font-size:15px;display:block}
+.protocard small{color:var(--muted);display:block;margin-top:4px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.protocard .st{display:inline-block;margin-top:8px;font-size:11px;font-weight:900;padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
 .protocard.active .st{color:var(--green);border-color:color-mix(in srgb,var(--green) 55%,var(--line))}
 .protocard.unconf .st{color:var(--yellow)}
-@media(max-width:760px){.protogrid{grid-template-columns:1fr 1fr}}@media(max-width:480px){.protogrid{grid-template-columns:1fr}}
+.setupBanner{border:1px solid var(--blue);background:color-mix(in srgb,var(--blue) 12%,var(--card));border-radius:16px;padding:15px 18px;margin-bottom:16px}
+.setupBanner b{color:var(--text);display:block;font-size:16px;margin-bottom:4px}
+.formline{display:grid;grid-template-columns:1fr 2fr;gap:12px}
+.form2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.passrow{display:flex;gap:8px}.passrow input{flex:1}
+.advanced{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card2)}
+.advanced summary{cursor:pointer;font-weight:800}
+.noticeBox{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card2);font-size:13px;line-height:1.6;margin:10px 0 14px}
+.noticeBox code{background:var(--card);padding:1px 5px;border-radius:5px}
+.hidden{display:none!important}
+@media(max-width:900px){.protogrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.formline,.form2,.form3{grid-template-columns:1fr}}
+@media(max-width:480px){.protogrid{grid-template-columns:1fr}}
 </style></head><body><div class="shell">
 <header class="topnav">
   <div class="brand"><img class="brandmark" src="favicon.png" alt="PU2PNY"><span class="brandtext"><b style="font-size:19px">PU2PNY-V2</b><small>Hotspot / Protocolos</small></span></div>
@@ -20,103 +36,573 @@
   <div class="navtools"><span class="pill"><span id="clockLocal">--:--:--</span></span><button class="btn" id="themeToggle">☀ Claro</button></div>
 </header>
 <main class="main">
-<div class="top"><div><h1>Protocolos</h1><p>Troca de protocolo, perfis e visibilidade do hotspot.</p></div><button class="btn" id="refresh">Atualizar agora</button></div>
+<div class="top">
+  <div><h1>Protocolos e Redes Digitais</h1><p>Configure identidade, frequência RF, servidores/refletores e ative qualquer protocolo MMDVM.</p></div>
+  <button class="btn" id="refresh">Atualizar agora</button>
+</div>
 
-<section class="section"><article class="card">
-  <h2>Troca de protocolo</h2>
-  <p class="muted">Escolha o protocolo ativo. A troca é transacional: salva o perfil, aplica e confirma, com retorno automático se falhar.</p>
-  <div class="protogrid" id="protogrid" style="margin-top:12px"></div>
-  <p id="protoResult" class="statusmsg"></p>
-</article></section>
-
-<section class="section"><article class="card">
-  <h2>Identidade do hotspot</h2>
-  <p class="muted">Indicativo e DMR ID usados pelo rádio, gateways e diretórios. Alterar reaplica o registro nos gateways.</p>
-  <div class="formgrid" style="margin-top:12px">
-    <div class="field"><label for="callsign">Indicativo</label><input id="callsign" autocapitalize="characters" autocomplete="off" placeholder="Ex.: PU2ABC" maxlength="16"></div>
-    <div class="field"><label for="dmrid">DMR ID</label><input id="dmrid" inputmode="numeric" autocomplete="off" placeholder="Ex.: 7240000" maxlength="9"></div>
-  </div>
-  <button class="btn primary" id="saveIdentity" style="margin-top:10px">Salvar identidade</button>
-  <p id="identityResult" class="statusmsg"></p>
-</article></section>
+<div class="setupBanner hidden" id="setupBanner">
+  <b>Configuração inicial do rádio</b>
+  <span class="muted">1. Informe seu Indicativo e DMR ID abaixo · 2. Escolha o protocolo (DMR, D-Star, YSF/C4FM, P25, NXDN, POCSAG, M17 ou FM) · 3. Selecione o servidor da lista, informe a frequência RX e clique em <b>Salvar e Ativar protocolo</b>.</span>
+</div>
 
 <section class="section"><div class="grid2">
 <article class="card">
-  <h2>Perfil do protocolo</h2>
-  <div class="rows">
-    <div class="row"><span>Protocolo ativo</span><b id="activeProto">—</b></div>
-    <div class="row" data-real-only><span>Servidor / rede</span><b id="server">—</b></div>
-    <div class="row" data-real-only><span>Frequência</span><b id="freq">—</b></div>
-    <div class="row" data-real-only><span>Código de cor</span><b id="cc">—</b></div>
-    <div class="row" data-real-only><span>Slot de tempo</span><b id="slot">—</b></div>
+  <h2>Identidade do hotspot</h2>
+  <p class="muted">Indicativo e DMR ID usados pelo rádio, gateways e diretórios.</p>
+  <div class="form2" style="margin-top:12px">
+    <div class="field"><label for="callsign">Indicativo</label><input id="callsign" autocapitalize="characters" autocomplete="off" placeholder="Ex.: PU2PNY" maxlength="16"></div>
+    <div class="field"><label for="dmrid">DMR ID</label><input id="dmrid" inputmode="numeric" autocomplete="off" placeholder="Ex.: 7240000" maxlength="9"></div>
   </div>
-  <p class="muted" style="margin-top:10px">A configuração detalhada de servidor, senha e opções do master é feita durante o assistente e reaplicada aqui a cada troca.</p>
+  <div class="actions" style="margin-top:10px">
+    <button class="btn primary" id="saveIdentity" type="button">Salvar identidade</button>
+  </div>
+  <p id="identityResult" class="statusmsg"></p>
 </article>
 
 <article class="card">
   <h2>Visibilidade do hotspot</h2>
-  <p class="muted">Público aparece nos diretórios e mapas da rede. Privado opera sem publicar o indicativo nas listas públicas.</p>
+  <p class="muted"><b>Público</b> aceita qualquer rádio compatível (`SelfOnly=0`). <b>Privado</b> opera apenas com o seu indicativo (`SelfOnly=1`).</p>
   <div class="segrow" id="visibility" role="group" aria-label="Visibilidade" style="margin-top:12px">
     <button type="button" data-v="public">Público</button><button type="button" data-v="private">Privado</button>
   </div>
   <p id="visResult" class="statusmsg"></p>
 </article>
 </div></section>
+
+<section class="section"><article class="card">
+  <h2>Escolha o protocolo para configurar ou ativar</h2>
+  <p class="muted">Clique em qualquer protocolo para carregar a lista de servidores/refletores e editar frequência, rede e opções abaixo.</p>
+  <div class="protogrid" id="protogrid" style="margin-top:12px"></div>
+  <p id="protoResult" class="statusmsg"></p>
+</article></section>
+
+<section class="section"><div class="grid2">
+<article class="card" id="protoEditor">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <h2 id="editorTitle" style="margin:0">Configurar DMR</h2>
+    <button class="btn" id="reloadCatalog" type="button">↻ Atualizar listas públicas</button>
+  </div>
+  <p class="muted" id="editorHelp" style="margin-top:6px"></p>
+
+  <div class="noticeBox" id="protocolCommands"></div>
+
+  <div class="formline">
+    <div class="field"><label for="family" id="familyLabel">Rede / Sistema</label><select id="family"></select></div>
+    <div class="field"><label for="serverSearch">Filtrar servidor / host</label><input id="serverSearch" autocomplete="off" placeholder="Ex.: XLX026, 7242, Brasil, TGIF, REF018..."></div>
+  </div>
+
+  <div class="field">
+    <label for="server" id="serverLabel">Servidor / refletor</label>
+    <select id="server"></select>
+    <small class="muted" id="catalogStatus">Carregando lista de servidores...</small>
+  </div>
+
+  <!-- D-Star specific -->
+  <div class="form2 hidden" id="dstarWrap">
+    <div class="field"><label for="dstarLocalModule">Módulo local D-Star (RPT1)</label>
+      <select id="dstarLocalModule"><option value="A">A</option><option value="B" selected>B (padrão PU2PNY)</option><option value="C">C</option><option value="D">D</option></select>
+    </div>
+    <div class="field"><label for="dstarHintLbl">RPT1 / RPT2 no rádio</label>
+      <input id="dstarHintLbl" readonly value="RPT1 = Indicativo + B · RPT2 = Indicativo + G">
+    </div>
+  </div>
+
+  <!-- Remote module (D-Star, DMR XLX, M17) -->
+  <div class="field hidden" id="moduleWrap">
+    <label for="module">Módulo remoto do refletor (A–Z)</label>
+    <select id="module"></select>
+  </div>
+
+  <!-- DMR specific -->
+  <div class="hidden" id="dmrWrap">
+    <div class="form3">
+      <div class="field"><label for="slot">Time Slot</label><select id="slot"><option value="2">TS2 (padrão simplex)</option><option value="1">TS1</option></select></div>
+      <div class="field"><label for="cc">Color Code (0–15)</label><input id="cc" type="number" min="0" max="15" value="1"></div>
+      <div class="field" id="essidWrap"><label for="dmrEssid">ESSID / Rádio</label><select id="dmrEssid"><option value="">Sem sufixo</option></select></div>
+    </div>
+    <div class="field">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input id="talkerAlias" type="checkbox" checked style="width:auto;min-height:auto"> Enviar Talker Alias DMR (DumpTAData)</label>
+    </div>
+  </div>
+
+  <!-- YSF DG-ID specific -->
+  <div class="field hidden" id="dgidWrap">
+    <label for="dgid">DG-ID (0–99)</label>
+    <input id="dgid" type="number" min="0" max="99" value="0">
+  </div>
+
+  <!-- P25 NAC specific -->
+  <div class="field hidden" id="p25Wrap">
+    <label for="nac">P25 NAC (padrão 293)</label>
+    <input id="nac" type="number" min="0" max="4095" value="293">
+  </div>
+
+  <!-- NXDN RAN specific -->
+  <div class="field hidden" id="nxdnWrap">
+    <label for="ran">NXDN RAN (padrão 1)</label>
+    <input id="ran" type="number" min="0" max="63" value="1">
+  </div>
+
+  <!-- Password / Hotspot Security / DAPNET AuthKey -->
+  <div class="field hidden" id="passwordWrap">
+    <label for="password" id="passwordLabel">Senha / Hotspot Security</label>
+    <div class="passrow">
+      <input id="password" type="password" autocomplete="new-password" placeholder="Digite a senha do servidor (ex.: BrandMeister SelfCare)">
+      <button class="btn" type="button" id="togglePass">Mostrar</button>
+    </div>
+    <small class="muted" id="passwordHint">Deixe vazio para manter a senha já salva neste perfil.</small>
+  </div>
+
+  <!-- RF & Operation Mode -->
+  <div style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px">
+    <h3 style="margin:0 0 8px">Frequência RF e Modo de Operação</h3>
+    <div class="form3">
+      <div class="field"><label for="useMode">Modo de operação</label>
+        <select id="useMode"><option value="hotspot">Hotspot (Simplex)</option><option value="repeater">Repetidora (Duplex + Remoto)</option></select>
+      </div>
+      <div class="field"><label for="profileRx">Frequência RX (MHz)</label><input id="profileRx" inputmode="decimal" placeholder="438.800000"></div>
+      <div class="field hidden" id="profileTxWrap"><label for="profileTx">Frequência TX (MHz)</label><input id="profileTx" inputmode="decimal" placeholder="433.800000"></div>
+    </div>
+  </div>
+
+  <details class="advanced">
+    <summary>Avançado — host manual, porta e offsets RF</summary>
+    <div class="field"><label for="serverName">Nome do servidor / startup</label><input id="serverName" autocomplete="off"></div>
+    <div class="form2">
+      <div class="field"><label for="address">IP / Hostname</label><input id="address" autocomplete="off"></div>
+      <div class="field"><label for="port">Porta</label><input id="port" type="number" min="0" max="65535"></div>
+    </div>
+    <div class="form3">
+      <div class="field"><label for="rxOffset">RXOffset (Hz)</label><input id="rxOffset" type="number" min="-10000" max="10000" value="0"></div>
+      <div class="field"><label for="txOffset">TXOffset (Hz)</label><input id="txOffset" type="number" min="-10000" max="10000" value="0"></div>
+      <div class="field"><label for="rfLevel">RF Level (%)</label><input id="rfLevel" type="number" min="1" max="100" value="100"></div>
+    </div>
+    <p class="muted" id="advancedHint" style="margin:6px 0 0">Os dados de host e porta são preenchidos automaticamente da lista acima; edite aqui apenas para servidor manual.</p>
+  </details>
+
+  <div class="actions" style="margin-top:16px">
+    <button class="btn" id="saveProfileBtn" type="button">Salvar perfil</button>
+    <button class="btn primary" id="activateProfileBtn" type="button">Salvar e Ativar protocolo</button>
+  </div>
+  <p id="editorResult" class="statusmsg"></p>
+</article>
+
+<div>
+<article class="card">
+  <h2>Estado atual do rádio</h2>
+  <div class="big" id="stState">—</div>
+  <div class="rows" style="margin-top:10px">
+    <div class="row"><span>Protocolo ativo</span><b id="activeProto">—</b></div>
+    <div class="row" data-real-only><span>Rede / Sistema</span><b id="stKind">—</b></div>
+    <div class="row" data-real-only><span>Servidor / refletor</span><b id="serverDisp">—</b></div>
+    <div class="row" data-real-only><span>Endereço</span><b id="stAddr">—</b></div>
+    <div class="row" data-real-only><span>Modo RF</span><b id="stMode">—</b></div>
+    <div class="row" data-real-only><span>Frequência</span><b id="freq">—</b></div>
+    <div class="row" data-real-only><span>Color Code / Slot</span><b id="ccSlot">—</b></div>
+    <div class="row" data-real-only><span>Módulo</span><b id="stMod">—</b></div>
+    <div class="row" data-real-only><span>Gateway</span><b id="stGw">—</b></div>
+  </div>
+  <p class="muted" id="stMessage" style="margin-top:10px"></p>
+</article>
+
+<article class="card" style="margin-top:14px">
+  <h2>Calibração RF / BER (RXOffset)</h2>
+  <p class="muted">Ajuste fino de RXOffset em passos de 100 Hz sem alterar protocolo ou frequências.</p>
+  <div class="form2" style="margin-top:10px">
+    <div class="field"><label for="berOffset">RXOffset atual (Hz)</label><input id="berOffset" type="number" min="-10000" max="10000" step="100" value="0"></div>
+    <div class="field"><label>BER / RSSI medidos</label><input id="berLive" readonly value="Aguardando transmissão RF..."></div>
+  </div>
+  <div class="actions" style="margin-top:10px">
+    <button class="btn" id="berMinus" type="button">−100 Hz</button>
+    <button class="btn" id="berPlus" type="button">+100 Hz</button>
+    <button class="btn primary" id="berApplyBtn" type="button">Aplicar RXOffset</button>
+  </div>
+  <p id="berResult" class="statusmsg"></p>
+</article>
+</div>
+</div></section>
 </main></div>
 <script src="ui-common.js"></script><script>
 PNY.nav('hotspot');PNY.initTheme();
-var cfg={},profiles={};
-var LABEL={DMR:'DMR',DSTAR:'D-Star',YSF:'YSF/C4FM',P25:'P25',NXDN:'NXDN',POCSAG:'POCSAG / DAPNET'};
-var ORDER=['DMR','DSTAR','YSF','P25','NXDN','POCSAG'];
+
+var DEFS={
+  DMR:{label:'DMR',familyLabel:'Rede DMR',serverLabel:'Master / servidor DMR',
+    help:'Escolha a rede (BrandMeister, XLX, TGIF, FreeDMR, DMR+, HBLink), o servidor, senha Hotspot Security, Color Code e Time Slot.',
+    commands:'<b>DMR:</b> no XLX use TG4000 (desconectar), TG4001–TG4026 (módulos A–Z) e TG4099 (status). Em BrandMeister, informe sua senha Hotspot Security definida no SelfCare.',
+    families:[['XLX','XLX'],['BrandMeister','BrandMeister'],['TGIF','TGIF'],['FreeDMR','FreeDMR'],['DMR+','DMR+ / IPSC2'],['HBLink','HBLink'],['DMR','Outros DMR']]},
+  DSTAR:{label:'D-Star',familyLabel:'Sistema D-Star',serverLabel:'Refletor D-Star',
+    help:'Defina o módulo local RPT1 (padrão B) e escolha o refletor XLX, REF/DPlus, XRF/DExtra ou DCS com o módulo remoto.',
+    commands:'<b>D-Star (DR/URCALL):</b> <code>_______I</code> status · <code>_______E</code> eco · <code>_______U</code> desconecta · <code>XLX026DL</code> conecta XLX026-D. Volte para <code>CQCQCQ</code> após conectar.',
+    families:[['XLX','XLX'],['DPlus','REF / DPlus'],['DExtra','XRF / DExtra'],['DCS','DCS']]},
+  YSF:{label:'YSF / C4FM',familyLabel:'Modo YSF / C4FM',serverLabel:'Refletor / Sala YSF',
+    help:'Escolha refletor YSF, sala FCS ou modo DG-ID direto para rádios Yaesu System Fusion / C4FM.',
+    commands:'<b>YSF / C4FM:</b> use Wires-X no rádio para trocar de sala ou selecione o refletor inicial abaixo. No modo DG-ID, configure o número DG-ID.',
+    families:[['YSF','YSF Reflector'],['FCS','FCS'],['DG-ID','DG-ID Direto']]},
+  P25:{label:'P25',familyLabel:'Rede P25',serverLabel:'Refletor / Talkgroup P25',
+    help:'Selecione o refletor/TG P25 e o NAC (padrão 293).',
+    commands:'<b>P25:</b> transmita no Talkgroup configurado com NAC 293 (0x293).',
+    families:[['P25','P25']]},
+  NXDN:{label:'NXDN',familyLabel:'Rede NXDN',serverLabel:'Refletor / Talkgroup NXDN',
+    help:'Selecione o refletor/TG NXDN e o RAN (padrão 1).',
+    commands:'<b>NXDN:</b> configure o mesmo RAN no rádio e selecione o Talkgroup desejado.',
+    families:[['NXDN','NXDN']]},
+  POCSAG:{label:'POCSAG / DAPNET',familyLabel:'Rede POCSAG',serverLabel:'Servidor DAPNET',
+    help:'Configure o servidor DAPNET, sua DAPNET AuthKey e a frequência de transmissão POCSAG.',
+    commands:'<b>POCSAG / DAPNET:</b> serviço de paging TX; informe sua AuthKey DAPNET e frequência de saída.',
+    families:[['DAPNET','DAPNET']]},
+  M17:{label:'M17',familyLabel:'Rede M17',serverLabel:'Refletor M17',
+    help:'Escolha o refletor M17 e o módulo remoto (A–Z).',
+    commands:'<b>M17:</b> compatível com rádios e modems com firmware M17 habilitado.',
+    families:[['M17','M17']]},
+  FM:{label:'FM',familyLabel:'Bridge FM',serverLabel:'Gateway FM / USRP',
+    help:'Configure o gateway FM / ponte USRP quando o hardware MMDVM suportar modo FM.',
+    commands:'<b>FM:</b> requer placa/modem MMDVM com suporte analógico FM.',
+    families:[['FM','FM / USRP']]}
+};
+var ORDER=['DMR','DSTAR','YSF','P25','NXDN','POCSAG','M17','FM'];
+var cfg={},profiles={},protoStatus={},selected='DMR',catalog=[],filteredCatalog=[],initialized=false;
+
+(function populateHelpers(){
+  var ess=PNY.q('dmrEssid');
+  for(var i=1;i<=99;i++){
+    var v=String(i).padStart(2,'0');
+    var o=document.createElement('option');o.value=v;o.textContent='Rádio '+i+' ('+v+')';
+    ess.appendChild(o);
+  }
+  var mod=PNY.q('module');
+  for(var c=65;c<=90;c++){
+    var ch=String.fromCharCode(c);
+    var mo=document.createElement('option');mo.value=ch;mo.textContent=ch;
+    mod.appendChild(mo);
+  }
+})();
+
+function hzToMHz(v){return v?(Number(v)/1e6).toFixed(6):''}
+function normalizeMHz(el){var s=String(el.value||'').trim().replace(',','.');var n=Number(s);if(Number.isFinite(n)&&n>0)el.value=n.toFixed(6)}
+function syncUseMode(){
+  var rep=PNY.q('useMode').value==='repeater';
+  PNY.q('profileTxWrap').classList.toggle('hidden',!rep);
+  if(!rep)PNY.q('profileTx').value=PNY.q('profileRx').value;
+}
+function updateDstarHint(){
+  var cs=(PNY.q('callsign').value.trim().toUpperCase()||cfg.callsign||'INDICATIVO').padEnd(7,' ');
+  var lm=PNY.q('dstarLocalModule').value||'B';
+  PNY.q('dstarHintLbl').value='RPT1 = '+cs+lm+' · RPT2 = '+cs+'G';
+}
+
 function renderGrid(){
   var active=String(cfg.protocol||'').toUpperCase();
-  PNY.q('protogrid').innerHTML=ORDER.map(function(p){var x=profiles[p]||{},ok=!!x.rx_hz;
-    return '<button class="protocard '+(p===active?'active':ok?'':'unconf')+'" data-p="'+p+'"><b>'+LABEL[p]+'</b><small>'+(ok?((Number(x.rx_hz)/1e6).toFixed(4)+' MHz'):'Perfil não configurado')+'</small><span class="st">'+(p===active?'Ativo':ok?'Pronto':'Configurar')+'</span></button>';
+  PNY.q('protogrid').innerHTML=ORDER.map(function(p){
+    var x=profiles[p]||{},ok=!!x.rx_hz,isAct=p===active,isSel=p===selected;
+    var sub=ok?((x.server_name||x.network_kind||'')+' · '+(Number(x.rx_hz)/1e6).toFixed(4)+' MHz'):'Clique para configurar';
+    return '<button type="button" class="protocard '+(isAct?'active ':ok?'':'unconf ')+(isSel?'selected':'')+'" data-p="'+p+'">'
+      +'<b>'+DEFS[p].label+'</b><small>'+PNY.esc(sub)+'</small>'
+      +'<span class="st">'+(isAct?'Ativo':ok?'Salvo':'Configurar')+'</span></button>';
   }).join('');
-  PNY.q('protogrid').querySelectorAll('.protocard').forEach(function(b){b.onclick=function(){activate(b.dataset.p)}});
+  PNY.q('protogrid').querySelectorAll('.protocard').forEach(function(b){
+    b.onclick=function(){selectProtocol(b.dataset.p)};
+  });
 }
-async function activate(p){
+
+function renderFamilies(){
+  var d=DEFS[selected],avail={};
+  catalog.forEach(function(x){avail[x.kind||selected]=1});
+  var fams=d.families.filter(function(f){return avail[f[0]]||catalog.length===0||f[0]==='DG-ID'});
+  if(!fams.length)fams=d.families;
+  var sel=PNY.q('family');
+  sel.innerHTML='<option value="">Todas as redes ('+catalog.length+')</option>'+fams.map(function(f){
+    return '<option value="'+PNY.esc(f[0])+'">'+PNY.esc(f[1])+'</option>';
+  }).join('');
+  var prof=profiles[selected]||{};
+  var wanted=prof.network_kind||(String(cfg.protocol||'').toUpperCase()===selected?cfg.network_kind:'')||'';
+  if(wanted&&fams.some(function(f){return f[0]===wanted}))sel.value=wanted;
+  renderServers();
+}
+
+function renderServers(){
+  var fam=PNY.q('family').value;
+  var q=PNY.q('serverSearch').value.trim().toLowerCase();
+  filteredCatalog=catalog.filter(function(x){
+    if(fam&&x.kind!==fam)return false;
+    if(q){
+      var hay=(String(x.name||'')+' '+String(x.id||'')+' '+String(x.address||'')+' '+String(x.description||'')+' '+String(x.kind||'')).toLowerCase();
+      if(hay.indexOf(q)<0)return false;
+    }
+    return true;
+  });
+  var sel=PNY.q('server');
+  sel.innerHTML='';
+  filteredCatalog.forEach(function(x,i){
+    var o=document.createElement('option');
+    o.value=String(i);
+    var star=x.priority<=1?'★ ':'';
+    var extra=x.description&&x.description!==x.name?(' · '+x.description):'';
+    o.textContent=star+(x.name||x.address)+extra+(x.kind?' ['+x.kind+']':'');
+    sel.appendChild(o);
+  });
+  if(!filteredCatalog.length){
+    var empty=document.createElement('option');empty.value='';empty.textContent='Nenhum servidor encontrado — use Avançado para host manual';sel.appendChild(empty);
+  }
+  var prof=profiles[selected]||{};
+  var wantName=prof.server_name||(String(cfg.protocol||'').toUpperCase()===selected?cfg.server_name:'')||'';
+  var wantAddr=prof.server_address||(String(cfg.protocol||'').toUpperCase()===selected?cfg.server_address:'')||'';
+  var match=filteredCatalog.findIndex(function(x){return (wantName&&x.name===wantName)||(wantAddr&&x.address===wantAddr)});
+  if(match>=0)sel.value=String(match);
+  PNY.q('catalogStatus').textContent=filteredCatalog.length+' de '+catalog.length+' servidor(es) disponíveis para '+DEFS[selected].label+'.';
+  serverChanged();
+}
+
+function serverChanged(){
+  var idx=PNY.q('server').value;
+  var x=(idx!==''&&filteredCatalog[Number(idx)])||{};
+  var prof=profiles[selected]||{};
+  if(x.name){
+    PNY.q('serverName').value=x.name;
+    PNY.q('address').value=x.address||'';
+    PNY.q('port').value=(x.port==null||Number(x.port)===0)?'':x.port;
+    PNY.q('port').placeholder=(selected==='DSTAR'&&x.kind==='XLX')?'Automática (DStarGateway)':'Porta';
+  }
+  var kind=x.kind||PNY.q('family').value||prof.network_kind||selected;
+  var showMod=selected==='DSTAR'||selected==='M17'||(selected==='DMR'&&kind==='XLX');
+  PNY.q('moduleWrap').classList.toggle('hidden',!showMod);
+  if(showMod){
+    var defMod=prof.module||x.default_module||(selected==='DSTAR'?'D':'C');
+    PNY.q('module').value=defMod;
+  }
+  PNY.q('dstarWrap').classList.toggle('hidden',selected!=='DSTAR');
+  PNY.q('dmrWrap').classList.toggle('hidden',selected!=='DMR');
+  PNY.q('essidWrap').classList.toggle('hidden',selected!=='DMR'||kind==='XLX');
+  PNY.q('dgidWrap').classList.toggle('hidden',!(selected==='YSF'&&kind==='DG-ID'));
+  PNY.q('p25Wrap').classList.toggle('hidden',selected!=='P25');
+  PNY.q('nxdnWrap').classList.toggle('hidden',selected!=='NXDN');
+
+  var needPass=(selected==='DMR'||selected==='POCSAG');
+  PNY.q('passwordWrap').classList.toggle('hidden',!needPass);
+  if(needPass){
+    PNY.q('passwordLabel').textContent=x.password_label||(selected==='POCSAG'?'DAPNET AuthKey':(kind==='BrandMeister'?'BrandMeister Hotspot Security':'Senha do servidor DMR'));
+    var hasSaved=prof.password_set||(String(cfg.protocol||'').toUpperCase()===selected&&cfg.password_set);
+    PNY.q('password').placeholder=hasSaved?'Senha já salva — deixe vazio para manter ou digite nova':(x.default_password?('Padrão: '+x.default_password):'Digite a senha do servidor');
+  }
+  updateDstarHint();
+}
+
+async function loadCatalog(refresh){
+  var op=refresh?PNY.operation('Atualizando listas públicas','Baixando tabelas oficiais de servidores (DMR, D-Star, YSF, P25, NXDN, M17)...'):null;
+  PNY.q('catalogStatus').textContent=refresh?'Baixando listas públicas...':'Carregando lista de servidores...';
+  try{
+    var d=await PNY.getj('/api/servers?protocol='+encodeURIComponent(selected),{method:refresh?'POST':'GET',pnySilent:true},45000);
+    catalog=Array.isArray(d.servers)?d.servers:[];
+    renderFamilies();
+    if(op)op.done(d.message||(catalog.length+' servidores carregados.'),1600);
+  }catch(e){
+    PNY.q('catalogStatus').textContent='Erro ao carregar lista: '+e.message;
+    if(op)op.error(e.message);
+  }
+}
+
+function loadProfileIntoForm(p){
   var x=profiles[p]||{};
-  if(!x.rx_hz){PNY.q('protoResult').textContent='O perfil '+LABEL[p]+' ainda não foi configurado. Configure a frequência no assistente antes de ativar.';return}
-  var op=PNY.operation('Ativando '+LABEL[p],'Salvando o perfil, aplicando e aguardando a confirmação dos serviços...');
-  try{await PNY.getj('/api/protocol/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'activate',protocol:p}),pnySilent:true},70000);
-    op.done(LABEL[p]+' ativado.');PNY.q('protoResult').textContent=LABEL[p]+' ativado.';setTimeout(load,900);
-  }catch(e){op.error(e.message);PNY.q('protoResult').textContent=e.message}
+  var fallback=(String(cfg.protocol||'').toUpperCase()===p)?cfg:{};
+  var rx=x.rx_hz||fallback.rx_hz||cfg.rx_hz||438800000;
+  var tx=x.tx_hz||fallback.tx_hz||rx;
+  PNY.q('useMode').value=x.use_mode||fallback.use_mode||cfg.use_mode||'hotspot';
+  PNY.q('profileRx').value=hzToMHz(rx);
+  PNY.q('profileTx').value=hzToMHz(tx);
+  syncUseMode();
+  PNY.q('slot').value=x.dmr_slot||fallback.dmr_slot||cfg.dmr_slot||'2';
+  PNY.q('cc').value=(x.color_code!=null?x.color_code:(cfg.color_code!=null?cfg.color_code:1));
+  PNY.q('dmrEssid').value=x.essid||fallback.essid||'';
+  PNY.q('talkerAlias').checked=(x.talker_alias!=null?x.talker_alias:(cfg.talker_alias!==false));
+  PNY.q('dstarLocalModule').value=x.dstar_local_module||cfg.dstar_local_module||'B';
+  PNY.q('dgid').value=x.dgid||cfg.dgid||0;
+  PNY.q('nac').value=x.nac||cfg.nac||293;
+  PNY.q('ran').value=x.ran||cfg.ran||1;
+  PNY.q('rxOffset').value=cfg.rx_offset||0;
+  PNY.q('txOffset').value=cfg.tx_offset||0;
+  PNY.q('rfLevel').value=cfg.rf_level||100;
+  PNY.q('password').value='';
+  if(x.server_name)PNY.q('serverName').value=x.server_name;
+  if(x.server_address)PNY.q('address').value=x.server_address;
+  if(x.server_port!=null)PNY.q('port').value=x.server_port||'';
 }
-function renderProfile(){
-  var p=String(cfg.protocol||'').toUpperCase(),x=profiles[p]||{};
-  PNY.q('activeProto').textContent=LABEL[p]||'—';
-  PNY.q('server').textContent=cfg.server_name||x.server_name||'—';
-  PNY.q('freq').textContent=x.rx_hz?(Number(x.rx_hz)/1e6).toFixed(6)+' MHz':(cfg.rx_hz?(Number(cfg.rx_hz)/1e6).toFixed(6)+' MHz':'—');
-  PNY.q('cc').textContent=cfg.color_code==null?'—':cfg.color_code;
-  PNY.q('slot').textContent=cfg.dmr_slot||x.dmr_slot||'—';
+
+function selectProtocol(p){
+  if(!DEFS[p])p='DMR';
+  selected=p;
+  PNY.q('editorTitle').textContent='Configurar '+DEFS[p].label;
+  PNY.q('editorHelp').textContent=DEFS[p].help;
+  PNY.q('protocolCommands').innerHTML=DEFS[p].commands;
+  PNY.q('familyLabel').textContent=DEFS[p].familyLabel;
+  PNY.q('serverLabel').textContent=DEFS[p].serverLabel;
+  PNY.q('serverSearch').value='';
+  renderGrid();
+  loadProfileIntoForm(p);
+  loadCatalog(false);
+}
+
+function collectPayload(activate){
+  var idx=PNY.q('server').value;
+  var x=(idx!==''&&filteredCatalog[Number(idx)])||{};
+  var pass=PNY.q('password').value;
+  if(!pass&&x.default_password&&!(profiles[selected]&&profiles[selected].password_set))pass=x.default_password;
+  return {
+    action:activate?'apply':'save',
+    activate:!!activate,
+    protocol:selected,
+    callsign:PNY.q('callsign').value.trim().toUpperCase(),
+    dmr_id:PNY.q('dmrid').value.trim(),
+    rx:PNY.q('profileRx').value.trim(),
+    tx:PNY.q('profileTx').value.trim(),
+    use_mode:PNY.q('useMode').value,
+    network_kind:x.kind||PNY.q('family').value||selected,
+    server_name:PNY.q('serverName').value.trim()||x.name||'',
+    server_address:PNY.q('address').value.trim()||x.address||'',
+    server_port:Number(PNY.q('port').value||x.port||0),
+    server_password:pass,
+    module:PNY.q('moduleWrap').classList.contains('hidden')?'':PNY.q('module').value,
+    dstar_local_module:selected==='DSTAR'?PNY.q('dstarLocalModule').value:'B',
+    color_code:Number(PNY.q('cc').value||1),
+    dmr_slot:PNY.q('slot').value,
+    essid:selected==='DMR'?PNY.q('dmrEssid').value:'',
+    dgid:Number(PNY.q('dgid').value||0),
+    nac:Number(PNY.q('nac').value||293),
+    ran:Number(PNY.q('ran').value||1),
+    talker_alias:PNY.q('talkerAlias').checked,
+    rx_offset:Number(PNY.q('rxOffset').value||0),
+    tx_offset:Number(PNY.q('txOffset').value||0),
+    rf_level:Number(PNY.q('rfLevel').value||100)
+  };
+}
+
+async function saveProtocol(activate){
+  var call=PNY.q('callsign').value.trim().toUpperCase(),id=PNY.q('dmrid').value.trim();
+  if(!/^[A-Z0-9/-]{3,16}$/.test(call)){
+    PNY.q('editorResult').textContent='Informe seu Indicativo válido no card Identidade acima antes de salvar.';
+    PNY.q('callsign').focus();
+    return;
+  }
+  if(selected==='DMR'&&!/^\d{4,9}$/.test(id)){
+    PNY.q('editorResult').textContent='Para DMR, informe seu DMR ID (4 a 9 dígitos) no card Identidade acima.';
+    PNY.q('dmrid').focus();
+    return;
+  }
+  var body=collectPayload(activate);
+  var title=activate?('Salvando e ativando '+DEFS[selected].label):('Salvando perfil '+DEFS[selected].label);
+  var msg=activate?'Gravando configurações, gerando MMDVM-Host.ini + gateway e reiniciando o rádio...':'Validando e salvando perfil sem interromper o protocolo ativo...';
+  var op=PNY.operation(title,msg);
+  try{
+    var r=await PNY.getj('/api/protocol/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),pnySilent:true},45000);
+    PNY.q('password').value='';
+    PNY.q('editorResult').textContent=r.message||'Salvo com sucesso.';
+    op.done(r.message||'Configuração aplicada com sucesso!',1600);
+    setTimeout(load,800);
+  }catch(e){
+    PNY.q('editorResult').textContent=e.message;
+    op.error(e.message);
+  }
+}
+
+function renderStatus(){
+  var p=String(cfg.protocol||'').toUpperCase();
+  var unconfigured=!cfg.callsign||!p||!cfg.rx_hz;
+  var showBanner=unconfigured||new URLSearchParams(location.search).get('setup')==='1';
+  PNY.q('setupBanner').classList.toggle('hidden',!showBanner);
+  PNY.q('stState').textContent=protoStatus.connected?'Conectado':protoStatus.active?'Ativo':unconfigured?'Aguardando configuração':'Salvo / Parado';
+  PNY.q('stState').className='big '+(protoStatus.connected?'green':protoStatus.active?'yellow':'yellow');
+  PNY.q('activeProto').textContent=(DEFS[p]&&DEFS[p].label)||'—';
+  PNY.q('stKind').textContent=cfg.network_kind||'—';
+  PNY.q('serverDisp').textContent=cfg.server_name||'—';
+  PNY.q('stAddr').textContent=cfg.server_address?(cfg.server_address+(cfg.server_port?':'+cfg.server_port:'')):'—';
+  PNY.q('stMode').textContent=cfg.use_mode==='repeater'?'Repetidora (Duplex)':'Hotspot (Simplex)';
+  PNY.q('freq').textContent=cfg.rx_hz?(hzToMHz(cfg.rx_hz)+' MHz'+(cfg.use_mode==='repeater'&&cfg.tx_hz?' / TX '+hzToMHz(cfg.tx_hz)+' MHz':'')):'—';
+  PNY.q('ccSlot').textContent=p==='DMR'?('CC '+cfg.color_code+' · TS'+(cfg.dmr_slot||'2')):'—';
+  PNY.q('stMod').textContent=p==='DSTAR'?('Local '+(cfg.dstar_local_module||'B')+(cfg.module?' · Remoto '+cfg.module:'')):(cfg.module||'—');
+  PNY.q('stGw').textContent=protoStatus.gateway?(protoStatus.gateway+(protoStatus.gateway_active?' (ativo)':' (parado)')):'—';
+  PNY.q('stMessage').textContent=protoStatus.message||'';
+  if(document.activeElement!==PNY.q('berOffset'))PNY.q('berOffset').value=cfg.rx_offset||0;
   PNY.sweepRealOnly(document);
 }
+
 function renderVisibility(){
-  var pub=cfg.public!==false; /* default public unless the device reports private */
+  var pub=cfg.public!==false;
   PNY.q('visibility').querySelectorAll('button').forEach(function(b){b.classList.toggle('active',(b.dataset.v==='public')===pub)});
 }
 PNY.q('visibility').querySelectorAll('button').forEach(function(b){b.onclick=async function(){
   var pub=b.dataset.v==='public';
-  var op=PNY.operation('Alterando visibilidade','Aplicando modo '+(pub?'público':'privado')+'...');
-  try{await PNY.getj('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'visibility',public:pub}),pnySilent:true},15000);
-    op.done('Modo '+(pub?'público':'privado')+' aplicado.');cfg.public=pub;renderVisibility()}
-  catch(e){op.error(e.message);PNY.q('visResult').textContent=e.message}
+  var op=PNY.operation('Salvando visibilidade','Aplicando modo '+(pub?'Público (SelfOnly=0)':'Privado (SelfOnly=1)')+'...');
+  try{
+    await PNY.getj('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'visibility',public:pub}),pnySilent:true},15000);
+    cfg.public=pub;renderVisibility();
+    PNY.q('visResult').textContent='Modo '+(pub?'Público':'Privado')+' aplicado.';
+    op.done('Modo '+(pub?'Público':'Privado')+' aplicado.');
+  }catch(e){op.error(e.message);PNY.q('visResult').textContent=e.message}
 }});
-function renderIdentity(){if(document.activeElement!==PNY.q('callsign'))PNY.q('callsign').value=cfg.callsign||'';if(document.activeElement!==PNY.q('dmrid'))PNY.q('dmrid').value=cfg.dmr_id||''}
+
+function renderIdentity(){
+  if(document.activeElement!==PNY.q('callsign'))PNY.q('callsign').value=cfg.callsign||'';
+  if(document.activeElement!==PNY.q('dmrid'))PNY.q('dmrid').value=cfg.dmr_id||'';
+  updateDstarHint();
+}
 PNY.q('saveIdentity').onclick=async function(){
   var call=PNY.q('callsign').value.trim().toUpperCase(),id=PNY.q('dmrid').value.trim();
   if(!/^[A-Z0-9/-]{3,16}$/.test(call)){PNY.q('identityResult').textContent='Informe um indicativo válido.';return}
-  if(!/^\d{4,9}$/.test(id)){PNY.q('identityResult').textContent='Informe um DMR ID válido (apenas números).';return}
-  var op=PNY.operation('Salvando identidade','Gravando indicativo e DMR ID e reaplicando o registro nos gateways...');
-  try{await PNY.getj('/api/identity/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({callsign:call,dmr_id:id}),pnySilent:true},30000);
-    op.done('Identidade enviada; aplicando nos gateways...');PNY.q('identityResult').textContent='Identidade enviada; aplicando...';setTimeout(load,900);
+  if(!/^\d{4,9}$/.test(id)){PNY.q('identityResult').textContent='Informe um DMR ID válido (4 a 9 dígitos).';return}
+  var op=PNY.operation('Salvando identidade','Gravando indicativo e DMR ID e reaplicando nos gateways...');
+  try{
+    var r=await PNY.getj('/api/identity/apply',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({callsign:call,dmr_id:id}),pnySilent:true},30000);
+    PNY.q('identityResult').textContent=r.message||'Identidade salva.';
+    op.done(r.message||'Identidade salva.');
+    setTimeout(load,800);
   }catch(e){op.error(e.message);PNY.q('identityResult').textContent=e.message}
 };
+
+PNY.q('berMinus').onclick=function(){PNY.q('berOffset').value=Math.max(-10000,Number(PNY.q('berOffset').value||0)-100)};
+PNY.q('berPlus').onclick=function(){PNY.q('berOffset').value=Math.min(10000,Number(PNY.q('berOffset').value||0)+100)};
+PNY.q('berApplyBtn').onclick=async function(){
+  var v=Number(PNY.q('berOffset').value||0);
+  var op=PNY.operation('Aplicando RXOffset','Atualizando RXOffset para '+v+' Hz e reiniciando MMDVM-Host...');
+  try{
+    var r=await PNY.getj('/api/rf/ber-calibration',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save',rx_offset_hz:v}),pnySilent:true},25000);
+    PNY.q('berResult').textContent=r.message||('RXOffset '+v+' Hz aplicado.');
+    op.done(r.message||'RXOffset aplicado.');
+    setTimeout(load,800);
+  }catch(e){op.error(e.message);PNY.q('berResult').textContent=e.message}
+};
+
+PNY.q('family').onchange=renderServers;
+PNY.q('serverSearch').oninput=renderServers;
+PNY.q('server').onchange=serverChanged;
+PNY.q('dstarLocalModule').onchange=updateDstarHint;
+PNY.q('callsign').oninput=updateDstarHint;
+PNY.q('useMode').onchange=syncUseMode;
+PNY.q('profileRx').oninput=function(){if(PNY.q('useMode').value!=='repeater')PNY.q('profileTx').value=PNY.q('profileRx').value};
+PNY.q('profileRx').onblur=function(){normalizeMHz(this);if(PNY.q('useMode').value!=='repeater')PNY.q('profileTx').value=this.value};
+PNY.q('profileTx').onblur=function(){normalizeMHz(this)};
+PNY.q('togglePass').onclick=function(){var el=PNY.q('password');var s=el.type==='password';el.type=s?'text':'password';this.textContent=s?'Ocultar':'Mostrar'};
+PNY.q('reloadCatalog').onclick=function(){loadCatalog(true)};
+PNY.q('saveProfileBtn').onclick=function(){saveProtocol(false)};
+PNY.q('activateProfileBtn').onclick=function(){saveProtocol(true)};
+
 async function load(){
   try{cfg=await PNY.getj('/api/config')}catch(e){cfg={}}
   try{var d=await PNY.getj('/api/protocol/profiles');profiles=d.profiles||{}}catch(e){profiles={}}
-  renderGrid();renderProfile();renderVisibility();renderIdentity();
+  try{protoStatus=await PNY.getj('/api/protocol/status')}catch(e){protoStatus={}}
+  try{
+    var b=await PNY.getj('/api/rf/ber-calibration',null,4000);
+    if(b.ber!=null||b.rssi!=null)PNY.q('berLive').value=(b.ber!=null?'BER '+Number(b.ber).toFixed(1)+'%':'')+(b.rssi!=null?' · RSSI '+Number(b.rssi).toFixed(0)+' dBm':'');
+  }catch(_){}
+  renderIdentity();renderVisibility();renderStatus();
+  if(!initialized){
+    initialized=true;
+    var req=new URLSearchParams(location.search).get('protocol');
+    var first=String(req||cfg.protocol||'DMR').toUpperCase();
+    selectProtocol(DEFS[first]?first:'DMR');
+  }else{
+    renderGrid();
+  }
 }
-PNY.q('refresh').onclick=load;load();setInterval(function(){if(!document.hidden)load()},20000);
+PNY.q('refresh').onclick=load;
+load();
+setInterval(function(){if(!document.hidden)load()},20000);
 </script></body></html>
