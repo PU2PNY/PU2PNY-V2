@@ -21,24 +21,28 @@ start_ap() {
 	mkdir -p /run/pu2pny
 	modprobe brcmfmac 2>/dev/null || true
 	i=0
-	while [ "$i" -lt 20 ] && [ ! -e "/sys/class/net/$AP_IF" ]; do
-		sleep 0.5 2>/dev/null || sleep 1
+	while [ "$i" -lt 30 ] && [ ! -e "/sys/class/net/$AP_IF" ]; do
+		sleep 1
 		i=$((i + 1))
 	done
-	[ -e "/sys/class/net/$AP_IF" ] || { echo "pu2pny-ap: $AP_IF not present"; exit 1; }
+	[ -e "/sys/class/net/$AP_IF" ] || { echo "pu2pny-ap: $AP_IF not present after 30s"; exit 1; }
 
-	# Stop STA processes cleanly before taking over the single Wi-Fi radio
-	/usr/local/sbin/pu2pny-net stop 2>/dev/null || true
+	# Stop STA processes cleanly without pkill -f (safe in BusyBox)
+	killall wpa_supplicant 2>/dev/null || true
+	if [ -f /run/pu2pny/udhcpc-wlan0.pid ]; then
+		kill "$(cat /run/pu2pny/udhcpc-wlan0.pid)" 2>/dev/null || true
+		rm -f /run/pu2pny/udhcpc-wlan0.pid
+	fi
 	stop_ap
 
 	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
-	ip link set "$AP_IF" down 2>/dev/null || true
-	ip addr flush dev "$AP_IF" 2>/dev/null || true
 	ip link set "$AP_IF" up || exit 1
+	ip addr flush dev "$AP_IF" 2>/dev/null || true
 	ip addr add 10.43.0.1/24 dev "$AP_IF" || true
 
 	hostapd -B -P /run/pu2pny/hostapd.pid /etc/hostapd/hostapd.conf || exit 1
 	dnsmasq --pid-file=/run/pu2pny/dnsmasq.pid -C /etc/dnsmasq-ap.conf || true
+	echo "pu2pny-ap: active on $AP_IF (10.43.0.1)"
 }
 
 status_ap() {

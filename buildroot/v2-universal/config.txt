@@ -2,26 +2,38 @@
 # Single SD image supporting 32-bit (Pi Zero/Zero W/Pi 2) and 64-bit kernels (Pi 3/Zero 2 W/Pi 4/Pi 5)
 
 [pi0]
+start_file=start.elf
+fixup_file=fixup.dat
 arm_64bit=0
 kernel=kernel.img
 
 [pi0w]
+start_file=start.elf
+fixup_file=fixup.dat
 arm_64bit=0
 kernel=kernel.img
 
 [pi2]
+start_file=start.elf
+fixup_file=fixup.dat
 arm_64bit=0
 kernel=kernel7.img
 
 [pi02]
+start_file=start.elf
+fixup_file=fixup.dat
 arm_64bit=1
 kernel=kernel8.img
 
 [pi3]
+start_file=start.elf
+fixup_file=fixup.dat
 arm_64bit=1
 kernel=kernel8.img
 
 [pi4]
+start_file=start4.elf
+fixup_file=fixup4.dat
 arm_64bit=1
 kernel=kernel8.img
 
@@ -30,14 +42,12 @@ arm_64bit=1
 kernel=kernel8.img
 
 [all]
-# Headless hotspot: minimum GPU memory to maximize RAM (critical on Pi Zero W)
-gpu_mem=16
+# Standard start.elf/start4.elf requires gpu_mem >= 64 (gpu_mem=16 requires start_cd.elf and halts boot without it!)
+gpu_mem=64
+disable_overscan=1
 # Dedicated hardware PL011 UART for MMDVM_HS modem (/dev/ttyAMA0 + /dev/serial0), Bluetooth disabled
 enable_uart=1
 dtoverlay=disable-bt
 # Enable I2C and SPI buses for OLED / HD44780 / TFT displays
 dtparam=i2c_arm=on
 dtparam=spi=on
-# Fast boot
-disable_splash=1
-boot_delay=0

@@ -107,8 +107,10 @@ ROOTFS_SIZE=$(sed -n 's/^BR2_TARGET_ROOTFS_EXT2_SIZE="\(.*\)"/\1/p' "$BR_DIR/.co
 ROOTFS_SIZE="${ROOTFS_SIZE:-384M}"
 rm -rf "$WORK_DIR/rootfs-stage" "$WORK_DIR/rootfs.ext4"
 cp -a "$TARGET_DIR" "$WORK_DIR/rootfs-stage"
-# Keep Dropbear SSH opt-in (managed by S50pu2pny / /var/lib/pu2pny/ssh-enabled)
-rm -f "$WORK_DIR/rootfs-stage/etc/init.d/S50dropbear"
+# Keep single init owner (S50pu2pny manages mosquitto, dnsmasq-ap, hostapd, and opt-in dropbear)
+rm -f "$WORK_DIR/rootfs-stage/etc/init.d/S50dropbear" \
+      "$WORK_DIR/rootfs-stage/etc/init.d/S50mosquitto" \
+      "$WORK_DIR/rootfs-stage/etc/init.d/S80dnsmasq"
 sudo chown -R 0:0 "$WORK_DIR/rootfs-stage"
 sudo "$HOST_SBIN/mkfs.ext4" -d "$WORK_DIR/rootfs-stage" -r 1 -N 0 -m 5 -L "pu2pny-root" -O ^64bit "$WORK_DIR/rootfs.ext4" "$ROOTFS_SIZE"
 sudo chown "$(id -u):$(id -g)" "$WORK_DIR/rootfs.ext4"

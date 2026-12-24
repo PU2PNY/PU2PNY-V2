@@ -19,8 +19,7 @@ stop_sta() {
 		kill "$(cat "$WPA_PID")" 2>/dev/null || true
 		rm -f "$WPA_PID"
 	fi
-	pkill -f "wpa_supplicant.*$IFACE" 2>/dev/null || true
-	pkill -f "udhcpc.*$IFACE" 2>/dev/null || true
+	killall wpa_supplicant 2>/dev/null || true
 	rm -f "/var/run/wpa_supplicant/$IFACE" 2>/dev/null || true
 }
 

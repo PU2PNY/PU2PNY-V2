@@ -1,10 +1,10 @@
 #!/bin/sh
-# PU2PNY-V2 Universal — Single init owner for hardware prep, MQTT, network, panel daemon & radio.
+# PU2PNY-V2 Universal — Single init owner for hardware prep, AP, MQTT, panel daemon & radio.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 prepare_env() {
-	mkdir -p /var/lib/pu2pny /etc/pu2pny /etc/mmdvmhost /var/log /run/pu2pny /run/2pny /run/2pny-nextiondriver /var/run/wpa_supplicant
+	mkdir -p /var/lib/pu2pny /etc/pu2pny /etc/mmdvmhost /run/pu2pny /run/2pny /run/2pny-nextiondriver /var/run/wpa_supplicant
 	# Single source of truth: unify legacy /var/lib/2pny & /etc/2pny paths to /var/lib/pu2pny & /etc/pu2pny
 	[ -e /var/lib/2pny ] || ln -s /var/lib/pu2pny /var/lib/2pny
 	[ -e /etc/2pny ] || ln -s /etc/pu2pny /etc/2pny
@@ -29,7 +29,11 @@ start() {
 		ip link set eth0 up 2>/dev/null || true
 		start-stop-daemon -S -b -m -p /run/pu2pny/udhcpc-eth0.pid -x /sbin/udhcpc -- -i eth0 -f -b -p /run/pu2pny/udhcpc-eth0.pid -t 5 -T 2 2>/dev/null || true
 	fi
-	# Start supervised panel + network + radio daemon (handles fast primary->backup Wi-Fi->AP boot)
+	# First boot (no saved Wi-Fi profiles): bring up recovery AP PU2PNY-V2 immediately & synchronously (proven Stage 3 flow)
+	if [ ! -s /var/lib/pu2pny/wifi-profiles.json ]; then
+		/usr/local/sbin/pu2pny-ap start >/var/log/pu2pny-ap.log 2>&1 || true
+	fi
+	# Start supervised panel + network + radio daemon
 	start-stop-daemon -S -b -m -p /run/pu2pny/supervisor.pid -x /usr/local/sbin/pu2pny-supervisor
 	# Start Dropbear SSH only when explicitly enabled by the operator (e.g. remote repeater)
 	if [ -f /var/lib/pu2pny/ssh-enabled ] && command -v dropbear >/dev/null 2>&1; then

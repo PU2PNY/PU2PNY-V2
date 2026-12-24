@@ -6,9 +6,6 @@ on:
       - 'buildroot/external-v2/**'
       - 'buildroot/v2-universal/universal.fragment'
       - 'buildroot/v2-universal/busybox.fragment'
-      - 'buildroot/v2-universal/config.txt'
-      - 'buildroot/v2-universal/cmdline.txt'
-      - 'ci/assemble-universal-sdcard.sh'
       - 'third_party/xombe/**'
   workflow_dispatch:
 env:

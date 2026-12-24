@@ -161,13 +161,15 @@ func bootNetworkManager() {
 				return
 			}
 		}
-		_, _ = run(15*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		if !procAlive("hostapd") {
+			_, _ = run(45*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		}
 		setWifi("recovery_ap", "AP de recuperação PU2PNY-V2 ativo em http://10.43.0.1 (ou http://pu2pny.local).", nil)
 	}
 
 	trySavedOrAP()
 
-	// Watchdog: if we have saved profiles and lost both STA link and AP for >35s, failover cleanly
+	// Watchdog: ALWAYS guarantee either STA+IP or recovery AP hostapd is running!
 	lostCount := 0
 	for {
 		time.Sleep(15 * time.Second)
@@ -180,17 +182,20 @@ func bootNetworkManager() {
 		}
 		st := loadWifiProfiles()
 		hasSaved := (st.Primary != nil && st.Primary.SSID != "") || (st.Secondary != nil && st.Secondary.SSID != "")
-		if !hasSaved {
-			continue
-		}
 		_, _, _, staUp := wifiLinkMetrics()
 		apActive := procAlive("hostapd")
+		if !hasSaved {
+			if !apActive {
+				_, _ = run(45*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+			}
+			continue
+		}
 		if staUp && len(ipv4Of(apIface)) > 0 {
 			lostCount = 0
 			continue
 		}
 		if apActive {
-			// Recovery AP is active; if Ethernet is down, retry saved Wi-Fi every ~3 min
+			// Recovery AP is active; retry saved Wi-Fi every ~3 min
 			lostCount++
 			if lostCount >= 12 {
 				lostCount = 0

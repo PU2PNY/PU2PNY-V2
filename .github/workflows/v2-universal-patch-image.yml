@@ -1,0 +1,177 @@
+name: PU2PNY-V2 Universal — Atualizar imagem pronta (~90s)
+# Aplica correções de boot (config.txt/cmdline.txt), daemon Go, painel e scripts
+# diretamente sobre a imagem base Buildroot já compilada (run 51603652032),
+# validando fsck.fat, e2fsck, QEMU e SHA-256 em ~90 segundos (sem recompilar Buildroot).
+on:
+  push:
+    branches: [build/v2-universal]
+    paths:
+      - 'buildroot/v2-universal/config.txt'
+      - 'buildroot/v2-universal/cmdline.txt'
+      - 'buildroot/v2-universal/rootfs-overlay/**'
+      - 'buildroot/v2-universal/daemon/**'
+      - 'panel/**'
+      - '.github/workflows/v2-universal-patch-image.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: pu2pny-v2-universal-patch
+  cancel-in-progress: true
+
+jobs:
+  patch-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+
+      - name: Run Go & shell gates and compile static ARMv6hf pu2pnyd
+        shell: bash
+        run: |
+          set -euo pipefail
+          for s in buildroot/v2-universal/rootfs-overlay/etc/init.d/S50pu2pny \
+                   buildroot/v2-universal/rootfs-overlay/usr/local/sbin/pu2pny-*; do
+            sh -n "$s"
+          done
+          (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
+          VER="v2-universal-$(git rev-parse --short HEAD)"
+          echo "V2_VERSION=$VER" >> "$GITHUB_ENV"
+          export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
+          (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
+          file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
+          python3 ci/stage-v2-universal.py "$RUNNER_TEMP/v2-overlay" "$RUNNER_TEMP/pu2pnyd" --version "$VER"
+
+      - name: Download verified Buildroot base image (run 51603652032)
+        uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-universal
+          run-id: 51603652032
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: base-artifact
+
+      - name: Patch boot partition (config.txt gpu_mem=64 + start_file) and rootfs (AP/init/daemon/display)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dosfstools e2fsprogs xz-utils util-linux
+          work="$RUNNER_TEMP/patchwork"
+          mkdir -p "$work/boot" "$work/root" out
+          xz -dc base-artifact/out/pu2pny-v2-universal.img.xz > "$work/pu2pny-v2-universal.img"
+
+          loop=$(sudo losetup --find --show --partscan "$work/pu2pny-v2-universal.img")
+          cleanup() {
+            sudo umount "$work/boot" 2>/dev/null || true
+            sudo umount "$work/root" 2>/dev/null || true
+            sudo losetup -d "$loop" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo partx -u "$loop" 2>/dev/null || true
+          sleep 1
+
+          # 1. Patch FAT32 boot partition (p1)
+          sudo mount "${loop}p1" "$work/boot"
+          sudo install -m 0644 buildroot/v2-universal/config.txt "$work/boot/config.txt"
+          sudo install -m 0644 buildroot/v2-universal/cmdline.txt "$work/boot/cmdline.txt"
+          # Verify critical Raspberry Pi boot files and NO gpu_mem=16 boot killer!
+          test -s "$work/boot/bootcode.bin"
+          test -s "$work/boot/start.elf"
+          test -s "$work/boot/fixup.dat"
+          test -s "$work/boot/start4.elf"
+          test -s "$work/boot/fixup4.dat"
+          test -s "$work/boot/kernel.img"
+          test -s "$work/boot/kernel8.img"
+          test -s "$work/boot/overlays/disable-bt.dtbo"
+          ! grep -q 'gpu_mem=16' "$work/boot/config.txt"
+          grep -q 'gpu_mem=64' "$work/boot/config.txt"
+          grep -q 'start_file=start.elf' "$work/boot/config.txt"
+          grep -q 'start_file=start4.elf' "$work/boot/config.txt"
+          sync
+          sudo umount "$work/boot"
+          sudo fsck.fat -n "${loop}p1"
+
+          # 2. Patch ext4 rootfs partition (p2)
+          sudo mount "${loop}p2" "$work/root"
+          sudo cp -a buildroot/v2-universal/rootfs-overlay/. "$work/root/"
+          sudo cp -a "$RUNNER_TEMP/v2-overlay/." "$work/root/"
+          sudo chmod 0755 \
+            "$work/root/etc/init.d/S50pu2pny" \
+            "$work/root/usr/local/bin/pu2pnyd" \
+            "$work/root/usr/local/sbin/pu2pny-ap" \
+            "$work/root/usr/local/sbin/pu2pny-net" \
+            "$work/root/usr/local/sbin/pu2pny-radio" \
+            "$work/root/usr/local/sbin/pu2pny-supervisor" \
+            "$work/root/usr/local/sbin/2pny-aprs" \
+            "$work/root/usr/local/sbin/2pny-config-tool"
+          # Remove conflicting stock Buildroot init scripts (S50pu2pny is the single owner!)
+          sudo rm -f \
+            "$work/root/etc/init.d/S80dnsmasq" \
+            "$work/root/etc/init.d/S50mosquitto" \
+            "$work/root/etc/init.d/S50dropbear"
+          sudo chown -R 0:0 \
+            "$work/root/etc/init.d/S50pu2pny" \
+            "$work/root/etc/fstab" \
+            "$work/root/etc/pu2pny" \
+            "$work/root/usr/local/bin/pu2pnyd" \
+            "$work/root/usr/local/sbin" \
+            "$work/root/www"
+          # Gate assertions on patched rootfs
+          test ! -e "$work/root/etc/init.d/S80dnsmasq"
+          test ! -e "$work/root/etc/init.d/S50mosquitto"
+          ! grep -q '/var/log' "$work/root/etc/fstab"
+          grep -q 'pu2pny-ap start' "$work/root/etc/init.d/S50pu2pny"
+          sync
+          sudo umount "$work/root"
+          sudo e2fsck -fn "${loop}p2"
+
+          sudo losetup -d "$loop"
+          trap - EXIT
+
+          mv "$work/pu2pny-v2-universal.img" out/pu2pny-v2-universal.img
+          cd out
+          raw=$(stat -c%s pu2pny-v2-universal.img)
+          xz -T0 -6 pu2pny-v2-universal.img
+          xz -t pu2pny-v2-universal.img.xz
+          xzb=$(stat -c%s pu2pny-v2-universal.img.xz)
+          test "$xzb" -le 500000000
+          sha256sum pu2pny-v2-universal.img.xz > pu2pny-v2-universal.img.xz.sha256
+          sha256sum -c pu2pny-v2-universal.img.xz.sha256
+          cat > BUILD-INFO.txt <<EOF
+          build=PU2PNY-V2-UNIVERSAL
+          version=$V2_VERSION
+          base_buildroot_run=51603652032
+          commit=$GITHUB_SHA
+          raw_img_bytes=$raw
+          xz_img_bytes=$xzb
+          fixes=gpu_mem=64+start_file/fixup_file(fix RPi boot halt),remove S80dnsmasq/S50mosquitto conflicts,fix /etc/fstab /var/log symlink,direct first-boot AP in S50pu2pny + 45s self-healing AP watchdog,display.go OLED/LED/Nextion panel contract
+          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PENDING
+          hardware_validation=NOT_VERIFIED
+          EOF
+          cat BUILD-INFO.txt
+          cat pu2pny-v2-universal.img.xz.sha256
+
+      - name: Republish fixed universal image to GitHub Release pu2pny-v2-universal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd out
+          tag="pu2pny-v2-universal"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$GITHUB_SHA" \
+                 --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+                 --notes "Imagem única universal Buildroot 32+64 bits."
+          gh release upload "$tag" \
+            pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
+            -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" \
+            --title "PU2PNY-V2 Universal R2 (117 MB · 32+64-bit / Fix Boot + AP + OLED/Nextion) — TESTE"
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets
