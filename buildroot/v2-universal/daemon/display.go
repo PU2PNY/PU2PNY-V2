@@ -114,6 +114,10 @@ func saveDisplayConfig(d DisplayConfig) error {
 func detectDisplays() map[string]any {
 	oledDetected := false
 	oledAddr := ""
+	if _, err := os.Stat("/dev/i2c-1"); err != nil {
+		// Load Raspberry Pi hardware I2C controller + i2c-dev on demand (also covers live OTA without reboot)
+		_ = runOut("modprobe i2c-bcm2835 2>/dev/null || modprobe i2c-bcm2708 2>/dev/null || true; modprobe i2c-dev 2>/dev/null || true")
+	}
 	if _, err := os.Stat("/dev/i2c-1"); err == nil {
 		out := runOut("i2cdetect -y 1 2>/dev/null")
 		if strings.Contains(out, " 3c ") || strings.Contains(out, " 3c\n") {

@@ -90,6 +90,9 @@ connect_sta() {
 		exit 7
 	fi
 
+	# Disable Broadcom Wi-Fi power_save so mDNS and web panel stay instant and stable
+	iw dev "$IFACE" set power_save off 2>/dev/null || true
+
 	echo "OK:$ip4"
 	exit 0
 }

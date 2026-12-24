@@ -12,8 +12,8 @@ prepare_env() {
 	if [ ! -e /dev/serial0 ] && [ -e /dev/ttyAMA0 ]; then
 		ln -sf ttyAMA0 /dev/serial0
 	fi
-	# Load Wi-Fi, I2C (OLED/HD44780), SPI (TFT), and USB-serial (Nextion/USB modem) modules
-	for m in brcmfmac i2c-dev spidev cdc_acm ftdi_sio cp210x ch341; do
+	# Load Wi-Fi, hardware I2C/SPI controllers (OLED/HD44780/TFT), and USB-serial (Nextion/USB modem) modules
+	for m in brcmfmac i2c-bcm2835 i2c-bcm2708 i2c-dev spi-bcm2835 spidev cdc_acm ftdi_sio cp210x ch341; do
 		modprobe "$m" 2>/dev/null || true
 	done
 	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
