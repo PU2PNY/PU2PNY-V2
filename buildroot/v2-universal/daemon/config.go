@@ -432,7 +432,9 @@ Debug=0
 Enable=0
 
 [Remote Control]
-Enable=0
+Enable=%d
+Address=127.0.0.1
+Port=7642
 `,
 		cs, id, duplex,
 		port, modemBaud, rxHz, txHz,
@@ -453,6 +455,7 @@ Enable=0
 		protoOn(c.Protocol, "NXDN"),
 		protoOn(c.Protocol, "POCSAG"),
 		protoOn(c.Protocol, "FM"),
+		duplex,
 	)
 }
 

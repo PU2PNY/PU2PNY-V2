@@ -31,6 +31,10 @@ start() {
 	fi
 	# Start supervised panel + network + radio daemon (handles fast primary->backup Wi-Fi->AP boot)
 	start-stop-daemon -S -b -m -p /run/pu2pny/supervisor.pid -x /usr/local/sbin/pu2pny-supervisor
+	# Start Dropbear SSH only when explicitly enabled by the operator (e.g. remote repeater)
+	if [ -f /var/lib/pu2pny/ssh-enabled ] && command -v dropbear >/dev/null 2>&1; then
+		dropbear -R -p 22 2>/dev/null || true
+	fi
 	echo "OK"
 }
 

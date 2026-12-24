@@ -33,9 +33,7 @@ cp "$REPO_DIR/buildroot/v2-universal/cmdline.txt" "$WORK_DIR/boot/cmdline.txt"
 
 # 3. Copy Pi Zero / Zero W 32-bit ARMv6 kernel & DTB built by Buildroot (zImage -> kernel.img)
 cp "$IMAGES_DIR/zImage" "$WORK_DIR/boot/kernel.img"
-for dtb in "$IMAGES_DIR"/*.dtb; do
-	[ -f "$dtb" ] && cp "$dtb" "$WORK_DIR/boot/"
-done
+find "$IMAGES_DIR" -maxdepth 3 -name 'bcm27*.dtb' -exec cp -f {} "$WORK_DIR/boot/" \;
 
 # Helper to build additional Raspberry Pi kernels from the exact same Linux 6.6 source
 build_kernel() {
@@ -109,6 +107,8 @@ ROOTFS_SIZE=$(sed -n 's/^BR2_TARGET_ROOTFS_EXT2_SIZE="\(.*\)"/\1/p' "$BR_DIR/.co
 ROOTFS_SIZE="${ROOTFS_SIZE:-384M}"
 rm -rf "$WORK_DIR/rootfs-stage" "$WORK_DIR/rootfs.ext4"
 cp -a "$TARGET_DIR" "$WORK_DIR/rootfs-stage"
+# Keep Dropbear SSH opt-in (managed by S50pu2pny / /var/lib/pu2pny/ssh-enabled)
+rm -f "$WORK_DIR/rootfs-stage/etc/init.d/S50dropbear"
 sudo chown -R 0:0 "$WORK_DIR/rootfs-stage"
 sudo "$HOST_SBIN/mkfs.ext4" -d "$WORK_DIR/rootfs-stage" -r 1 -N 0 -m 5 -L "pu2pny-root" -O ^64bit "$WORK_DIR/rootfs.ext4" "$ROOTFS_SIZE"
 sudo chown "$(id -u):$(id -g)" "$WORK_DIR/rootfs.ext4"

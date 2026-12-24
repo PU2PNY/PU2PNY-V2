@@ -361,6 +361,14 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = os.WriteFile("/etc/timezone", []byte(tz+"\n"), 0o644)
 		writeJSON(w, 200, map[string]any{"ok": true, "timezone": tz})
+	case "ssh-on":
+		_ = writeSetupState("ssh-enabled", []byte("1\n"))
+		_, _ = run(5*time.Second, "dropbear", "-R", "-p", "22")
+		writeJSON(w, 200, map[string]any{"ok": true, "ssh_active": procAlive("dropbear"), "message": "Acesso remoto SSH ativado."})
+	case "ssh-off":
+		_ = os.Remove(setupStatePath("ssh-enabled"))
+		_, _ = run(5*time.Second, "killall", "dropbear")
+		writeJSON(w, 200, map[string]any{"ok": true, "ssh_active": false, "message": "Acesso remoto SSH desativado."})
 	case "reboot":
 		go func() { time.Sleep(600 * time.Millisecond); _, _ = run(5*time.Second, "reboot") }()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Reiniciando hotspot..."})

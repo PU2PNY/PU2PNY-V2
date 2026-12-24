@@ -59,7 +59,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
-            build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils \
+            build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev libelf-dev kmod git xz-utils \
             qemu-user-static e2fsprogs fdisk dosfstools mtools \
             gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu
           df -h /
