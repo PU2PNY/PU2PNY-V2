@@ -1,0 +1,499 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Wi-Fi manager for PU2PNY-V2 Universal:
+// - Persistent primary + backup Wi-Fi profiles (/var/lib/pu2pny/wifi-profiles.json)
+// - Fast boot connect: primary -> backup -> automatic recovery AP (PU2PNY-V2)
+// - Background watchdog: auto-failover to backup or recovery AP on sustained disconnect
+// - Exact panel compatibility for both wizard.html and internet.html
+
+type WifiProfile struct {
+	SSID     string `json:"ssid"`
+	Password string `json:"password,omitempty"`
+	BSSID    string `json:"bssid,omitempty"`
+	Country  string `json:"country,omitempty"`
+}
+
+type WifiProfilesStore struct {
+	Primary   *WifiProfile `json:"primary,omitempty"`
+	Secondary *WifiProfile `json:"secondary,omitempty"`
+	Country   string       `json:"country,omitempty"`
+}
+
+var (
+	wifiMu         sync.Mutex
+	wifiConnectMu  sync.Mutex
+	wifiState      = map[string]any{"state": "idle", "message": ""}
+	wifiConnecting bool
+)
+
+func wifiProfilesPath() string { return setupStatePath("wifi-profiles.json") }
+
+func loadWifiProfiles() WifiProfilesStore {
+	var st WifiProfilesStore
+	if b, err := os.ReadFile(wifiProfilesPath()); err == nil {
+		_ = json.Unmarshal(b, &st)
+	}
+	if st.Country == "" {
+		st.Country = "BR"
+	}
+	return st
+}
+
+func saveWifiProfiles(st WifiProfilesStore) error {
+	if st.Country == "" {
+		st.Country = "BR"
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeSetupState("wifi-profiles.json", b)
+}
+
+func setWifi(state, msg string, extra map[string]any) {
+	wifiMu.Lock()
+	defer wifiMu.Unlock()
+	wifiState = map[string]any{"state": state, "message": msg, "updated": time.Now().UTC().Format(time.RFC3339)}
+	for k, v := range extra {
+		wifiState[k] = v
+	}
+}
+
+func getWifi() map[string]any {
+	wifiMu.Lock()
+	defer wifiMu.Unlock()
+	cp := map[string]any{}
+	for k, v := range wifiState {
+		cp[k] = v
+	}
+	return cp
+}
+
+func wpaEscape(s string) string {
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, "\"", "\\\"")
+	return s
+}
+
+func renderWPAConf(p WifiProfile, country string) string {
+	if country == "" {
+		country = "BR"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "ctrl_interface=DIR=/var/run/wpa_supplicant\n")
+	fmt.Fprintf(&b, "update_config=0\n")
+	fmt.Fprintf(&b, "country=%s\n", strings.ToUpper(country))
+	fmt.Fprintf(&b, "network={\n")
+	fmt.Fprintf(&b, "\tssid=\"%s\"\n", wpaEscape(p.SSID))
+	if strings.TrimSpace(p.BSSID) != "" {
+		fmt.Fprintf(&b, "\tbssid=%s\n", strings.TrimSpace(p.BSSID))
+	}
+	if strings.TrimSpace(p.Password) == "" {
+		fmt.Fprintf(&b, "\tkey_mgmt=NONE\n")
+	} else {
+		fmt.Fprintf(&b, "\tpsk=\"%s\"\n", wpaEscape(p.Password))
+		fmt.Fprintf(&b, "\tkey_mgmt=WPA-PSK\n")
+	}
+	fmt.Fprintf(&b, "\tscan_ssid=1\n")
+	fmt.Fprintf(&b, "}\n")
+	return b.String()
+}
+
+func connectProfile(p WifiProfile, country string, timeoutSec int) (string, error) {
+	if strings.TrimSpace(p.SSID) == "" {
+		return "", fmt.Errorf("SSID vazio")
+	}
+	confPath := filepath.Join("/run/pu2pny", "wpa-active.conf")
+	_ = os.MkdirAll("/run/pu2pny", 0o755)
+	if err := os.WriteFile(confPath, []byte(renderWPAConf(p, country)), 0o600); err != nil {
+		return "", err
+	}
+	out, err := run(time.Duration(timeoutSec+25)*time.Second, "/usr/local/sbin/pu2pny-net", "connect", confPath, strconv.Itoa(timeoutSec))
+	out = strings.TrimSpace(out)
+	if err != nil || !strings.HasPrefix(out, "OK:") {
+		if out == "" && err != nil {
+			out = err.Error()
+		}
+		return "", fmt.Errorf("%s", out)
+	}
+	ip := strings.TrimSpace(strings.TrimPrefix(out, "OK:"))
+	if ip == "" {
+		return "", fmt.Errorf("sem IPv4 via DHCP")
+	}
+	return ip, nil
+}
+
+// bootNetworkManager: fast boot Wi-Fi bring-up:
+// 1. Try primary saved Wi-Fi
+// 2. If primary fails, try backup saved Wi-Fi
+// 3. If neither succeeds (or none saved), start recovery AP PU2PNY-V2
+// 4. Periodically watch Wi-Fi health and failover/recover automatically
+func bootNetworkManager() {
+	trySavedOrAP := func() {
+		wifiConnectMu.Lock()
+		defer wifiConnectMu.Unlock()
+		st := loadWifiProfiles()
+		if st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != "" {
+			setWifi("connecting", "Conectando à rede principal "+st.Primary.SSID+"...", nil)
+			if ip, err := connectProfile(*st.Primary, st.Country, 20); err == nil {
+				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
+				return
+			}
+		}
+		if st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != "" {
+			setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
+			if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
+				setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
+				return
+			}
+		}
+		_, _ = run(15*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		setWifi("recovery_ap", "AP de recuperação PU2PNY-V2 ativo em http://10.43.0.1 (ou http://pu2pny.local).", nil)
+	}
+
+	trySavedOrAP()
+
+	// Watchdog: if we have saved profiles and lost both STA link and AP for >35s, failover cleanly
+	lostCount := 0
+	for {
+		time.Sleep(15 * time.Second)
+		wifiMu.Lock()
+		busy := wifiConnecting
+		wifiMu.Unlock()
+		if busy {
+			lostCount = 0
+			continue
+		}
+		st := loadWifiProfiles()
+		hasSaved := (st.Primary != nil && st.Primary.SSID != "") || (st.Secondary != nil && st.Secondary.SSID != "")
+		if !hasSaved {
+			continue
+		}
+		_, _, _, staUp := wifiLinkMetrics()
+		apActive := procAlive("hostapd")
+		if staUp && len(ipv4Of(apIface)) > 0 {
+			lostCount = 0
+			continue
+		}
+		if apActive {
+			// Recovery AP is active; if Ethernet is down, retry saved Wi-Fi every ~3 min
+			lostCount++
+			if lostCount >= 12 {
+				lostCount = 0
+				trySavedOrAP()
+			}
+			continue
+		}
+		// Neither STA+IP nor AP is up -> recover immediately after 2 checks (30s)
+		lostCount++
+		if lostCount >= 2 {
+			lostCount = 0
+			trySavedOrAP()
+		}
+	}
+}
+
+// ---- Wi-Fi scan parsing (returns rich signal/channel/BSSID + state:"ready") ----
+
+var (
+	bssHeaderRe = regexp.MustCompile(`^BSS ([0-9a-fA-F:]{17})`)
+	freqRe      = regexp.MustCompile(`freq:\s*(\d+)`)
+	sigRe       = regexp.MustCompile(`signal:\s*(-?\d+(?:\.\d+)?)`)
+	ssidRe      = regexp.MustCompile(`SSID:\s*(.+)$`)
+)
+
+func freqToChannel(mhz int) int {
+	if mhz == 2484 {
+		return 14
+	}
+	if mhz >= 2412 && mhz <= 2472 {
+		return (mhz - 2407) / 5
+	}
+	if mhz >= 5180 && mhz <= 5825 {
+		return (mhz - 5000) / 5
+	}
+	return 0
+}
+
+type ScannedNet struct {
+	SSID    string `json:"ssid"`
+	BSSID   string `json:"bssid,omitempty"`
+	Signal  int    `json:"signal"`
+	RSSIdBm int    `json:"rssi_dbm"`
+	Channel int    `json:"channel,omitempty"`
+}
+
+func parseIWScan(out string) []ScannedNet {
+	bySSID := map[string]ScannedNet{}
+	var cur ScannedNet
+	flush := func() {
+		if cur.SSID == "" {
+			return
+		}
+		if prev, ok := bySSID[cur.SSID]; !ok || cur.Signal > prev.Signal {
+			bySSID[cur.SSID] = cur
+		}
+	}
+	for _, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if m := bssHeaderRe.FindStringSubmatch(line); m != nil {
+			flush()
+			cur = ScannedNet{BSSID: strings.ToUpper(m[1]), RSSIdBm: -80, Signal: 30}
+			continue
+		}
+		if m := freqRe.FindStringSubmatch(line); m != nil {
+			if f, err := strconv.Atoi(m[1]); err == nil {
+				cur.Channel = freqToChannel(f)
+			}
+		}
+		if m := sigRe.FindStringSubmatch(line); m != nil {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				cur.RSSIdBm = int(roundTo(v, 0))
+				cur.Signal = rssiToPercent(cur.RSSIdBm)
+			}
+		}
+		if m := ssidRe.FindStringSubmatch(line); m != nil {
+			s := strings.TrimSpace(m[1])
+			if s != "" && !strings.HasPrefix(s, "\\x00") {
+				cur.SSID = s
+			}
+		}
+	}
+	flush()
+	nets := make([]ScannedNet, 0, len(bySSID))
+	for _, n := range bySSID {
+		nets = append(nets, n)
+	}
+	sort.Slice(nets, func(i, j int) bool {
+		if nets[i].Signal != nets[j].Signal {
+			return nets[i].Signal > nets[j].Signal
+		}
+		return nets[i].SSID < nets[j].SSID
+	})
+	return nets
+}
+
+func wifiScanHandler(w http.ResponseWriter, r *http.Request) {
+	out, err := run(8*time.Second, "iw", "dev", apIface, "scan")
+	if err != nil {
+		// Fallback: scan ap-force works on brcmfmac while hostapd is running!
+		out, err = run(8*time.Second, "iw", "dev", apIface, "scan", "ap-force")
+	}
+	if err != nil {
+		writeJSON(w, 200, map[string]any{
+			"ok":       false,
+			"state":    "ready",
+			"manual":   true,
+			"message":  "Varredura indisponível com o AP ativo; informe o SSID manualmente.",
+			"error":    "Varredura indisponível com o AP ativo; informe o SSID manualmente.",
+			"networks": []any{},
+		})
+		return
+	}
+	nets := parseIWScan(out)
+	writeJSON(w, 200, map[string]any{
+		"ok":       true,
+		"state":    "ready",
+		"networks": nets,
+	})
+}
+
+func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireOrigin(w, r) {
+		return
+	}
+	var in struct {
+		SSID     string `json:"ssid"`
+		Password string `json:"password"`
+		BSSID    string `json:"bssid"`
+		Country  string `json:"country"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || strings.TrimSpace(in.SSID) == "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o nome da rede (SSID)"})
+		return
+	}
+	wifiMu.Lock()
+	if wifiConnecting {
+		wifiMu.Unlock()
+		writeJSON(w, 409, map[string]any{"ok": false, "error": "já existe uma troca de rede Wi-Fi em andamento"})
+		return
+	}
+	wifiConnecting = true
+	wifiMu.Unlock()
+
+	ssid := strings.TrimSpace(in.SSID)
+	prof := WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Country: strings.TrimSpace(in.Country)}
+	setWifi("connecting", "Conectando a "+ssid+"... Se falhar, o AP PU2PNY-V2 retorna automaticamente.", nil)
+	go joinNetworkTransactional(prof)
+
+	writeJSON(w, 202, map[string]any{
+		"ok":      true,
+		"state":   "connecting",
+		"message": "Conectando à rede " + ssid + ". Acesse http://pu2pny.local na sua rede. Se a senha ou DHCP falharem, o AP PU2PNY-V2 volta automaticamente.",
+	})
+}
+
+func joinNetworkTransactional(newProf WifiProfile) {
+	defer func() {
+		wifiMu.Lock()
+		wifiConnecting = false
+		wifiMu.Unlock()
+	}()
+	wifiConnectMu.Lock()
+	defer wifiConnectMu.Unlock()
+
+	// Allow HTTP 202 response to reach the client before dropping the AP
+	time.Sleep(1200 * time.Millisecond)
+
+	st := loadWifiProfiles()
+	prevPrimary := st.Primary
+	country := newProf.Country
+	if country == "" {
+		country = st.Country
+	}
+
+	if ip, err := connectProfile(newProf, country, 24); err == nil {
+		st.Primary = &newProf
+		st.Country = country
+		_ = saveWifiProfiles(st)
+		setWifi("connected", "Conectado a "+newProf.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{
+			"ssid": newProf.SSID, "ip": ip,
+		})
+		return
+	} else {
+		// Transactional rollback: try previous primary, then backup, then recovery AP
+		if prevPrimary != nil && prevPrimary.SSID != "" && prevPrimary.SSID != newProf.SSID {
+			if ip, rerr := connectProfile(*prevPrimary, country, 18); rerr == nil {
+				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede anterior "+prevPrimary.SSID+" restaurada (IP "+ip+").", map[string]any{
+					"ssid": prevPrimary.SSID, "ip": ip, "failed_reason": err.Error(),
+				})
+				return
+			}
+		}
+		if st.Secondary != nil && st.Secondary.SSID != "" && st.Secondary.SSID != newProf.SSID {
+			if ip, rerr := connectProfile(*st.Secondary, country, 18); rerr == nil {
+				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede backup "+st.Secondary.SSID+" ativada (IP "+ip+").", map[string]any{
+					"ssid": st.Secondary.SSID, "ip": ip, "failed_reason": err.Error(),
+				})
+				return
+			}
+		}
+		_, _ = run(15*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		setWifi("recovery_ap", "Não foi possível conectar a "+newProf.SSID+" ("+err.Error()+"). O AP PU2PNY-V2 foi restaurado.", map[string]any{
+			"failed_reason": err.Error(),
+		})
+	}
+}
+
+func wifiStatusHandler(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, getWifi()) }
+
+func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		st := loadWifiProfiles()
+		activeSSID, _, _, _ := wifiLinkMetrics()
+		resp := map[string]any{
+			"active_ssid": activeSSID,
+			"country":     st.Country,
+			"ap_active":   procAlive("hostapd"),
+		}
+		if st.Primary != nil && st.Primary.SSID != "" {
+			resp["primary"] = map[string]any{"ssid": st.Primary.SSID, "bssid": st.Primary.BSSID, "saved": true}
+		}
+		if st.Secondary != nil && st.Secondary.SSID != "" {
+			resp["secondary"] = map[string]any{"ssid": st.Secondary.SSID, "bssid": st.Secondary.BSSID, "saved": true}
+		}
+		writeJSON(w, 200, resp)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireOrigin(w, r) {
+		return
+	}
+	var in struct {
+		Action   string `json:"action"`
+		SSID     string `json:"ssid"`
+		Password string `json:"password"`
+		BSSID    string `json:"bssid"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
+		return
+	}
+	st := loadWifiProfiles()
+	switch in.Action {
+	case "save-secondary":
+		ssid := strings.TrimSpace(in.SSID)
+		if ssid == "" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o SSID da rede de backup"})
+			return
+		}
+		st.Secondary = &WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID)}
+		if err := saveWifiProfiles(st); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar rede de backup"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede de backup " + ssid + " salva."})
+
+	case "remove-secondary":
+		st.Secondary = nil
+		if err := saveWifiProfiles(st); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao remover rede de backup"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede de backup removida."})
+
+	case "switch":
+		if st.Secondary == nil || strings.TrimSpace(st.Secondary.SSID) == "" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "nenhuma rede de backup configurada"})
+			return
+		}
+		oldPrimary := st.Primary
+		newPrimary := *st.Secondary
+		st.Primary = &newPrimary
+		st.Secondary = oldPrimary
+		if err := saveWifiProfiles(st); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar troca de redes"})
+			return
+		}
+		go joinNetworkTransactional(newPrimary)
+		writeJSON(w, 202, map[string]any{"ok": true, "message": "Promovendo " + newPrimary.SSID + " para rede principal..."})
+
+	case "auto-select":
+		// Verify current link or failover to backup if primary is offline
+		_, _, _, staUp := wifiLinkMetrics()
+		if staUp && len(ipv4Of(apIface)) > 0 {
+			writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi já conectada."})
+			return
+		}
+		if st.Primary != nil && st.Primary.SSID != "" {
+			go joinNetworkTransactional(*st.Primary)
+		} else if st.Secondary != nil && st.Secondary.SSID != "" {
+			go joinNetworkTransactional(*st.Secondary)
+		}
+		writeJSON(w, 202, map[string]any{"ok": true, "message": "Seleção automática de Wi-Fi iniciada."})
+
+	default:
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação Wi-Fi inválida"})
+	}
+}

@@ -1,0 +1,4 @@
+config BR2_PACKAGE_PU2PNY_XOMBE
+	bool "pu2pny-xombe"
+	help
+	  xombe clean-room AMBE/D-Star codec CLI (opt-in cross-mode engine, OFF by default).

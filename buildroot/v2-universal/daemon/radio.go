@@ -1,0 +1,331 @@
+package main
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Radio lifecycle, real MMDVM hardware probe (zero serial contention),
+// fixed Ethernet bring-up (brings eth0 UP before reading carrier), and connectivity.
+
+var (
+	hwMu      sync.Mutex
+	hwCache   map[string]any
+	hwCacheAt time.Time
+)
+
+func procAlive(name string) bool {
+	_, err := run(2*time.Second, "pidof", name)
+	return err == nil
+}
+
+func restartRadio() {
+	_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
+}
+
+func raspberryModel() string {
+	for _, p := range []string{"/proc/device-tree/model", "/sys/firmware/devicetree/base/model"} {
+		if b, err := os.ReadFile(p); err == nil {
+			return strings.TrimRight(string(b), "\x00\n ")
+		}
+	}
+	return ""
+}
+
+func detectModemPortPath() string {
+	for _, p := range []string{"/dev/serial0", "/dev/ttyAMA0", "/dev/ttyACM0", "/dev/ttyUSB0"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "/dev/ttyAMA0"
+}
+
+// probeModemVersion performs a real MMDVM GET_VERSION (0xE0 0x03 0x00) handshake
+// ONLY when MMDVM-Host is NOT actively holding the serial port (zero contention).
+func probeModemVersion(port string) (detected bool, fw string, note string) {
+	if _, err := os.Stat(port); err != nil {
+		return false, "", "porta serial ausente"
+	}
+	if procAlive("MMDVM-Host") {
+		// Never compete with active MMDVM-Host on the UART!
+		// Check recent MMDVM-Host log for verified modem firmware string.
+		logText := readFile("/var/log/mmdvmhost.log")
+		for _, line := range strings.Split(logText, "\n") {
+			if strings.Contains(line, "MMDVM protocol version:") || strings.Contains(line, "MMDVM_HS") || strings.Contains(line, "ZUMspot") {
+				return true, strings.TrimSpace(line), "confirmado pelo MMDVM-Host ativo"
+			}
+		}
+		return true, "MMDVM-Host ativo em " + port, "porta em uso pelo MMDVM-Host"
+	}
+	// Configure UART 115200 8N1 raw and send MMDVM GET_VERSION frame (0xE0 0x03 0x00)
+	_, _ = run(2*time.Second, "stty", "-F", port, "115200", "cs8", "-cstopb", "-parenb", "raw", "-echo", "min", "0", "time", "5")
+	f, err := os.OpenFile(port, os.O_RDWR, 0)
+	if err != nil {
+		return false, "", "não foi possível abrir " + port
+	}
+	defer f.Close()
+	_, _ = f.Write([]byte{0xE0, 0x03, 0x00})
+	buf := make([]byte, 128)
+	_ = f.SetReadDeadline(time.Now().Add(700 * time.Millisecond))
+	n, _ := f.Read(buf)
+	if n >= 5 && buf[0] == 0xE0 && buf[2] == 0x00 {
+		// Reply format: 0xE0 <len> 0x00 <proto_ver> <ascii description...>
+		desc := strings.TrimRight(string(buf[4:n]), "\x00\r\n ")
+		if desc == "" {
+			desc = "MMDVM (UART confirmado)"
+		}
+		return true, desc, "handshake MMDVM confirmado"
+	}
+	return false, "", "nenhuma resposta MMDVM em " + port + " (verifique HAT/jumper/baud)"
+}
+
+func hardwareScan(force bool) map[string]any {
+	hwMu.Lock()
+	if !force && hwCache != nil && time.Since(hwCacheAt) < 15*time.Second {
+		cp := hwCache
+		hwMu.Unlock()
+		return cp
+	}
+	hwMu.Unlock()
+
+	port := detectModemPortPath()
+	detected, fw, note := probeModemVersion(port)
+	disp := detectDisplays()
+	res := map[string]any{
+		"raspberry_model": raspberryModel(),
+		"model":           raspberryModel(),
+		"arch":            strings.TrimSpace(runOut("uname -m")),
+		"kernel":          strings.TrimSpace(readFile("/proc/sys/kernel/osrelease")),
+		"mmdvm": map[string]any{
+			"detected": detected,
+			"port":     port,
+			"baud":     modemBaud,
+			"model":    fw,
+			"note":     note,
+		},
+		"displays": disp,
+		"scanned":  time.Now().UTC().Format(time.RFC3339),
+	}
+
+	hwMu.Lock()
+	hwCache = res
+	hwCacheAt = time.Now()
+	hwMu.Unlock()
+	return res
+}
+
+func hardware() map[string]any { return hardwareScan(false) }
+
+// ---- Ethernet (FIXED: brings eth0 UP before reading /sys/class/net/eth0/carrier) ----
+
+func readTrim(p string) string { b, _ := os.ReadFile(p); return strings.TrimSpace(string(b)) }
+
+func ethernet() map[string]any {
+	const ifc = "eth0"
+	base := "/sys/class/net/" + ifc
+	if _, err := os.Stat(base); err != nil {
+		return map[string]any{"interface": ifc, "present": false, "carrier": false}
+	}
+	carrier := readTrim(base+"/carrier") == "1"
+	spd, _ := strconv.Atoi(readTrim(base + "/speed"))
+	m := map[string]any{
+		"interface": ifc,
+		"present":   true,
+		"carrier":   carrier,
+		"operstate": readTrim(base + "/operstate"),
+		"duplex":    readTrim(base + "/duplex"),
+		"ipv4":      ipv4Of(ifc),
+	}
+	if spd > 0 {
+		m["speed_mbps"] = spd
+	}
+	return m
+}
+
+func ipv4Of(ifc string) []string {
+	out, _ := run(2*time.Second, "sh", "-c", "ip -4 -o addr show dev "+ifc+" 2>/dev/null | awk '{print $4}'")
+	var ips []string
+	for _, l := range strings.Fields(out) {
+		ips = append(ips, strings.SplitN(l, "/", 2)[0])
+	}
+	return ips
+}
+
+func manageEthernet() {
+	for {
+		base := "/sys/class/net/eth0"
+		if _, err := os.Stat(base); err == nil {
+			// Ensure interface is administratively UP so kernel reports real carrier state!
+			if readTrim(base+"/operstate") == "down" {
+				_, _ = run(5*time.Second, "ip", "link", "set", "eth0", "up")
+			}
+			if readTrim(base+"/carrier") == "1" && len(ipv4Of("eth0")) == 0 {
+				// Launch persistent udhcpc if not already running for eth0
+				if _, err := run(2*time.Second, "pgrep", "-f", "udhcpc.*eth0"); err != nil {
+					_, _ = run(5*time.Second, "start-stop-daemon", "-S", "-b", "-m",
+						"-p", "/run/pu2pny/udhcpc-eth0.pid", "-x", "/sbin/udhcpc",
+						"--", "-i", "eth0", "-f", "-R", "-p", "/run/pu2pny/udhcpc-eth0.pid", "-t", "5", "-T", "2")
+				}
+			}
+		}
+		time.Sleep(10 * time.Second)
+	}
+}
+
+// ---- Connectivity ----------------------------------------------------------
+
+func defaultIface() string {
+	out, _ := run(2*time.Second, "ip", "route", "show", "default")
+	f := strings.Fields(out)
+	for i, w := range f {
+		if w == "dev" && i+1 < len(f) {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
+func internetUp() bool {
+	if defaultIface() == "" {
+		return false
+	}
+	for _, addr := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
+		if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
+			conn.Close()
+			return true
+		}
+	}
+	return false
+}
+
+func connectivityV3() map[string]any {
+	di := defaultIface()
+	eth := ethernet()
+	ethIPs := ipv4Of("eth0")
+	ethUp := false
+	if c, _ := eth["carrier"].(bool); c && len(ethIPs) > 0 {
+		ethUp = true
+	}
+	ssid, rssi, hasRSSI, staUp := wifiLinkMetrics()
+	apActive := procAlive("hostapd")
+
+	client := ""
+	if ethUp {
+		client = "eth0"
+	} else if staUp {
+		client = apIface
+	}
+	online := internetUp()
+	c := map[string]any{
+		"default_interface":  di,
+		"client_interface":   client,
+		"internet":           online,
+		"internet_quality":   qual(online),
+		"ethernet":           ethUp,
+		"ethernet_interface": "eth0",
+		"wifi":               staUp,
+		"ap_active":          apActive,
+		"ap_ssid":            "PU2PNY-V2",
+		"mdns_host":          "pu2pny.local",
+	}
+	if client != "" {
+		c["ipv4"] = ipv4Of(client)
+	} else if apActive {
+		c["ipv4"] = []string{"10.43.0.1"}
+	}
+	if staUp {
+		c["wifi_ssid"] = ssid
+		if hasRSSI {
+			pct := rssiToPercent(rssi)
+			c["wifi_signal"] = pct
+			c["wifi_rssi_dbm"] = rssi
+			c["wifi_quality"] = wifiQualityLabel(pct)
+		}
+	}
+	return c
+}
+
+func wifiQualityLabel(pct int) string {
+	switch {
+	case pct >= 75:
+		return "Excelente"
+	case pct >= 50:
+		return "Bom"
+	case pct >= 30:
+		return "Regular"
+	default:
+		return "Fraco"
+	}
+}
+
+func qual(online bool) string {
+	if online {
+		return "Conectada"
+	}
+	return "Offline"
+}
+
+// ---- HTTP handlers ---------------------------------------------------------
+
+func connectivityHandler(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, connectivityV3()) }
+func hardwareHandler(w http.ResponseWriter, r *http.Request)     { writeJSON(w, 200, hardware()) }
+
+func hardwareScanHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !requireOrigin(w, r) {
+		return
+	}
+	writeJSON(w, 200, hardwareScan(true))
+}
+
+func netdiagHandler(w http.ResponseWriter, r *http.Request) {
+	gw := ""
+	f := strings.Fields(runOut("ip route show default"))
+	for i, t := range f {
+		if t == "via" && i+1 < len(f) {
+			gw = f[i+1]
+		}
+	}
+	out := runOut("ping -c2 -W1 1.1.1.1 2>/dev/null | awk -F'/' 'END{print $5}'")
+	lat := strings.TrimSpace(out)
+	metrics := map[string]any{}
+	health := "terrible"
+	if lat != "" {
+		if v, err := strconv.ParseFloat(lat, 64); err == nil {
+			metrics["latency_ms"] = int(v + 0.5)
+			switch {
+			case v < 40:
+				health = "best"
+			case v < 120:
+				health = "good"
+			default:
+				health = "poor"
+			}
+		}
+	}
+	dns := []string{}
+	for _, l := range strings.Split(readFile("/etc/resolv.conf"), "\n") {
+		if strings.HasPrefix(l, "nameserver ") {
+			dns = append(dns, strings.TrimSpace(strings.TrimPrefix(l, "nameserver ")))
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"health":      health,
+		"metrics":     metrics,
+		"gateway":     gw,
+		"target":      "1.1.1.1",
+		"dns_servers": dns,
+		"updated":     time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+func marshalCompact(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

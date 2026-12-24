@@ -1,0 +1,12 @@
+#!/bin/sh
+# PU2PNY-V2 Universal — lightweight process supervisor for pu2pnyd and mosquitto.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+trap 'killall pu2pnyd 2>/dev/null || true; exit 0' TERM INT
+
+while true; do
+	pidof mosquitto >/dev/null 2>&1 || mosquitto -d -c /etc/mosquitto.conf 2>/dev/null || true
+	PU2PNY_WWW=/www /usr/local/bin/pu2pnyd >/var/log/pu2pnyd.log 2>&1
+	sleep 2
+done

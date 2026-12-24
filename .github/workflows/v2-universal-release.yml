@@ -1,0 +1,214 @@
+name: PU2PNY-V2 Universal (32+64-bit Single Image / Pi Zero + Pi 4 + All Protocols)
+on:
+  push:
+    branches: [build/v2-universal]
+  workflow_dispatch:
+env:
+  BR_VERSION: '2024.11.3'
+  SOURCE_COMMIT: ${{ github.sha }}
+permissions:
+  contents: read
+concurrency:
+  group: pu2pny-v2-universal
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+
+      - name: Run Go & Python unit test gates (all fixed bugs verified in SW)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
+          python3 ci/test-aprs-position.py
+          python3 ci/test-config-tool.py
+          python3 ci/test-ota-download.py
+          python3 ci/test-ota-package.py
+          for s in buildroot/v2-universal/rootfs-overlay/etc/init.d/S50pu2pny \
+                   buildroot/v2-universal/rootfs-overlay/usr/local/sbin/pu2pny-*; do
+            sh -n "$s"
+          done
+          bash -n ci/assemble-universal-sdcard.sh
+
+      - name: Compile static ARMv6hf pu2pnyd and stage unified overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="v2-universal-$(git rev-parse --short HEAD)"
+          echo "V2_VERSION=$VER" >> "$GITHUB_ENV"
+          export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
+          (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
+          file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
+          python3 ci/stage-v2-universal.py "$RUNNER_TEMP/v2-overlay" "$RUNNER_TEMP/pu2pnyd" --version "$VER"
+          python3 ci/build-v2-universal-ota.py --overlay "$RUNNER_TEMP/v2-overlay" --version "$VER" --out "$GITHUB_WORKSPACE/ota-out"
+
+      - name: Free disk space and install host + multi-arch kernel cross compilers
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils \
+            qemu-user-static e2fsprogs fdisk dosfstools mtools \
+            gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu
+          df -h /
+
+      - name: Fetch pinned Buildroot ${{ env.BR_VERSION }}
+        run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
+
+      - name: Configure universal ARMv6hf Buildroot (all gateways, displays, xombe, Python 3)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-v2" raspberrypi0w_defconfig
+          cat "$GITHUB_WORKSPACE/buildroot/v2-universal/universal.fragment" >> .config
+          printf 'BR2_ROOTFS_OVERLAY="%s %s"\n' \
+            "$GITHUB_WORKSPACE/buildroot/v2-universal/rootfs-overlay" \
+            "$RUNNER_TEMP/v2-overlay" >> .config
+          printf 'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%s"\n' \
+            "$GITHUB_WORKSPACE/buildroot/v2-universal/busybox.fragment" >> .config
+          printf 'BR2_PACKAGE_RPI_FIRMWARE_CONFIG_FILE="%s"\n' \
+            "$GITHUB_WORKSPACE/buildroot/v2-universal/config.txt" >> .config
+          printf 'BR2_PACKAGE_RPI_FIRMWARE_CMDLINE_FILE="%s"\n' \
+            "$GITHUB_WORKSPACE/buildroot/v2-universal/cmdline.txt" >> .config
+          make olddefconfig
+          for k in \
+            BR2_PACKAGE_PYTHON3 BR2_PACKAGE_PYTHON3_SSL BR2_PACKAGE_CA_CERTIFICATES \
+            BR2_PACKAGE_HOSTAPD BR2_PACKAGE_DNSMASQ BR2_PACKAGE_WPA_SUPPLICANT BR2_PACKAGE_MOSQUITTO \
+            BR2_PACKAGE_PU2PNY_MMDVM_HOST BR2_PACKAGE_PU2PNY_MMDVM_DISPLAY BR2_PACKAGE_PU2PNY_NEXTIONDRIVER \
+            BR2_PACKAGE_PU2PNY_MMDVMCAL BR2_PACKAGE_PU2PNY_DMRGATEWAY BR2_PACKAGE_PU2PNY_YSFCLIENTS \
+            BR2_PACKAGE_PU2PNY_DSTARGATEWAY BR2_PACKAGE_PU2PNY_P25CLIENTS BR2_PACKAGE_PU2PNY_NXDNCLIENTS \
+            BR2_PACKAGE_PU2PNY_DAPNETGATEWAY BR2_PACKAGE_PU2PNY_M17GATEWAY BR2_PACKAGE_PU2PNY_APRSGATEWAY \
+            BR2_PACKAGE_PU2PNY_FMGATEWAY BR2_PACKAGE_PU2PNY_XOMBE; do
+            grep -qx "$k=y" .config
+          done
+
+      - name: Build Buildroot ARMv6hf universal rootfs + Pi Zero W kernel
+        run: cd br && make -j"$(nproc)"
+
+      - name: Gate rootfs binaries, QEMU Python/helpers, and Wi-Fi firmwares
+        shell: bash
+        run: |
+          set -euo pipefail
+          T="$GITHUB_WORKSPACE/br/output/target"
+          for bin in pu2pnyd MMDVM-Host MMDVM-Display NextionDriver-pu2pny MMDVMCal \
+                     DMRGateway YSFGateway DGIdGateway dstargateway P25Gateway NXDNGateway \
+                     DAPNETGateway M17Gateway APRSGateway FMGateway xombe-xc; do
+            test -x "$T/usr/local/bin/$bin"
+            file "$T/usr/local/bin/$bin" | grep -Eq 'ELF 32-bit.*ARM'
+          done
+          test -x "$T/etc/init.d/S50pu2pny"
+          test -x "$T/usr/local/sbin/pu2pny-ap"
+          test -x "$T/usr/local/sbin/pu2pny-net"
+          test -x "$T/usr/local/sbin/pu2pny-radio"
+          test -x "$T/usr/local/sbin/pu2pny-supervisor"
+          test -s "$T/www/index.html"
+          test -s "$T/www/wizard.html"
+          test -s "$T/lib/firmware/brcm/brcmfmac43430-sdio.bin"
+          test -s "$T/lib/firmware/brcm/brcmfmac43455-sdio.bin"
+          # Verify target Python + SSL + helpers under QEMU ARMv6
+          sudo install -m 0755 "$(command -v qemu-arm-static)" "$T/qemu-arm-gate"
+          trap 'sudo rm -f "$T/qemu-arm-gate"' EXIT
+          sudo chroot "$T" /qemu-arm-gate -cpu arm1176 /usr/bin/python3 -B -c \
+            'import ssl,zlib,bz2,lzma,json,runpy; ssl.create_default_context(); runpy.run_path("/usr/local/sbin/2pny-aprs", run_name="gate"); print("TARGET_PYTHON_OK")'
+          sudo chroot "$T" /qemu-arm-gate -cpu arm1176 /usr/bin/python3 -B /usr/local/sbin/2pny-config-tool --help
+          sudo rm -f "$T/qemu-arm-gate"
+          trap - EXIT
+
+      - name: Assemble universal 32+64-bit multi-kernel SD image (Pi Zero + Pi 2/3/Zero 2W + Pi 4 + Pi 5)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          bash ci/assemble-universal-sdcard.sh \
+            "$GITHUB_WORKSPACE/br" \
+            "$GITHUB_WORKSPACE" \
+            "$RUNNER_TEMP/multi-kernel" \
+            "$GITHUB_WORKSPACE/out/pu2pny-v2-universal.img"
+
+      - name: Compress .img.xz, verify SHA-256, and enforce <= 500 MB target
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/out"
+          raw=$(stat -c%s pu2pny-v2-universal.img)
+          xz -T0 -6 pu2pny-v2-universal.img
+          xz -t pu2pny-v2-universal.img.xz
+          xzb=$(stat -c%s pu2pny-v2-universal.img.xz)
+          test "$xzb" -le 500000000
+          sha256sum pu2pny-v2-universal.img.xz > pu2pny-v2-universal.img.xz.sha256
+          sha256sum -c pu2pny-v2-universal.img.xz.sha256
+          cat > BUILD-INFO.txt <<EOF
+          build=PU2PNY-V2-UNIVERSAL
+          version=$V2_VERSION
+          architecture=Universal ARMv6hf userland + 32-bit (kernel.img/kernel7.img/kernel7l.img) + 64-bit ARM64 CONFIG_COMPAT (kernel8.img)
+          boards=Pi Zero, Pi Zero W, Pi Zero 2 W, Pi 2, Pi 3, Pi 4, Pi 400, CM4, Pi 5
+          buildroot=$BR_VERSION
+          commit=$SOURCE_COMMIT
+          raw_img_bytes=$raw
+          xz_img_bytes=$xzb
+          protocols=DMR,D-Star,YSF/C4FM,DG-ID,P25,NXDN,POCSAG/DAPNET,M17,FM,APRS/DPRS,xombe(opt-in)
+          displays=Nextion(modem+ON7LDS),OLED(ArduiPi_OLED),HD44780,LCDproc,TFTSurenoo
+          network=Wi-Fi Primary+Backup failover,Recovery AP(PU2PNY-V2),Ethernet DHCP,mDNS(pu2pny.local)
+          ota=v2-universal-ota (SHA-256 + mode-preserving rollback)
+          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PENDING
+          hardware_validation=NOT_VERIFIED
+          EOF
+          cat BUILD-INFO.txt
+          cat pu2pny-v2-universal.img.xz.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-universal
+          path: |
+            out/*
+            ota-out/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-universal
+          path: artifacts
+      - name: Publish immutable universal image prerelease + rolling OTA channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          xz -t pu2pny-v2-universal.img.xz
+          sha256sum -c pu2pny-v2-universal.img.xz.sha256
+          tag="pu2pny-v2-universal-${SOURCE_COMMIT:0:12}"
+          gh release create "$tag" \
+            pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
+            --target "$SOURCE_COMMIT" --prerelease \
+            --title "PU2PNY-V2 Universal (32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+            --notes "Imagem única universal Buildroot (32-bit Pi Zero/Zero W + 64-bit kernel8.img com CONFIG_COMPAT para Pi 3/Zero 2W/Pi 4/Pi 5). Inclui todas as correções de UART/MMDVM-Host/Wi-Fi backup/mDNS pu2pny.local/OTA sem brick/painel completo + DMR/D-Star/YSF/P25/NXDN/DAPNET/M17/FM/APRS + Nextion/OLED/LCDproc/TFT + xombe. SW validado em CI; validação física em hardware pendente."
+          # Publish rolling OTA channel for in-panel updates
+          gh release view v2-universal-ota -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create v2-universal-ota -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$SOURCE_COMMIT" \
+                 --title "PU2PNY-V2 Universal — Canal OTA" \
+                 --notes "Canal rolante de atualizações OTA (SHA-256 + rollback com preservação de permissões)."
+          gh release upload v2-universal-ota manifest.json pu2pny-v2-universal-update.tar.gz -R "$GITHUB_REPOSITORY" --clobber

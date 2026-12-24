@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PU2PNY_FMGATEWAY
+	bool "pu2pny-fmgateway"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_MOSQUITTO
+	select BR2_PACKAGE_JSON_FOR_MODERN_CPP
+	select BR2_PACKAGE_LIBMD
+	help
+	  FMGateway (g4klx) for analog FM linking where hardware supports FM.

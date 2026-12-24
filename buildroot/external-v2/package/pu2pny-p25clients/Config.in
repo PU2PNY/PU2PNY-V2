@@ -1,0 +1,8 @@
+config BR2_PACKAGE_PU2PNY_P25CLIENTS
+	bool "pu2pny-p25clients"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_MOSQUITTO
+	select BR2_PACKAGE_JSON_FOR_MODERN_CPP
+	help
+	  P25Gateway (g4klx/P25Clients).

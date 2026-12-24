@@ -1,0 +1,325 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func setupTestEnv(t *testing.T) (tmp string) {
+	t.Helper()
+	tmp = t.TempDir()
+	setupDataDir = filepath.Join(tmp, "data")
+	dataDir = setupDataDir
+	mmdvmDir = filepath.Join(tmp, "mmdvm")
+	otaBackupDir = filepath.Join(tmp, "ota-backup")
+	otaVersionFile = filepath.Join(tmp, "etc", "pu2pny", "version")
+	wwwDir = filepath.Join(tmp, "www")
+	_ = os.MkdirAll(wwwDir, 0o755)
+	_ = os.WriteFile(filepath.Join(wwwDir, "index.html"), []byte("<html>panel</html>"), 0o644)
+	_ = os.WriteFile(filepath.Join(wwwDir, "wizard.html"), []byte("<html>wizard</html>"), 0o644)
+	return tmp
+}
+
+func TestMMDVMHostINIMatchesUpstreamSchema(t *testing.T) {
+	setupTestEnv(t)
+	c := defaultConfig()
+	c.Callsign = "PU2PNY"
+	c.DMRID = "7241234"
+	c.Protocol = "DMR"
+	c.RXHz = 433500000
+	c.TXHz = 433500000
+	c.UseMode = "hotspot"
+	c.ColorCode = 1
+	c.DMRSlot = "2"
+	c.ServerAddress = "7242.master.brandmeister.network"
+	c.ServerPort = 62031
+	c.ModemPort = "/dev/serial0"
+
+	ini := renderMMDVMHostINI(c)
+	// Upstream g4klx/MMDVM-Host keys (must be present!)
+	for _, want := range []string{
+		"UARTPort=/dev/serial0",
+		"UARTSpeed=115200",
+		"RXFrequency=433500000",
+		"TXFrequency=433500000",
+		"MQTTLevel=1",
+		"Name=host",
+		"GatewayAddress=127.0.0.1",
+		"GatewayPort=62031",
+		"LocalAddress=127.0.0.1",
+		"LocalPort=62032",
+		"Slot1=0",
+		"Slot2=1",
+	} {
+		if !strings.Contains(ini, want) {
+			t.Fatalf("MMDVM-Host.ini missing required upstream key %q\n%s", want, ini)
+		}
+	}
+	// Broken legacy keys that caused MMDVM-Host to ignore modem/frequencies/DMR network
+	for _, forbidden := range []string{
+		"\nPort=/dev/serial0",
+		"\nSpeed=115200",
+		"\n[Info]\n",
+		"\nDisplay=None",
+		"\nFileRoot=MMDVM",
+		"\nLocal=62032",
+	} {
+		if strings.Contains(ini, forbidden) {
+			t.Fatalf("MMDVM-Host.ini contains broken legacy key %q", forbidden)
+		}
+	}
+}
+
+func TestAllProtocolsGenerateGatewayConfigs(t *testing.T) {
+	setupTestEnv(t)
+	cases := []struct {
+		proto    string
+		flagFile string
+		cfgFile  string
+	}{
+		{"DMR", "enable.dmr", "DMRGateway.ini"},
+		{"YSF", "enable.ysf", "YSFGateway.ini"},
+		{"DSTAR", "enable.dstar", "dstargateway.cfg"},
+		{"P25", "enable.p25", "P25Gateway.ini"},
+		{"NXDN", "enable.nxdn", "NXDNGateway.ini"},
+		{"POCSAG", "enable.pocsag", "DAPNETGateway.ini"},
+		{"M17", "enable.m17", "M17Gateway.ini"},
+		{"FM", "enable.fm", "FMGateway.ini"},
+	}
+	for _, tc := range cases {
+		c := defaultConfig()
+		c.Callsign = "PU2PNY"
+		c.DMRID = "7241234"
+		c.Protocol = tc.proto
+		c.RXHz = 433500000
+		c.TXHz = 433500000
+		c.ServerName = "TEST-REF"
+		c.ServerAddress = "127.0.0.1"
+		c.ServerPort = 62031
+		if err := writeAllRadioConfigs(c); err != nil {
+			t.Fatalf("protocol %s failed: %v", tc.proto, err)
+		}
+		if _, err := os.Stat(filepath.Join(mmdvmDir, tc.flagFile)); err != nil {
+			t.Fatalf("protocol %s missing flag %s", tc.proto, tc.flagFile)
+		}
+		if _, err := os.Stat(filepath.Join(mmdvmDir, tc.cfgFile)); err != nil {
+			t.Fatalf("protocol %s missing config %s", tc.proto, tc.cfgFile)
+		}
+	}
+}
+
+func TestOTARollbackPreservesExecutePermissions(t *testing.T) {
+	tmp := setupTestEnv(t)
+	rootPrefix := filepath.Join(tmp, "fake-root")
+	binPath := filepath.Join(rootPrefix, "usr", "local", "bin", "pu2pnyd")
+	initPath := filepath.Join(rootPrefix, "etc", "init.d", "S50pu2pny")
+	htmlPath := filepath.Join(rootPrefix, "www", "index.html")
+	_ = os.MkdirAll(filepath.Dir(binPath), 0o755)
+	_ = os.MkdirAll(filepath.Dir(initPath), 0o755)
+	_ = os.MkdirAll(filepath.Dir(htmlPath), 0o755)
+	_ = os.WriteFile(binPath, []byte("old-bin"), 0o755)
+	_ = os.WriteFile(initPath, []byte("old-init"), 0o755)
+	_ = os.WriteFile(htmlPath, []byte("old-html"), 0o644)
+
+	files := []otaFile{
+		{target: "/usr/local/bin/pu2pnyd", data: []byte("new-bin"), mode: 0o755},
+		{target: "/etc/init.d/S50pu2pny", data: []byte("new-init"), mode: 0o755},
+		{target: "/www/index.html", data: []byte("new-html"), mode: 0o644},
+	}
+	bdir, err := backupAndApply(files, "v2.0.1", rootPrefix)
+	if err != nil {
+		t.Fatalf("backupAndApply failed: %v", err)
+	}
+	if b, _ := os.ReadFile(binPath); string(b) != "new-bin" {
+		t.Fatalf("expected new-bin, got %q", string(b))
+	}
+
+	// Rollback must restore content AND preserve 0755 execute bits (never 0644 brick!)
+	if err := restoreBackupAt(filepath.Base(bdir), rootPrefix); err != nil {
+		t.Fatalf("restoreBackupAt failed: %v", err)
+	}
+	for _, p := range []string{binPath, initPath} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if st.Mode().Perm()&0o111 == 0 {
+			t.Fatalf("CRITICAL REGRESSION: %s lost execute bit after OTA rollback (mode=%o)", p, st.Mode().Perm())
+		}
+	}
+	if b, _ := os.ReadFile(binPath); string(b) != "old-bin" {
+		t.Fatalf("expected old-bin after rollback, got %q", string(b))
+	}
+}
+
+func TestDisplaySingleOwnerSerialPortArbitration(t *testing.T) {
+	setupTestEnv(t)
+	// Nextion on modem UART must NEVER enable NextionDriver (would fight MMDVM-Host for /dev/serial0!)
+	d := defaultDisplayConfig()
+	d.Type = "nextion"
+	d.Connection = "modem"
+	d.Port = "/dev/serial0"
+	d.Layout = 2
+	d.UseNextionDrv = true
+	if err := writeDisplayConfigs(d); err != nil {
+		t.Fatalf("writeDisplayConfigs failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mmdvmDir, "enable.nextiondriver")); err == nil {
+		t.Fatalf("NextionDriver must NOT be enabled when Nextion is attached to modem UART")
+	}
+	ini := readFile(filepath.Join(mmdvmDir, "MMDVM-Display.ini"))
+	if !strings.Contains(ini, "Port=modem") {
+		t.Fatalf("expected Port=modem in MMDVM-Display.ini, got:\n%s", ini)
+	}
+
+	// Nextion on separate USB-TTL with ON7LDS uses NextionDriver PTY (single owner per port!)
+	d.Connection = "usb"
+	d.Port = "/dev/ttyUSB0"
+	if err := writeDisplayConfigs(d); err != nil {
+		t.Fatalf("writeDisplayConfigs USB failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mmdvmDir, "enable.nextiondriver")); err != nil {
+		t.Fatalf("expected enable.nextiondriver for USB ON7LDS")
+	}
+	ini = readFile(filepath.Join(mmdvmDir, "MMDVM-Display.ini"))
+	if !strings.Contains(ini, "Port=/run/2pny-nextiondriver/ttyNextionDriver") {
+		t.Fatalf("expected PTY link in MMDVM-Display.ini, got:\n%s", ini)
+	}
+}
+
+func TestWifiScanParsingAndBackupProfilesAPI(t *testing.T) {
+	setupTestEnv(t)
+	sample := `BSS aa:bb:cc:dd:ee:01(on wlan0)
+	freq: 2437
+	signal: -52.00 dBm
+	SSID: Casa_WiFi
+BSS aa:bb:cc:dd:ee:02(on wlan0)
+	freq: 2412
+	signal: -74.00 dBm
+	SSID: Backup_4G
+`
+	nets := parseIWScan(sample)
+	if len(nets) != 2 || nets[0].SSID != "Casa_WiFi" || nets[0].Channel != 6 || nets[0].RSSIdBm != -52 {
+		t.Fatalf("unexpected parseIWScan result: %+v", nets)
+	}
+
+	// Test numeric RSSI parser prevents "-55 dBm dBm" bug
+	if v, ok := parseRSSIdBm("signal: -55 dBm"); !ok || v != -55 {
+		t.Fatalf("parseRSSIdBm failed: %d %v", v, ok)
+	}
+
+	// Test saving secondary (backup) Wi-Fi profile via API
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodPost, "/api/network/wifi/profiles",
+		strings.NewReader(`{"action":"save-secondary","ssid":"Backup_4G","password":"secret"}`))
+	req.Host = "10.43.0.1"
+	req.Header.Set("Origin", "http://10.43.0.1")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("save-secondary returned %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/api/network/wifi/profiles", nil))
+	var resp map[string]any
+	_ = json.Unmarshal(rec2.Body.Bytes(), &resp)
+	sec, _ := resp["secondary"].(map[string]any)
+	if sec["ssid"] != "Backup_4G" {
+		t.Fatalf("expected secondary Backup_4G, got %+v", resp)
+	}
+}
+
+func TestMDNSRespondsForBothHostnames(t *testing.T) {
+	for _, host := range []string{"pu2pny.local", "pu2pny-v2.local"} {
+		q := make([]byte, 12)
+		binary.BigEndian.PutUint16(q[0:2], 0x1234)
+		binary.BigEndian.PutUint16(q[4:6], 1)
+		q = append(q, encodeDNSName(host)...)
+		q = append(q, 0x00, 0x01, 0x00, 0x01) // QTYPE=A, QCLASS=IN
+
+		replies := handleMDNSQuery(q, net.IPv4(192, 168, 1, 50))
+		if len(replies) != 1 {
+			t.Fatalf("expected 1 mDNS reply for %s, got %d", host, len(replies))
+		}
+		if !bytes.HasSuffix(replies[0], []byte{192, 168, 1, 50}) {
+			t.Fatalf("reply for %s did not end with expected IPv4", host)
+		}
+	}
+}
+
+func TestMQTTLiveAndHistoryEndpoints(t *testing.T) {
+	setupTestEnv(t)
+	liveMu.Lock()
+	liveActive = nil
+	liveHistory = nil
+	liveMu.Unlock()
+
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"action":"start","source":"rf","source_info":"PU2PNY","destination_info":"724","slot":2,"talker_alias":"Dario"}}`))
+	snap := liveSnapshot()
+	if snap["active"] == nil {
+		t.Fatalf("expected active QSO")
+	}
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"action":"end","source":"rf","source_info":"PU2PNY","destination_info":"724","slot":2,"ber":0.4,"rssi":-82,"duration":12.5}}`))
+	snap = liveSnapshot()
+	if snap["active"] != nil {
+		t.Fatalf("expected active QSO cleared on end")
+	}
+	hist := snap["history"].([]LiveEvent)
+	if len(hist) != 1 || hist[0].Callsign != "PU2PNY" || hist[0].TalkerAlias != "Dario" {
+		t.Fatalf("unexpected history: %+v", hist)
+	}
+}
+
+func TestCSRFOriginRejectedOnMutatingEndpoints(t *testing.T) {
+	setupTestEnv(t)
+	mux := buildMux()
+	for _, ep := range []string{"/api/system", "/api/update", "/api/network/connect", "/api/identity/apply", "/api/aprs"} {
+		req := httptest.NewRequest(http.MethodPost, ep, strings.NewReader(`{}`))
+		req.Host = "pu2pny.local"
+		req.Header.Set("Origin", "http://evil.example")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("endpoint %s allowed cross-origin POST (code=%d)", ep, rec.Code)
+		}
+	}
+}
+
+func TestWizardAndCaptiveDeduplication(t *testing.T) {
+	setupTestEnv(t)
+	mux := buildMux()
+
+	// Root redirects to /wizard before setup-complete
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/wizard" {
+		t.Fatalf("expected redirect to /wizard, got %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Captive portal deduplicates per client IP
+	captiveMu.Lock()
+	captiveLastByClient = map[string]time.Time{}
+	captiveMu.Unlock()
+	r1 := httptest.NewRequest(http.MethodGet, "/generate_204", nil)
+	r1.RemoteAddr = "10.43.0.50:12345"
+	w1 := httptest.NewRecorder()
+	mux.ServeHTTP(w1, r1)
+	if w1.Code != http.StatusFound {
+		t.Fatalf("first probe should redirect, got %d", w1.Code)
+	}
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, r1)
+	if w2.Code != http.StatusNoContent {
+		t.Fatalf("second probe from same client should be 204, got %d", w2.Code)
+	}
+}

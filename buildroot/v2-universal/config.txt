@@ -1,0 +1,43 @@
+# PU2PNY-V2 Universal Raspberry Pi config.txt
+# Single SD image supporting 32-bit (Pi Zero/Zero W/Pi 2) and 64-bit kernels (Pi 3/Zero 2 W/Pi 4/Pi 5)
+
+[pi0]
+arm_64bit=0
+kernel=kernel.img
+
+[pi0w]
+arm_64bit=0
+kernel=kernel.img
+
+[pi2]
+arm_64bit=0
+kernel=kernel7.img
+
+[pi02]
+arm_64bit=1
+kernel=kernel8.img
+
+[pi3]
+arm_64bit=1
+kernel=kernel8.img
+
+[pi4]
+arm_64bit=1
+kernel=kernel8.img
+
+[pi5]
+arm_64bit=1
+kernel=kernel8.img
+
+[all]
+# Headless hotspot: minimum GPU memory to maximize RAM (critical on Pi Zero W)
+gpu_mem=16
+# Dedicated hardware PL011 UART for MMDVM_HS modem (/dev/ttyAMA0 + /dev/serial0), Bluetooth disabled
+enable_uart=1
+dtoverlay=disable-bt
+# Enable I2C and SPI buses for OLED / HD44780 / TFT displays
+dtparam=i2c_arm=on
+dtparam=spi=on
+# Fast boot
+disable_splash=1
+boot_delay=0

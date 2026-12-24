@@ -1,0 +1,22 @@
+PU2PNY_APRSGATEWAY_VERSION = 1421dbee7dbe317210b33c4203f71472bf016fc3
+PU2PNY_APRSGATEWAY_SITE = $(call github,g4klx,APRSGateway,$(PU2PNY_APRSGATEWAY_VERSION))
+PU2PNY_APRSGATEWAY_SOURCE = APRSGateway-$(PU2PNY_APRSGATEWAY_VERSION).tar.gz
+PU2PNY_APRSGATEWAY_LICENSE = GPL-2.0+
+PU2PNY_APRSGATEWAY_LICENSE_FILES = LICENCE
+PU2PNY_APRSGATEWAY_DEPENDENCIES = mosquitto json-for-modern-cpp
+
+define PU2PNY_APRSGATEWAY_BUILD_CMDS
+	printf 'const char *gitversion = "%s";\n' '$(PU2PNY_APRSGATEWAY_VERSION)' > $(@D)/GitVersion.h
+	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) -o GitVersion.h \
+		CXX="$(TARGET_CXX)" \
+		CFLAGS="$(TARGET_CXXFLAGS) -std=c++17 -pthread -MMD -MD" \
+		LDFLAGS="$(TARGET_LDFLAGS)" \
+		LIBS="-lpthread -lmosquitto" \
+		APRSGateway
+endef
+
+define PU2PNY_APRSGATEWAY_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/APRSGateway $(TARGET_DIR)/usr/local/bin/APRSGateway
+endef
+
+$(eval $(generic-package))

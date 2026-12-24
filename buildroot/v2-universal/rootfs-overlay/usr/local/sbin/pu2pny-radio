@@ -1,0 +1,97 @@
+#!/bin/sh
+# PU2PNY-V2 Universal — Radio, Gateways, Displays (zero serial contention) and APRS lifecycle manager.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+CFG=/var/lib/pu2pny/config.json
+MMDVM_BIN=/usr/local/bin/MMDVM-Host
+MMDVM_INI=/etc/mmdvmhost/MMDVM-Host.ini
+DISP_BIN=/usr/local/bin/MMDVM-Display
+DISP_INI=/etc/mmdvmhost/MMDVM-Display.ini
+NXDRV_BIN=/usr/local/bin/NextionDriver-pu2pny
+NXDRV_INI=/etc/mmdvmhost/NextionDriver.ini
+PID_DIR=/run/pu2pny
+
+stop_proc() {
+	name="$1"
+	pidf="$PID_DIR/$name.pid"
+	if [ -f "$pidf" ]; then
+		kill "$(cat "$pidf")" 2>/dev/null || true
+		rm -f "$pidf"
+	fi
+	killall "$name" 2>/dev/null || true
+}
+
+start_bg() {
+	name="$1"
+	bin="$2"
+	cfg="$3"
+	log="$4"
+	[ -x "$bin" ] || return 0
+	[ -f "$cfg" ] || return 0
+	pidof "$name" >/dev/null 2>&1 && return 0
+	start-stop-daemon -S -b -m -p "$PID_DIR/$name.pid" -x "$bin" -- "$cfg" >"$log" 2>&1
+}
+
+stop_all() {
+	for p in MMDVM-Display NextionDriver-pu2pny DMRGateway YSFGateway DGIdGateway dstargateway P25Gateway NXDNGateway DAPNETGateway M17Gateway APRSGateway FMGateway MMDVM-Host; do
+		stop_proc "$p"
+	done
+	pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true
+}
+
+start_all() {
+	mkdir -p "$PID_DIR" /var/log /run/2pny-nextiondriver /var/log/dstargateway
+	# Do not start RF without a valid operator callsign
+	grep -Eq '"callsign"[[:space:]]*:[[:space:]]*"[A-Z0-9]' "$CFG" 2>/dev/null || {
+		echo "pu2pny-radio: no callsign configured, radio idle"
+		return 0
+	}
+	[ -f "$MMDVM_INI" ] || { echo "pu2pny-radio: MMDVM-Host.ini missing"; return 0; }
+
+	# Ensure local MQTT broker is active
+	pidof mosquitto >/dev/null 2>&1 || mosquitto -d -c /etc/mosquitto.conf 2>/dev/null || true
+	sleep 0.3 2>/dev/null || true
+
+	# Start active protocol gateways first so local UDP ports are ready when MMDVM-Host boots
+	[ -f /etc/mmdvmhost/enable.dmr ] && start_bg DMRGateway /usr/local/bin/DMRGateway /etc/mmdvmhost/DMRGateway.ini /var/log/dmrgateway.log
+	[ -f /etc/mmdvmhost/enable.ysf ] && start_bg YSFGateway /usr/local/bin/YSFGateway /etc/mmdvmhost/YSFGateway.ini /var/log/ysfgateway.log
+	[ -f /etc/mmdvmhost/enable.dgid ] && start_bg DGIdGateway /usr/local/bin/DGIdGateway /etc/mmdvmhost/DGIdGateway.ini /var/log/dgidgateway.log
+	[ -f /etc/mmdvmhost/enable.dstar ] && start_bg dstargateway /usr/local/bin/dstargateway /etc/mmdvmhost/dstargateway.cfg /var/log/dstargateway.log
+	[ -f /etc/mmdvmhost/enable.p25 ] && start_bg P25Gateway /usr/local/bin/P25Gateway /etc/mmdvmhost/P25Gateway.ini /var/log/p25gateway.log
+	[ -f /etc/mmdvmhost/enable.nxdn ] && start_bg NXDNGateway /usr/local/bin/NXDNGateway /etc/mmdvmhost/NXDNGateway.ini /var/log/nxdngateway.log
+	[ -f /etc/mmdvmhost/enable.pocsag ] && start_bg DAPNETGateway /usr/local/bin/DAPNETGateway /etc/mmdvmhost/DAPNETGateway.ini /var/log/dapnetgateway.log
+	[ -f /etc/mmdvmhost/enable.m17 ] && start_bg M17Gateway /usr/local/bin/M17Gateway /etc/mmdvmhost/M17Gateway.ini /var/log/m17gateway.log
+	[ -f /etc/mmdvmhost/enable.fm ] && start_bg FMGateway /usr/local/bin/FMGateway /etc/mmdvmhost/FMGateway.ini /var/log/fmgateway.log
+	[ -f /etc/mmdvmhost/enable.aprsgw ] && start_bg APRSGateway /usr/local/bin/APRSGateway /etc/mmdvmhost/APRSGateway.ini /var/log/aprsgateway.log
+
+	# Start MMDVM-Host (owns the modem serial port exclusively)
+	[ -x "$MMDVM_BIN" ] || { echo "pu2pny-radio: MMDVM-Host missing"; return 1; }
+	start_bg MMDVM-Host "$MMDVM_BIN" "$MMDVM_INI" /var/log/mmdvmhost.log
+
+	# Start Display stack (single port owner: NextionDriver PTY if ON7LDS USB/serial, else MMDVM-Display via MQTT/I2C/modem)
+	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then
+		start-stop-daemon -S -b -m -p "$PID_DIR/NextionDriver-pu2pny.pid" -x "$NXDRV_BIN" -- -c "$NXDRV_INI" >/var/log/nextiondriver.log 2>&1
+		sleep 0.5 2>/dev/null || true
+	fi
+	if [ -f /etc/mmdvmhost/enable.display ] && [ -x "$DISP_BIN" ] && [ -f "$DISP_INI" ]; then
+		start_bg MMDVM-Display "$DISP_BIN" "$DISP_INI" /var/log/mmdvm-display.log
+	fi
+
+	# Start PU2PNY APRS-IS messaging & opt-in position daemon when enabled
+	if [ -f /etc/mmdvmhost/enable.aprs ] && [ -x /usr/local/sbin/2pny-aprs ]; then
+		pgrep -f "/usr/local/sbin/2pny-aprs" >/dev/null 2>&1 || \
+			/usr/bin/python3 /usr/local/sbin/2pny-aprs >/var/log/2pny-aprs.log 2>&1 &
+	fi
+
+	sleep 1
+	pidof MMDVM-Host >/dev/null 2>&1 || { echo "pu2pny-radio: MMDVM-Host did not stay running; inspect /var/log/mmdvmhost.log"; return 1; }
+	echo "pu2pny-radio: active"
+}
+
+case "${1:-}" in
+	start) start_all ;;
+	stop) stop_all ;;
+	restart) stop_all; sleep 1; start_all ;;
+	*) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

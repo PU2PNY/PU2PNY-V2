@@ -1,0 +1,58 @@
+#!/bin/sh
+# PU2PNY-V2 Universal — bring recovery AP (hostapd + dnsmasq on wlan0 10.43.0.1) up or down.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+AP_IF="${PU2PNY_AP_IFACE:-wlan0}"
+
+stop_ap() {
+	if [ -f /run/pu2pny/hostapd.pid ]; then
+		kill "$(cat /run/pu2pny/hostapd.pid)" 2>/dev/null || true
+		rm -f /run/pu2pny/hostapd.pid
+	fi
+	if [ -f /run/pu2pny/dnsmasq.pid ]; then
+		kill "$(cat /run/pu2pny/dnsmasq.pid)" 2>/dev/null || true
+		rm -f /run/pu2pny/dnsmasq.pid
+	fi
+	killall hostapd 2>/dev/null || true
+	killall dnsmasq 2>/dev/null || true
+}
+
+start_ap() {
+	mkdir -p /run/pu2pny
+	modprobe brcmfmac 2>/dev/null || true
+	i=0
+	while [ "$i" -lt 20 ] && [ ! -e "/sys/class/net/$AP_IF" ]; do
+		sleep 0.5 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	[ -e "/sys/class/net/$AP_IF" ] || { echo "pu2pny-ap: $AP_IF not present"; exit 1; }
+
+	# Stop STA processes cleanly before taking over the single Wi-Fi radio
+	/usr/local/sbin/pu2pny-net stop 2>/dev/null || true
+	stop_ap
+
+	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
+	ip link set "$AP_IF" down 2>/dev/null || true
+	ip addr flush dev "$AP_IF" 2>/dev/null || true
+	ip link set "$AP_IF" up || exit 1
+	ip addr add 10.43.0.1/24 dev "$AP_IF" || true
+
+	hostapd -B -P /run/pu2pny/hostapd.pid /etc/hostapd/hostapd.conf || exit 1
+	dnsmasq --pid-file=/run/pu2pny/dnsmasq.pid -C /etc/dnsmasq-ap.conf || true
+}
+
+status_ap() {
+	if [ -f /run/pu2pny/hostapd.pid ] && kill -0 "$(cat /run/pu2pny/hostapd.pid)" 2>/dev/null; then
+		echo "active"
+		exit 0
+	fi
+	echo "inactive"
+	exit 1
+}
+
+case "${1:-}" in
+	start) start_ap ;;
+	stop) stop_ap ;;
+	status) status_ap ;;
+	*) echo "usage: $0 {start|stop|status}"; exit 1 ;;
+esac

@@ -1,0 +1,5 @@
+config BR2_PACKAGE_PU2PNY_MMDVMCAL
+	bool "pu2pny-mmdvmcal"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  MMDVMCal modem calibration tool (g4klx).

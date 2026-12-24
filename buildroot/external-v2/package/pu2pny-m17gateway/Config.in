@@ -1,0 +1,6 @@
+config BR2_PACKAGE_PU2PNY_M17GATEWAY
+	bool "pu2pny-m17gateway"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  M17Gateway (g4klx) for M17 digital voice/data reflectors.

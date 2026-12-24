@@ -1,0 +1,6 @@
+config BR2_PACKAGE_PU2PNY_ARDUIPI_OLED
+	bool "pu2pny-arduipi-oled"
+	depends on BR2_INSTALL_LIBSTDCPP
+	select BR2_PACKAGE_I2C_TOOLS
+	help
+	  ArduiPi_OLED shared library for SSD1306/SH1106 I2C/SPI OLED displays.

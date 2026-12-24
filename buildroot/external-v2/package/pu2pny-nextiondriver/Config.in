@@ -1,0 +1,5 @@
+config BR2_PACKAGE_PU2PNY_NEXTIONDRIVER
+	bool "pu2pny-nextiondriver"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  Hardened ON7LDS NextionDriver for PU2PNY-V2 (runtime PTY in /run/2pny-nextiondriver).

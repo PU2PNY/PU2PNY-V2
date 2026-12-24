@@ -1,0 +1,102 @@
+#!/bin/sh
+# PU2PNY-V2 Universal — fast, verified Wi-Fi STA connector with persistent DHCP lease renewal.
+# Usage:
+#   pu2pny-net connect <wpa_conf_path> [timeout_sec]
+#   pu2pny-net stop
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+IFACE="${PU2PNY_AP_IFACE:-wlan0}"
+PID_DIR=/run/pu2pny
+WPA_PID="$PID_DIR/wpa_supplicant.pid"
+DHCP_PID="$PID_DIR/udhcpc-wlan0.pid"
+
+stop_sta() {
+	if [ -f "$DHCP_PID" ]; then
+		kill "$(cat "$DHCP_PID")" 2>/dev/null || true
+		rm -f "$DHCP_PID"
+	fi
+	if [ -f "$WPA_PID" ]; then
+		kill "$(cat "$WPA_PID")" 2>/dev/null || true
+		rm -f "$WPA_PID"
+	fi
+	pkill -f "wpa_supplicant.*$IFACE" 2>/dev/null || true
+	pkill -f "udhcpc.*$IFACE" 2>/dev/null || true
+	rm -f "/var/run/wpa_supplicant/$IFACE" 2>/dev/null || true
+}
+
+connect_sta() {
+	CONF="$1"
+	TIMEOUT="${2:-22}"
+	[ -f "$CONF" ] || { echo "FAIL:config_missing"; exit 2; }
+	mkdir -p "$PID_DIR" /var/run/wpa_supplicant
+
+	modprobe brcmfmac 2>/dev/null || true
+	i=0
+	while [ "$i" -lt 20 ] && [ ! -e "/sys/class/net/$IFACE" ]; do
+		sleep 0.5 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	[ -e "/sys/class/net/$IFACE" ] || { echo "FAIL:iface_missing"; exit 3; }
+
+	# Stop AP and any previous STA cleanly
+	/usr/local/sbin/pu2pny-ap stop 2>/dev/null || true
+	stop_sta
+
+	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
+	ip link set "$IFACE" down 2>/dev/null || true
+	ip addr flush dev "$IFACE" 2>/dev/null || true
+	ip link set "$IFACE" up || { echo "FAIL:link_up"; exit 4; }
+
+	wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1 || {
+		echo "FAIL:wpa_start"
+		exit 5
+	}
+
+	# Wait for TRUE WPA2/WPA3 4-way handshake completion (wpa_state=COMPLETED), NOT just L2 associate
+	ok=0
+	elapsed=0
+	while [ "$elapsed" -lt "$TIMEOUT" ]; do
+		st=$(wpa_cli -i "$IFACE" status 2>/dev/null | sed -n 's/^wpa_state=//p' | head -n1)
+		if [ "$st" = "COMPLETED" ]; then
+			ok=1
+			break
+		fi
+		sleep 1
+		elapsed=$((elapsed + 1))
+	done
+
+	if [ "$ok" -ne 1 ]; then
+		stop_sta
+		echo "FAIL:auth_timeout"
+		exit 6
+	fi
+
+	# Obtain IPv4 via udhcpc and keep udhcpc running in background for automatic lease renewal!
+	start-stop-daemon -S -b -m -p "$DHCP_PID" -x /sbin/udhcpc -- -i "$IFACE" -f -R -p "$DHCP_PID" -t 8 -T 2 >/var/log/udhcpc-wlan0.log 2>&1
+
+	ip4=""
+	i=0
+	while [ "$i" -lt 15 ]; do
+		ip4=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
+		if [ -n "$ip4" ]; then
+			break
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+
+	if [ -z "$ip4" ]; then
+		stop_sta
+		echo "FAIL:dhcp_timeout"
+		exit 7
+	fi
+
+	echo "OK:$ip4"
+	exit 0
+}
+
+case "${1:-}" in
+	connect) shift; connect_sta "$@" ;;
+	stop) stop_sta ;;
+	*) echo "usage: $0 {connect <conf> [timeout]|stop}"; exit 1 ;;
+esac

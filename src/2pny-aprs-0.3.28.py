@@ -14,7 +14,7 @@ STATUS=RUN/"aprs-status.json"
 STORE=STATE/"aprs-messages.json"
 OUTBOX=STATE/"aprs-outbox"
 ACKDIAG=RUN/"aprs-ack.json"
-VERSION="0.3.27"
+VERSION="0.3.28"
 MAX_MESSAGES=120
 MAX_RETRIES=3
 RETRY_DELAYS=(30,90)
@@ -50,13 +50,15 @@ def msg_packet(call,dest,text,msgid=None):
 
 def fmt_lat(lat):
     h="N" if lat>=0 else "S";lat=abs(lat)
-    deg=int(lat);minutes=(lat-deg)*60
-    return f"{deg:02d}{minutes:05.2f}{h}"
+    total_hmin=round(lat*6000)
+    deg,hmin=divmod(total_hmin,6000)
+    return f"{deg:02d}{hmin/100:05.2f}{h}"
 
 def fmt_lon(lon):
     h="E" if lon>=0 else "W";lon=abs(lon)
-    deg=int(lon);minutes=(lon-deg)*60
-    return f"{deg:03d}{minutes:05.2f}{h}"
+    total_hmin=round(lon*6000)
+    deg,hmin=divmod(total_hmin,6000)
+    return f"{deg:03d}{hmin/100:05.2f}{h}"
 
 def position_packet(call,lat,lon,symbol,comment):
     # Uncompressed APRS position, no timestamp: !DDMM.mmN/DDDMM.mmW<sym>comment
@@ -69,7 +71,7 @@ def position_packet(call,lat,lon,symbol,comment):
 def login_line(call):
     # Port 14580 is bidirectional and already includes direct messages to the
     # logged-in callsign. Avoid a broad m/ filter to keep traffic/CPU low.
-    return f"user {call} pass {passcode(call)} vers PU2PNY-OS {VERSION}"
+    return f"user {call} pass {passcode(call)} vers PU2PNY-V2 {VERSION}"
 
 def parse_logresp(line,call):
     m=re.match(r"^#\s*logresp\s+(\S+)\s+(verified|unverified)\b",str(line or "").strip(),re.I)
