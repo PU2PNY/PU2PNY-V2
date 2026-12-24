@@ -1,6 +1,6 @@
 name: PU2PNY-V2 Universal — Publicar imagem já compilada
 # Publica nos Releases um artefato pu2pny-v2-universal já compilado em outro run,
-# sem recompilar Buildroot (~20 segundos).
+# sem recompilar Buildroot (~25 segundos).
 on:
   push:
     branches: [build/v2-universal]
@@ -12,10 +12,6 @@ on:
         description: "ID do workflow run com o artefato pu2pny-v2-universal"
         required: true
         default: "51603652032"
-      source_commit:
-        description: "Commit SHA da imagem compilada"
-        required: true
-        default: "f86a9cc897a25502425a82aa88c0ec8960a612aa"
 permissions:
   contents: write
   actions: read
@@ -25,6 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - name: Download built universal image artifact
         uses: actions/download-artifact@v4
         with:
@@ -36,7 +33,6 @@ jobs:
       - name: Verify and publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_COMMIT: ${{ github.event.inputs.source_commit || 'f86a9cc897a25502425a82aa88c0ec8960a612aa' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -44,8 +40,7 @@ jobs:
           xz -t pu2pny-v2-universal.img.xz
           sha256sum -c pu2pny-v2-universal.img.xz.sha256
           cat BUILD-INFO.txt
-          tag="pu2pny-v2-universal-${SOURCE_COMMIT:0:12}"
-          gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          tag="pu2pny-v2-universal"
           cat > NOTES.md <<'EOF'
           # PU2PNY-V2 Universal — Imagem Única 32 + 64 bits (117 MB)
 
@@ -63,12 +58,14 @@ jobs:
           - **Telas**: `MMDVM-Display` (Nextion via modem/USB, OLED I2C `ArduiPi_OLED`, HD44780, LCDproc, TFT) + `NextionDriver-pu2pny` (ON7LDS sem disputa de porta serial).
           - **Rede**: Wi-Fi principal + Wi-Fi backup com failover automático + AP de recuperação `PU2PNY-V2` (`http://10.43.0.1`) + Ethernet prioritária + mDNS nativo (`http://pu2pny.local`).
           - **Painel PU2PNY**: modo Privado (`SelfOnly=1`) / Público (`SelfOnly=0`), modo Repetidora duplex + controle remoto + SSH opt-in, Expert (backup/importar/reset de fábrica), APRS, Direct, Ao Vivo via MQTT.
-          - **OTA seguro**: canal `v2-universal-ota` com verificação SHA-256 e rollback preservando permissões executáveis (`+x`).
+          - **OTA seguro**: canal `v2-universal-ota` já ativo com atualização rápida de Display OLED/LED/Nextion (verificação SHA-256 + rollback preservando `+x`).
           EOF
-          gh release create "$tag" \
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$GITHUB_SHA" \
+                 --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+                 --notes-file NOTES.md
+          gh release upload "$tag" \
             pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
-            -R "$GITHUB_REPOSITORY" \
-            --target "$SOURCE_COMMIT" --prerelease \
-            --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
-            --notes-file NOTES.md
+            -R "$GITHUB_REPOSITORY" --clobber
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets
