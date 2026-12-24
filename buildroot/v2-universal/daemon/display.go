@@ -11,20 +11,29 @@ import (
 
 // Display manager for PU2PNY-V2 Universal:
 // Supports Nextion (modem via MQTT OR USB/serial via ON7LDS NextionDriver PTY),
-// OLED (I2C SSD1306/SH1106 via ArduiPi_OLED), HD44780, LCDproc, and TFTSurenoo.
+// OLED (I2C SSD1306/SH1106 via ArduiPi_OLED), LED (status LEDs), HD44780, LCDproc, and TFTSurenoo.
 // Enforces strict single-owner port arbitration: never lets two processes share a serial port.
+// 100% aligned with panel/display.html payload and response fields.
 
 type DisplayConfig struct {
-	Type           string `json:"type"`            // none, nextion, oled, hd44780, lcdproc, tft
-	Connection     string `json:"connection"`      // modem, usb, i2c, network
-	Port           string `json:"port"`            // /dev/ttyUSB0, modem, i2c-1, localhost
-	Speed          int    `json:"speed"`           // 9600 or 115200
-	Layout         int    `json:"layout"`          // 0=G4KLX, 2=ON7LDS, 3=ON7LDS DIY
-	UseNextionDrv  bool   `json:"use_nextion_drv"` // true for ON7LDS NextionDriver PTY on USB/serial
-	Brightness     int    `json:"brightness"`      // 0-100
-	IdleBrightness int    `json:"idle_brightness"` // 0-100
-	Rotate         bool   `json:"rotate"`
+	Type           string `json:"type"`                      // none, nextion, oled, led, hd44780, lcdproc, tft
+	ScreenType     string `json:"screen_type,omitempty"`     // alias used by panel/display.html (oled, led, nextion)
+	Enabled        bool   `json:"enabled"`                   // Nextion via MMDVM enabled checkbox
+	Renderer       string `json:"renderer,omitempty"`        // pu2pny-modern-v2 or mmdvmhost-native
+	ModelProfile   string `json:"model_profile,omitempty"`   // e.g. auto, nextion-24-320x240
+	Resolution     string `json:"resolution,omitempty"`      // e.g. 320x240
+	NextionFace    string `json:"nextion_face,omitempty"`    // front, back, dual
+	Connection     string `json:"connection"`                // modem, usb, i2c, network
+	Port           string `json:"port"`                      // /dev/ttyUSB0, modem, i2c-1, localhost
+	Speed          int    `json:"speed"`                     // 9600 or 115200
+	Layout         int    `json:"layout"`                    // 0=G4KLX, 2=ON7LDS, 3=ON7LDS DIY
+	UseNextionDrv  bool   `json:"use_nextion_drv"`           // true for ON7LDS NextionDriver PTY on USB/serial
+	Brightness     int    `json:"brightness"`                // 0-100
+	IdleBrightness int    `json:"idle_brightness"`           // 0-100
+	Rotation       int    `json:"rotation"`                  // 0, 90, 180, 270
+	Rotate         bool   `json:"rotate"`                    // true when Rotation == 180 or 270
 	Invert         bool   `json:"invert"`
+	MMDVMInfo      bool   `json:"mmdvm_info"`
 	OLEDType       int    `json:"oled_type"` // 3=SSD1306 128x64 I2C, 6=SH1106 128x64 I2C
 	Scroll         bool   `json:"scroll"`
 	LogoSaver      bool   `json:"logo_saver"`
@@ -35,15 +44,49 @@ func displayConfigPath() string { return setupStatePath("display.json") }
 func defaultDisplayConfig() DisplayConfig {
 	return DisplayConfig{
 		Type:           "none",
+		ScreenType:     "oled",
+		Renderer:       "mmdvmhost-native",
+		NextionFace:    "front",
 		Connection:     "modem",
 		Port:           "modem",
 		Speed:          9600,
 		Layout:         2,
-		Brightness:     60,
+		Brightness:     80,
 		IdleBrightness: 20,
+		Rotation:       0,
+		MMDVMInfo:      true,
 		OLEDType:       3,
 		Scroll:         true,
 		LogoSaver:      true,
+	}
+}
+
+func normalizeDisplayConfig(d *DisplayConfig) {
+	if strings.TrimSpace(d.ScreenType) != "" && (strings.TrimSpace(d.Type) == "" || strings.EqualFold(d.Type, "none")) {
+		d.Type = strings.ToLower(strings.TrimSpace(d.ScreenType))
+	}
+	if strings.TrimSpace(d.Type) != "" {
+		d.Type = strings.ToLower(strings.TrimSpace(d.Type))
+		if d.ScreenType == "" && (d.Type == "oled" || d.Type == "led" || d.Type == "nextion") {
+			d.ScreenType = d.Type
+		}
+	}
+	if d.Rotation == 180 || d.Rotation == 270 {
+		d.Rotate = true
+	} else if d.Rotate && d.Rotation == 0 {
+		d.Rotation = 180
+	}
+	if d.Speed == 0 {
+		d.Speed = 9600
+	}
+	if d.Brightness < 0 || d.Brightness > 100 {
+		d.Brightness = 80
+	}
+	if d.OLEDType == 0 {
+		d.OLEDType = 3
+	}
+	if d.Type == "nextion" && d.Enabled && d.Connection == "" {
+		d.Connection = "modem"
 	}
 }
 
@@ -52,19 +95,12 @@ func loadDisplayConfig() DisplayConfig {
 	if b, err := os.ReadFile(displayConfigPath()); err == nil {
 		_ = json.Unmarshal(b, &d)
 	}
-	if d.Speed == 0 {
-		d.Speed = 9600
-	}
-	if d.Brightness <= 0 || d.Brightness > 100 {
-		d.Brightness = 60
-	}
-	if d.OLEDType == 0 {
-		d.OLEDType = 3
-	}
+	normalizeDisplayConfig(&d)
 	return d
 }
 
 func saveDisplayConfig(d DisplayConfig) error {
+	normalizeDisplayConfig(&d)
 	b, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return err
@@ -93,7 +129,33 @@ func detectDisplays() map[string]any {
 			usbPorts = append(usbPorts, m)
 		}
 	}
+
+	displaysList := []map[string]any{
+		{
+			"class":      "oled",
+			"model":      "SSD1306/SH1106 I2C",
+			"resolution": "128x64",
+			"transport":  "/dev/i2c-1 " + oledAddr,
+			"detected":   oledDetected,
+		},
+		{
+			"class":      "nextion",
+			"model":      "Nextion (Modem/USB)",
+			"resolution": "auto",
+			"transport":  nonEmpty(strings.Join(usbPorts, ","), "modem"),
+			"detected":   len(usbPorts) > 0,
+		},
+		{
+			"class":      "led",
+			"model":      "MMDVM_HS / Raspberry Pi Status LEDs",
+			"resolution": "status",
+			"transport":  "hardware",
+			"detected":   true,
+		},
+	}
+
 	return map[string]any{
+		"displays": displaysList,
 		"oled": map[string]any{
 			"detected": oledDetected,
 			"bus":      "/dev/i2c-1",
@@ -103,31 +165,49 @@ func detectDisplays() map[string]any {
 			"usb_ports":       usbPorts,
 			"modem_supported": true,
 		},
-		"supported": []string{"none", "nextion", "oled", "hd44780", "lcdproc", "tft"},
+		"supported": []string{"none", "nextion", "oled", "led", "hd44780", "lcdproc", "tft"},
 	}
 }
 
 func displayRuntimeMap(d DisplayConfig) map[string]any {
-	state := "Inativo"
-	if procAlive("MMDVM-Display") {
-		state = "Ativo"
+	active := procAlive("MMDVM-Display") || (d.Type == "led")
+	state := "waiting"
+	if active {
+		state = "configured"
+	} else if d.Type != "" && d.Type != "none" {
+		state = "configured"
+	}
+	driver := "MMDVM-Display"
+	if d.Type == "led" {
+		driver = "MMDVM_HS LED"
+	} else if procAlive("NextionDriver-pu2pny") {
+		driver = "NextionDriver ON7LDS + MMDVM-Display"
 	}
 	return map[string]any{
-		"type":            d.Type,
-		"connection":      d.Connection,
-		"port":            d.Port,
-		"layout":          d.Layout,
-		"brightness":      d.Brightness,
-		"idle_brightness": d.IdleBrightness,
-		"rotate":          d.Rotate,
-		"state":           state,
-		"nextion_driver":  procAlive("NextionDriver-pu2pny"),
+		"active":             active,
+		"physical_confirmed": active && d.Type != "none",
+		"type":               d.Type,
+		"screen_type":        d.ScreenType,
+		"connection":         d.Connection,
+		"port":               d.Port,
+		"layout":             d.Layout,
+		"resolution":         d.Resolution,
+		"integration":        d.Connection,
+		"driver":             driver,
+		"writer":             driver,
+		"brightness":         d.Brightness,
+		"idle_brightness":    d.IdleBrightness,
+		"rotation":           d.Rotation,
+		"rotate":             d.Rotate,
+		"state":              state,
+		"nextion_driver":     procAlive("NextionDriver-pu2pny"),
 	}
 }
 
 // writeDisplayConfigs renders MMDVM-Display.ini (and NextionDriver.ini when ON7LDS USB/serial
 // is selected), guaranteeing that two programs NEVER open the same physical serial port.
 func writeDisplayConfigs(d DisplayConfig) error {
+	normalizeDisplayConfig(&d)
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
 	}
@@ -135,7 +215,8 @@ func writeDisplayConfigs(d DisplayConfig) error {
 	_ = os.Remove(filepath.Join(mmdvmDir, "enable.nextiondriver"))
 
 	t := strings.ToLower(strings.TrimSpace(d.Type))
-	if t == "" || t == "none" || t == "dummy" {
+	if t == "" || t == "none" || t == "dummy" || t == "led" {
+		// LED mode relies on MMDVM_HS hardware LEDs (no external display process needed)
 		return nil
 	}
 
@@ -148,12 +229,9 @@ func writeDisplayConfigs(d DisplayConfig) error {
 
 	if t == "nextion" {
 		if d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0" {
-			// Connected via MMDVM_HS modem UART -> route cleanly through MMDVM-Host MQTT
 			dispNextionPort = "modem"
 			useNxDrv = false
 		} else if d.UseNextionDrv && (d.Layout == 2 || d.Layout == 3) {
-			// Separate USB-TTL Nextion with ON7LDS NextionDriver:
-			// NextionDriver exclusively owns physical USB port and exposes PTY to MMDVM-Display.
 			useNxDrv = true
 			dispNextionPort = "/run/2pny-nextiondriver/ttyNextionDriver"
 		}
@@ -267,19 +345,33 @@ func displayDetectionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := loadDisplayConfig()
-	writeJSON(w, 200, map[string]any{
-		"ok":        true,
-		"detected":  detectDisplays(),
-		"config":    d,
-		"runtime":   displayRuntimeMap(d),
-		"supported": []string{"none", "nextion", "oled", "hd44780", "lcdproc", "tft"},
-	})
+	det := detectDisplays()
+	det["ok"] = true
+	det["config"] = d
+	det["runtime"] = displayRuntimeMap(d)
+	det["state"] = displayRuntimeMap(d)["state"]
+	writeJSON(w, 200, det)
 }
 
 func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		d := loadDisplayConfig()
-		writeJSON(w, 200, map[string]any{"ok": true, "config": d, "runtime": displayRuntimeMap(d)})
+		writeJSON(w, 200, map[string]any{
+			"ok":            true,
+			"type":          d.Type,
+			"screen_type":   d.ScreenType,
+			"enabled":       d.Enabled,
+			"renderer":      d.Renderer,
+			"model_profile": d.ModelProfile,
+			"resolution":    d.Resolution,
+			"nextion_face":  d.NextionFace,
+			"layout":        d.Layout,
+			"rotation":      d.Rotation,
+			"brightness":    d.Brightness,
+			"mmdvm_info":    d.MMDVMInfo,
+			"config":        d,
+			"runtime":       displayRuntimeMap(d),
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -289,11 +381,18 @@ func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 	if !requireOrigin(w, r) {
 		return
 	}
-	var in DisplayConfig
-	in = loadDisplayConfig()
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+	in := loadDisplayConfig()
+	// Decode incoming JSON and explicitly map screen_type -> type so panel/display.html applies OLED/LED/Nextion directly
+	var raw map[string]any
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&raw) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "configuração de display inválida"})
 		return
+	}
+	b, _ := json.Marshal(raw)
+	_ = json.Unmarshal(b, &in)
+	if st, ok := raw["screen_type"].(string); ok && strings.TrimSpace(st) != "" {
+		in.ScreenType = strings.ToLower(strings.TrimSpace(st))
+		in.Type = in.ScreenType
 	}
 	if err := saveDisplayConfig(in); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar configuração de display"})

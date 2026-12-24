@@ -2,6 +2,14 @@ name: PU2PNY-V2 Universal (32+64-bit Single Image / Pi Zero + Pi 4 + All Protoco
 on:
   push:
     branches: [build/v2-universal]
+    paths:
+      - 'buildroot/external-v2/**'
+      - 'buildroot/v2-universal/universal.fragment'
+      - 'buildroot/v2-universal/busybox.fragment'
+      - 'buildroot/v2-universal/config.txt'
+      - 'buildroot/v2-universal/cmdline.txt'
+      - 'ci/assemble-universal-sdcard.sh'
+      - 'third_party/xombe/**'
   workflow_dispatch:
 env:
   BR_VERSION: '2024.11.3'
@@ -204,7 +212,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd artifacts
+          cd artifacts/out
           xz -t pu2pny-v2-universal.img.xz
           sha256sum -c pu2pny-v2-universal.img.xz.sha256
           tag="pu2pny-v2-universal-${SOURCE_COMMIT:0:12}"
@@ -214,6 +222,7 @@ jobs:
             --title "PU2PNY-V2 Universal (32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
             --notes "Imagem única universal Buildroot (32-bit Pi Zero/Zero W + 64-bit kernel8.img com CONFIG_COMPAT para Pi 3/Zero 2W/Pi 4/Pi 5). Inclui todas as correções de UART/MMDVM-Host/Wi-Fi backup/mDNS pu2pny.local/OTA sem brick/painel completo + DMR/D-Star/YSF/P25/NXDN/DAPNET/M17/FM/APRS + Nextion/OLED/LCDproc/TFT + xombe. SW validado em CI; validação física em hardware pendente."
           # Publish rolling OTA channel for in-panel updates
+          cd ../ota-out
           gh release view v2-universal-ota -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create v2-universal-ota -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$SOURCE_COMMIT" \

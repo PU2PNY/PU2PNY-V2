@@ -1,0 +1,74 @@
+name: PU2PNY-V2 Universal — Publicar imagem já compilada
+# Publica nos Releases um artefato pu2pny-v2-universal já compilado em outro run,
+# sem recompilar Buildroot (~20 segundos).
+on:
+  push:
+    branches: [build/v2-universal]
+    paths:
+      - '.github/workflows/v2-universal-publish-artifact.yml'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "ID do workflow run com o artefato pu2pny-v2-universal"
+        required: true
+        default: "51603652032"
+      source_commit:
+        description: "Commit SHA da imagem compilada"
+        required: true
+        default: "f86a9cc897a25502425a82aa88c0ec8960a612aa"
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download built universal image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pu2pny-v2-universal
+          run-id: ${{ github.event.inputs.run_id || '51603652032' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+
+      - name: Verify and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ github.event.inputs.source_commit || 'f86a9cc897a25502425a82aa88c0ec8960a612aa' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts/out
+          xz -t pu2pny-v2-universal.img.xz
+          sha256sum -c pu2pny-v2-universal.img.xz.sha256
+          cat BUILD-INFO.txt
+          tag="pu2pny-v2-universal-${SOURCE_COMMIT:0:12}"
+          gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
+          cat > NOTES.md <<'EOF'
+          # PU2PNY-V2 Universal — Imagem Única 32 + 64 bits (117 MB)
+
+          **Imagem de TESTE (SW/CI validado; validação física em hardware pendente).**
+          Grave em um cartão SD com **Raspberry Pi Imager**, **Rufus** ou **Balena Etcher**.
+
+          ### Um único arquivo `.img.xz` para todas as placas
+          - **Raspberry Pi Zero / Zero W**: carrega `kernel.img` (32-bit ARMv6)
+          - **Raspberry Pi 2**: carrega `kernel7.img` (32-bit ARMv7)
+          - **Raspberry Pi 3 / Zero 2 W / Pi 4 / CM4 / Pi 5**: carrega `kernel8.img` (64-bit ARM64 com `CONFIG_COMPAT=y`)
+
+          ### Incluído e validado em SW/CI
+          - **Leve, rápido e frio**: Buildroot + BusyBox + `gpu_mem=16` + logs em `tmpfs` (sem systemd/NetworkManager/X11).
+          - **Todos os protocolos MMDVM**: `MMDVM-Host`, `MMDVMCal`, `DMRGateway`, `YSFGateway`, `DGIdGateway`, `F4FXL/DStarGateway`, `P25Gateway`, `NXDNGateway`, `DAPNETGateway`, `M17Gateway`, `APRSGateway`, `FMGateway`, `xombe` (opt-in/OFF).
+          - **Telas**: `MMDVM-Display` (Nextion via modem/USB, OLED I2C `ArduiPi_OLED`, HD44780, LCDproc, TFT) + `NextionDriver-pu2pny` (ON7LDS sem disputa de porta serial).
+          - **Rede**: Wi-Fi principal + Wi-Fi backup com failover automático + AP de recuperação `PU2PNY-V2` (`http://10.43.0.1`) + Ethernet prioritária + mDNS nativo (`http://pu2pny.local`).
+          - **Painel PU2PNY**: modo Privado (`SelfOnly=1`) / Público (`SelfOnly=0`), modo Repetidora duplex + controle remoto + SSH opt-in, Expert (backup/importar/reset de fábrica), APRS, Direct, Ao Vivo via MQTT.
+          - **OTA seguro**: canal `v2-universal-ota` com verificação SHA-256 e rollback preservando permissões executáveis (`+x`).
+          EOF
+          gh release create "$tag" \
+            pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
+            -R "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_COMMIT" --prerelease \
+            --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+            --notes-file NOTES.md
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets

@@ -1,0 +1,69 @@
+name: PU2PNY-V2 Universal — Publicar pacote OTA rápido
+# Compila apenas o daemon Go + painel + scripts + helpers Python e atualiza o canal
+# rolante `v2-universal-ota` em ~30 segundos (sem recompilar Buildroot).
+on:
+  push:
+    branches: [build/v2-universal]
+    paths:
+      - 'buildroot/v2-universal/daemon/**'
+      - 'buildroot/v2-universal/rootfs-overlay/**'
+      - 'panel/**'
+      - 'src/2pny-aprs-0.3.28.py'
+      - 'src/2pny-config-tool-0.3.0.py'
+      - 'ci/stage-v2-universal.py'
+      - 'ci/build-v2-universal-ota.py'
+      - '.github/workflows/v2-universal-ota.yml'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Notas desta atualização OTA"
+        required: false
+        default: "Atualização OTA PU2PNY-V2 Universal (OLED/LED/Nextion + painel)."
+permissions:
+  contents: write
+concurrency:
+  group: pu2pny-v2-universal-ota
+  cancel-in-progress: true
+
+jobs:
+  ota:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - name: Run Go & Python tests
+        run: |
+          set -euo pipefail
+          (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
+          python3 ci/test-aprs-position.py
+          python3 ci/test-config-tool.py
+      - name: Build static ARMv6hf daemon and package OTA bundle
+        run: |
+          set -euo pipefail
+          VER="v2-universal-$(git rev-parse --short HEAD)"
+          export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
+          (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
+          file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
+          python3 ci/stage-v2-universal.py "$RUNNER_TEMP/v2-overlay" "$RUNNER_TEMP/pu2pnyd" --version "$VER"
+          python3 ci/build-v2-universal-ota.py \
+            --overlay "$RUNNER_TEMP/v2-overlay" \
+            --version "$VER" \
+            --out out-ota \
+            --notes "${{ github.event.inputs.notes || 'Atualização OTA PU2PNY-V2 Universal.' }}"
+          cat out-ota/manifest.json
+      - name: Publish rolling OTA release v2-universal-ota
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out-ota
+          gh release view v2-universal-ota -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create v2-universal-ota -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$GITHUB_SHA" \
+                 --title "PU2PNY-V2 Universal — Canal OTA" \
+                 --notes "Canal rolante de atualizações OTA (SHA-256 + rollback com preservação de permissões)."
+          gh release upload v2-universal-ota manifest.json pu2pny-v2-universal-update.tar.gz -R "$GITHUB_REPOSITORY" --clobber
