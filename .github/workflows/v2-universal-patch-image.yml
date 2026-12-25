@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq dosfstools e2fsprogs xz-utils util-linux
+          sudo apt-get install -y -qq dosfstools e2fsprogs xz-utils util-linux zip unzip
           work="$RUNNER_TEMP/patchwork"
           mkdir -p "$work/boot" "$work/root" out
           xz -dc base-artifact/out/pu2pny-v2-universal.img.xz > "$work/pu2pny-v2-universal.img"
@@ -142,45 +142,87 @@ jobs:
           sudo losetup -d "$loop"
           trap - EXIT
 
-          mv "$work/pu2pny-v2-universal.img" out/pu2pny-v2-universal.img
+          IMG_REV="r5"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          IMG_BASE="pu2pny-v2-universal-${IMG_REV}-${SHORT_SHA}"
+          echo "IMG_REV=$IMG_REV" >> "$GITHUB_ENV"
+          echo "IMG_BASE=$IMG_BASE" >> "$GITHUB_ENV"
+
+          mv "$work/pu2pny-v2-universal.img" "out/${IMG_BASE}.img"
           cd out
-          raw=$(stat -c%s pu2pny-v2-universal.img)
-          # Single-stream XZ (-T1) for full compatibility with Rufus, Raspberry Pi Imager and Balena Etcher
-          xz -T1 -6 pu2pny-v2-universal.img
-          xz -t pu2pny-v2-universal.img.xz
-          xzb=$(stat -c%s pu2pny-v2-universal.img.xz)
+
+          # Pad trailing zeros to exact 513 MiB (multiple of 512B, 4KiB, 64KiB, 256KiB and 1MiB)
+          # Avoids unaligned last-sector edge cases on 4K SD readers and Rufus DD streaming.
+          truncate -s 537919488 "${IMG_BASE}.img"
+          raw=$(stat -c%s "${IMG_BASE}.img")
+          test "$((raw % 1048576))" -eq 0
+          test "$((raw % 4096))" -eq 0
+
+          # 1. Rufus/Windows native ZIP (opens directly in Rufus OR extracts natively in Windows Explorer to .img)
+          zip -6 "${IMG_BASE}.img.zip" "${IMG_BASE}.img"
+          unzip -t "${IMG_BASE}.img.zip"
+          zipb=$(stat -c%s "${IMG_BASE}.img.zip")
+          test "$zipb" -le 500000000
+
+          # 2. Single-stream CRC32 XZ (native check for Rufus xz-embedded, Raspberry Pi Imager & Balena Etcher)
+          xz -T1 --check=crc32 -6 -k "${IMG_BASE}.img"
+          xz -t "${IMG_BASE}.img.xz"
+          xzb=$(stat -c%s "${IMG_BASE}.img.xz")
           test "$xzb" -le 500000000
-          sha256sum pu2pny-v2-universal.img.xz > pu2pny-v2-universal.img.xz.sha256
-          sha256sum -c pu2pny-v2-universal.img.xz.sha256
+
+          sha256sum "${IMG_BASE}.img.zip" "${IMG_BASE}.img.xz" "${IMG_BASE}.img" > "${IMG_BASE}.sha256"
+          sha256sum -c "${IMG_BASE}.sha256"
+          rm -f "${IMG_BASE}.img"
+
           cat > BUILD-INFO.txt <<EOF
-          build=PU2PNY-V2-UNIVERSAL-R4
+          build=PU2PNY-V2-UNIVERSAL-${IMG_REV^^}
           version=$V2_VERSION
+          filename_base=$IMG_BASE
           base_buildroot_run=51603652032
           commit=$GITHUB_SHA
           raw_img_bytes=$raw
+          raw_aligned_1mib=true
+          zip_img_bytes=$zipb
           xz_img_bytes=$xzb
-          ui=Preact+TypeScript+Vite compiled SPA (~31KB gzip, zero Node on Pi)
-          features=Operator QRZ/RadioID photo+live telemetry,quick protocol switcher on Ao Vivo,OTA+Web Terminal exclusively in Expert,Direct active speaker+connected peers,APRS.fi live map,History protocol filter,Display MMDVM standard only+generic OLED/HD44780/LCDproc/TFT+i2c-bcm2835,fixed BusyBox netdiag latency/loss/jitter,Rufus single-stream XZ
+          xz_check=crc32
+          ui=Preact+TypeScript+Vite compiled SPA (~32KB gzip, zero Node on Pi)
+          features=Operator QRZ/RadioID photo+live telemetry,quick protocol switcher on Ao Vivo,OTA+Web Terminal exclusively in Expert,Direct active speaker+connected peers,APRS.fi live map,History protocol filter,Display MMDVM standard only+generic OLED/HD44780/LCDproc/TFT+i2c-bcm2835,fixed BusyBox netdiag latency/loss/jitter,Rufus 1MiB-aligned ZIP+CRC32 XZ
           EOF
           cat BUILD-INFO.txt
-          cat pu2pny-v2-universal.img.xz.sha256
+          cat "${IMG_BASE}.sha256"
 
-      - name: Republish R4 universal image to GitHub Release pu2pny-v2-universal
+      - name: Publish versioned Rufus-ready universal image release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           cd out
-          tag="pu2pny-v2-universal"
+          tag="pu2pny-v2-universal-${IMG_REV}"
+          notes=$(cat <<EOF
+          ## PU2PNY-V2 Universal ${IMG_REV^^} (\`${IMG_BASE}\`)
+
+          Imagem única Buildroot 32+64 bits (Raspberry Pi Zero / Zero W / Zero 2 / Pi 3 / Pi 4) com alinhamento exato de 1 MiB (513 MiB) para máxima compatibilidade com **Rufus**, **Raspberry Pi Imager** e **Balena Etcher**.
+
+          ### Como gravar no Rufus (Windows)
+          1. **Recomendado para Rufus:** baixe \`${IMG_BASE}.img.zip\`, clique com o botão direito → **Extrair tudo** para obter \`${IMG_BASE}.img\` e selecione o arquivo \`.img\` no Rufus (ativa gravação assíncrona com retentativas automáticas do Rufus). Você também pode selecionar o \`.img.zip\` direto no Rufus.
+          2. **Alternativa compacta (.xz com CRC32):** \`${IMG_BASE}.img.xz\` (compatível com Rufus, Raspberry Pi Imager e Balena Etcher).
+
+          ### Checksums SHA-256
+          \`\`\`
+          $(cat "${IMG_BASE}.sha256")
+          \`\`\`
+          EOF
+          )
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal R4 (Console RF Preact · 32+64-bit · Terminal · APRS.fi · Fotos QRZ)" \
-                 --notes "Imagem única universal Buildroot 32+64 bits."
+                 --title "PU2PNY-V2 Universal ${IMG_REV^^} (${IMG_BASE} · Rufus ZIP + CRC32 XZ)" \
+                 --notes "$notes"
           gh release upload "$tag" \
-            pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
+            "${IMG_BASE}.img.zip" "${IMG_BASE}.img.xz" "${IMG_BASE}.sha256" BUILD-INFO.txt \
             -R "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" \
-            --title "PU2PNY-V2 Universal R4 (Console RF Preact · 32+64-bit · Terminal · APRS.fi · Fotos QRZ · OLED I2C)"
+            --title "PU2PNY-V2 Universal ${IMG_REV^^} (${IMG_BASE} · Rufus ZIP + CRC32 XZ)" \
+            --notes "$notes"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets
