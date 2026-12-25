@@ -284,6 +284,53 @@ func hardwareScanHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, hardwareScan(true))
 }
 
+func parsePingStats(out string) (avgMs float64, lossPct int, jitterMs float64, ok bool) {
+	lossPct = -1
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if idx := strings.Index(l, "% packet loss"); idx > 0 {
+			fields := strings.Fields(l[:idx])
+			if len(fields) > 0 {
+				if v, err := strconv.ParseFloat(strings.TrimSuffix(fields[len(fields)-1], "%"), 64); err == nil {
+					lossPct = int(v + 0.5)
+				}
+			}
+		}
+		// Matches both BusyBox ("round-trip min/avg/max = 4.1/5.2/6.3 ms")
+		// and iputils ("rtt min/avg/max/mdev = 4.1/5.2/6.3/0.4 ms")
+		if strings.Contains(l, "min/avg/max") {
+			if eq := strings.IndexByte(l, '='); eq >= 0 {
+				valPart := strings.Fields(strings.TrimSpace(l[eq+1:]))
+				if len(valPart) > 0 {
+					nums := strings.Split(valPart[0], "/")
+					if len(nums) >= 3 {
+						mn, e1 := strconv.ParseFloat(nums[0], 64)
+						av, e2 := strconv.ParseFloat(nums[1], 64)
+						mx, e3 := strconv.ParseFloat(nums[2], 64)
+						if e1 == nil && e2 == nil && e3 == nil {
+							avgMs = av
+							if len(nums) >= 4 {
+								if mdev, err := strconv.ParseFloat(nums[3], 64); err == nil {
+									jitterMs = mdev
+								} else {
+									jitterMs = mx - mn
+								}
+							} else {
+								jitterMs = mx - mn
+							}
+							ok = true
+						}
+					}
+				}
+			}
+		}
+	}
+	if lossPct < 0 && ok {
+		lossPct = 0
+	}
+	return avgMs, lossPct, jitterMs, ok
+}
+
 func netdiagHandler(w http.ResponseWriter, r *http.Request) {
 	gw := ""
 	f := strings.Fields(runOut("ip route show default"))
@@ -292,36 +339,54 @@ func netdiagHandler(w http.ResponseWriter, r *http.Request) {
 			gw = f[i+1]
 		}
 	}
-	out := runOut("ping -c2 -W1 1.1.1.1 2>/dev/null | awk -F'/' 'END{print $5}'")
-	lat := strings.TrimSpace(out)
+	out, _ := run(5*time.Second, "ping", "-c", "3", "-W", "1", "1.1.1.1")
+	avgMs, lossPct, jitterMs, ok := parsePingStats(out)
 	metrics := map[string]any{}
 	health := "terrible"
-	if lat != "" {
-		if v, err := strconv.ParseFloat(lat, 64); err == nil {
-			metrics["latency_ms"] = int(v + 0.5)
-			switch {
-			case v < 40:
-				health = "best"
-			case v < 120:
-				health = "good"
-			default:
-				health = "poor"
-			}
+	if !ok {
+		// Fallback: measure real TCP handshake RTT to 1.1.1.1:53 if ICMP is filtered
+		t0 := time.Now()
+		if conn, err := net.DialTimeout("tcp", "1.1.1.1:53", 2*time.Second); err == nil {
+			conn.Close()
+			avgMs = float64(time.Since(t0).Microseconds()) / 1000.0
+			lossPct = 0
+			jitterMs = 0
+			ok = true
+		}
+	}
+	if ok {
+		metrics["latency_ms"] = roundTo(avgMs, 1)
+		metrics["loss_pct"] = lossPct
+		metrics["jitter_ms"] = roundTo(jitterMs, 1)
+		switch {
+		case lossPct >= 30:
+			health = "terrible"
+		case avgMs < 40 && lossPct == 0:
+			health = "best"
+		case avgMs < 120 && lossPct < 10:
+			health = "good"
+		default:
+			health = "poor"
 		}
 	}
 	dns := []string{}
 	for _, l := range strings.Split(readFile("/etc/resolv.conf"), "\n") {
 		if strings.HasPrefix(l, "nameserver ") {
-			dns = append(dns, strings.TrimSpace(strings.TrimPrefix(l, "nameserver ")))
+			val := strings.Fields(strings.TrimPrefix(l, "nameserver "))
+			if len(val) > 0 {
+				dns = append(dns, val[0])
+			}
 		}
 	}
+	qualLabel := map[string]string{"best": "Excelente", "good": "Bom", "poor": "Regular", "terrible": "Offline / Ruim"}[health]
 	writeJSON(w, 200, map[string]any{
-		"health":      health,
-		"metrics":     metrics,
-		"gateway":     gw,
-		"target":      "1.1.1.1",
-		"dns_servers": dns,
-		"updated":     time.Now().UTC().Format(time.RFC3339),
+		"health":        health,
+		"quality_label": qualLabel,
+		"metrics":       metrics,
+		"gateway":       gw,
+		"target":        "1.1.1.1",
+		"dns_servers":   dns,
+		"updated":       time.Now().UTC().Format(time.RFC3339),
 	})
 }
 

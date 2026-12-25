@@ -100,12 +100,15 @@ def stage(overlay: Path, daemon: Path, version: str) -> None:
         compile(src.read_bytes(), str(src), "exec")
         install_file(src, overlay / "usr/local/sbin" / name, 0o755)
 
-    # Serve ONE unified panel directly from /www (no duplicate /usr/share/2pny drift)
-    for src in sorted((ROOT / "panel").iterdir()):
+    # Stage compiled modern Preact + TypeScript + Vite SPA into /www/
+    spa_dist = ROOT / "web-ui/dist"
+    assert (spa_dist / "index.html").is_file(), "web-ui/dist/index.html missing — run 'cd web-ui && npm run build' first"
+    for src in sorted(spa_dist.rglob("*")):
         if src.is_file():
-            install_file(src, overlay / "www" / src.name, 0o644)
+            rel = src.relative_to(spa_dist)
+            install_file(src, overlay / "www" / rel, 0o644)
 
-    # Copy fixed wizard.html from v2-universal overlay on top
+    # Copy fixed first-boot wizard.html on top
     wiz = ROOT / "buildroot/v2-universal/rootfs-overlay/www/wizard.html"
     install_file(wiz, overlay / "www/wizard.html", 0o644)
 

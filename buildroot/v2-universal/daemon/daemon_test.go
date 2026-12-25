@@ -337,12 +337,12 @@ func TestRootRedirectsToProtocolsUntilRadioConfigured(t *testing.T) {
 		t.Fatalf("expected /wizard before Wi-Fi/setup, got %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 2. After Wi-Fi connected (even without setup-complete), NO protocol yet -> /hotspot.html (NEVER Ao Vivo!)
+	// 2. After Wi-Fi connected (even without setup-complete), NO protocol yet -> /protocols (NEVER Ao Vivo!)
 	setWifi("connected", "ok", map[string]any{"ssid": "PU2PNY_800MB", "ip": "192.168.68.109"})
 	rec2 := httptest.NewRecorder()
 	mux.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec2.Code != http.StatusFound || rec2.Header().Get("Location") != "/hotspot.html" {
-		t.Fatalf("expected /hotspot.html after Wi-Fi connected without protocol, got %d %s", rec2.Code, rec2.Header().Get("Location"))
+	if rec2.Code != http.StatusFound || rec2.Header().Get("Location") != "/protocols" {
+		t.Fatalf("expected /protocols after Wi-Fi connected without protocol, got %d %s", rec2.Code, rec2.Header().Get("Location"))
 	}
 
 	// 3. After configuring identity + protocol via MHz string -> / serves Ao Vivo (200 OK)
@@ -422,4 +422,29 @@ func TestServerCatalogAllProtocolsAndDStarZeroPort(t *testing.T) {
 		t.Fatalf("unexpected /api/rf/ber-calibration POST: %d %s", bw.Code, bw.Body.String())
 	}
 }
+
+func TestBusyBoxPingParserAndExpertTerminal(t *testing.T) {
+	setupTestEnv(t)
+	busyboxOut := `PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: seq=0 ttl=58 time=5.123 ms
+64 bytes from 1.1.1.1: seq=1 ttl=58 time=6.456 ms
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 2 packets received, 0% packet loss
+round-trip min/avg/max = 5.123/5.789/6.456 ms`
+	avg, loss, jit, ok := parsePingStats(busyboxOut)
+	if !ok || loss != 0 || avg < 5.7 || avg > 5.8 || jit < 1.3 {
+		t.Fatalf("BusyBox ping parse failed: avg=%v loss=%d jit=%v ok=%v", avg, loss, jit, ok)
+	}
+
+	mux := buildMux()
+	req := httptest.NewRequest(http.MethodPost, "/api/expert/terminal", strings.NewReader(`{"command":"echo PU2PNY_TERM_OK","cwd":"/tmp"}`))
+	req.Host = "pu2pny.local"
+	req.Header.Set("Origin", "http://pu2pny.local")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "PU2PNY_TERM_OK") {
+		t.Fatalf("expert terminal failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 

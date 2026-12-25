@@ -49,7 +49,23 @@ func aprsHandler(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "settings": settings, "status": status})
+		c := loadConfig()
+		mapCall := nonEmpty(fmt.Sprint(settings["callsign"]), c.Callsign)
+		if mapCall == "<nil>" || mapCall == "" {
+			mapCall = "PU2PNY"
+		}
+		ssidStr := strings.TrimSpace(fmt.Sprint(settings["ssid"]))
+		fullCall := mapCall
+		if ssidStr != "" && ssidStr != "0" && ssidStr != "<nil>" && !strings.Contains(mapCall, "-") {
+			fullCall = mapCall + "-" + ssidStr
+		}
+		writeJSON(w, 200, map[string]any{
+			"ok":          true,
+			"settings":    settings,
+			"status":      status,
+			"map_call":    fullCall,
+			"aprs_fi_url": "https://aprs.fi/#!call=" + fullCall,
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -141,15 +157,15 @@ type DirectGroup struct {
 }
 
 type DirectStore struct {
-	State          string        `json:"state"` // idle, calling, active
-	ActivePeer     string        `json:"active_peer,omitempty"`
-	ActiveGroup    string        `json:"active_group,omitempty"`
-	SavedProtocol  string        `json:"saved_protocol,omitempty"`
-	SavedServer    string        `json:"saved_server,omitempty"`
-	AutoAccept     bool          `json:"auto_accept"`
-	Peers          []string      `json:"peers"`
-	Groups         []DirectGroup `json:"groups"`
-	Updated        string        `json:"updated,omitempty"`
+	State         string        `json:"state"` // idle, calling, active
+	ActivePeer    string        `json:"active_peer,omitempty"`
+	ActiveGroup   string        `json:"active_group,omitempty"`
+	SavedProtocol string        `json:"saved_protocol,omitempty"`
+	SavedServer   string        `json:"saved_server,omitempty"`
+	AutoAccept    bool          `json:"auto_accept"`
+	Peers         []string      `json:"peers"`
+	Groups        []DirectGroup `json:"groups"`
+	Updated       string        `json:"updated,omitempty"`
 }
 
 var directMu sync.Mutex
@@ -185,16 +201,78 @@ func directHandler(w http.ResponseWriter, r *http.Request) {
 	if ip4 := activePrimaryIPv4(); ip4 != nil {
 		ip = ip4.String()
 	}
+	c := loadConfig()
+
+	// Build real-time active speaker + connected peers list from live MQTT & Direct session state
+	var activeSpeaker map[string]any
+	snap := liveSnapshot()
+	if act, ok := snap["active"].(LiveEvent); ok && act.Callsign != "" {
+		activeSpeaker = map[string]any{
+			"callsign":   act.Callsign,
+			"name":       act.Name,
+			"photo_url":  act.PhotoURL,
+			"direction":  act.Direction,
+			"mode":       act.Mode,
+			"target":     act.Target,
+			"started_at": act.Timestamp,
+		}
+	}
+	connected := []map[string]any{}
+	seenPeer := map[string]bool{}
+	addPeer := func(cs, role, status string) {
+		cs = strings.ToUpper(strings.TrimSpace(cs))
+		if cs == "" || seenPeer[cs] {
+			return
+		}
+		seenPeer[cs] = true
+		talking := activeSpeaker != nil && strings.EqualFold(fmt.Sprint(activeSpeaker["callsign"]), cs)
+		if talking {
+			status = "talking"
+		}
+		row := map[string]any{"callsign": cs, "role": role, "status": status, "talking": talking}
+		if prof := getCachedOperator(cs); prof != nil {
+			row["name"] = prof.Name
+			row["photo_url"] = prof.PhotoURL
+			row["city"] = prof.City
+			row["country_code"] = prof.CountryCode
+		}
+		connected = append(connected, row)
+	}
+	if c.Callsign != "" {
+		addPeer(c.Callsign, "local", "online")
+	}
+	if d.ActivePeer != "" {
+		st := "connected"
+		if d.State == "calling" {
+			st = "calling"
+		}
+		addPeer(d.ActivePeer, "peer", st)
+	}
+	if d.ActiveGroup != "" {
+		for _, g := range d.Groups {
+			if strings.EqualFold(g.Name, d.ActiveGroup) {
+				for _, m := range g.Members {
+					addPeer(m, "group", "connected")
+				}
+			}
+		}
+	}
+	for _, p := range d.Peers {
+		addPeer(p, "peer", "ready")
+	}
+
 	writeJSON(w, 200, map[string]any{
-		"ok":           true,
-		"state":        d.State,
-		"active_peer":  d.ActivePeer,
-		"active_group": d.ActiveGroup,
-		"auto_accept":  d.AutoAccept,
-		"peers":        d.Peers,
-		"groups":       d.Groups,
-		"local_ip":     ip,
-		"cgnat_note":   "Conexão direta funciona em LAN, IPv6 ou porta UDP acessível; atrás de CGNAT sem encaminhamento, o caminho direto pode ser bloqueado.",
+		"ok":              true,
+		"state":           d.State,
+		"active_peer":     d.ActivePeer,
+		"active_group":    d.ActiveGroup,
+		"active_speaker":  activeSpeaker,
+		"connected_peers": connected,
+		"auto_accept":     d.AutoAccept,
+		"peers":           d.Peers,
+		"groups":          d.Groups,
+		"local_ip":        ip,
+		"cgnat_note":      "Conexão direta funciona em LAN, IPv6 ou porta UDP acessível; atrás de CGNAT sem encaminhamento, o caminho direto pode ser bloqueado.",
 	})
 }
 

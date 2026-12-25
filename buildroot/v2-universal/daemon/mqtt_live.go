@@ -20,11 +20,19 @@ type LiveEvent struct {
 	Mode        string  `json:"mode"`
 	Direction   string  `json:"direction"` // RF or Network
 	Callsign    string  `json:"callsign"`
+	DMRID       string  `json:"dmr_id,omitempty"`
+	Name        string  `json:"name,omitempty"`
+	City        string  `json:"city,omitempty"`
+	StateRegion string  `json:"state_region,omitempty"`
+	Country     string  `json:"country,omitempty"`
+	CountryCode string  `json:"country_code,omitempty"`
+	PhotoURL    string  `json:"photo_url,omitempty"`
 	Target      string  `json:"target"`
 	Slot        int     `json:"slot,omitempty"`
 	TalkerAlias string  `json:"talker_alias,omitempty"`
 	BER         float64 `json:"ber,omitempty"`
 	RSSI        int     `json:"rssi,omitempty"`
+	Loss        float64 `json:"loss,omitempty"`
 	Duration    float64 `json:"duration,omitempty"`
 	State       string  `json:"state"` // active or ended
 }
@@ -34,7 +42,43 @@ var (
 	liveActive  *LiveEvent
 	liveHistory []LiveEvent
 	liveMaxHist = 200
+	sseMu       sync.Mutex
+	sseClients  = map[chan []byte]struct{}{}
 )
+
+func enrichLiveEvent(ev *LiveEvent) {
+	if ev == nil || ev.Callsign == "" {
+		return
+	}
+	if prof := getCachedOperator(ev.Callsign); prof != nil {
+		if prof.Name != "" {
+			ev.Name = prof.Name
+		}
+		if prof.ID != "" && ev.DMRID == "" {
+			ev.DMRID = prof.ID
+		}
+		ev.City = prof.City
+		ev.StateRegion = prof.State
+		ev.Country = prof.Country
+		ev.CountryCode = prof.CountryCode
+		ev.PhotoURL = prof.PhotoURL
+	}
+}
+
+func broadcastLiveSSE() {
+	b, err := json.Marshal(liveSnapshot())
+	if err != nil {
+		return
+	}
+	sseMu.Lock()
+	for ch := range sseClients {
+		select {
+		case ch <- b:
+		default:
+		}
+	}
+	sseMu.Unlock()
+}
 
 func recordMQTTMessage(topic string, payload []byte) {
 	var m map[string]any
@@ -63,6 +107,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 
 	action := strings.ToLower(strField(m, "action", "state", "event"))
 	call := strings.ToUpper(strField(m, "source_info", "source_cs", "callsign", "src", "source"))
+	dmrID := strField(m, "source_id", "dmr_id")
 	target := strField(m, "destination_info", "destination_id", "dst", "target", "talkgroup")
 	dir := strField(m, "source", "direction")
 	if strings.EqualFold(dir, "rf") {
@@ -74,6 +119,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	slot := int(numField(m, "slot"))
 	ber := numField(m, "ber")
 	rssi := int(numField(m, "rssi"))
+	loss := numField(m, "loss")
 	dur := numField(m, "duration")
 
 	if call == "" && action == "" {
@@ -81,27 +127,29 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 
 	liveMu.Lock()
-	defer liveMu.Unlock()
+	changed := false
 
 	if action == "start" || action == "late_entry" || action == "active" {
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, Target: target, Slot: slot,
-			TalkerAlias: ta, BER: ber, RSSI: rssi, State: "active",
+			Callsign: call, DMRID: dmrID, Target: target, Slot: slot,
+			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, State: "active",
 		}
+		enrichLiveEvent(&ev)
 		liveActive = &ev
-		return
-	}
-
-	if action == "end" || action == "lost" || action == "watchdog" {
+		changed = true
+	} else if action == "end" || action == "lost" || action == "watchdog" {
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, Target: target, Slot: slot,
-			TalkerAlias: ta, BER: ber, RSSI: rssi, Duration: dur, State: "ended",
+			Callsign: call, DMRID: dmrID, Target: target, Slot: slot,
+			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, Duration: dur, State: "ended",
 		}
 		if liveActive != nil {
 			if ev.Callsign == "" {
 				ev.Callsign = liveActive.Callsign
+			}
+			if ev.DMRID == "" {
+				ev.DMRID = liveActive.DMRID
 			}
 			if ev.Target == "" {
 				ev.Target = liveActive.Target
@@ -110,6 +158,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 				ev.TalkerAlias = liveActive.TalkerAlias
 			}
 		}
+		enrichLiveEvent(&ev)
 		liveActive = nil
 		if ev.Callsign != "" {
 			liveHistory = append([]LiveEvent{ev}, liveHistory...)
@@ -117,6 +166,11 @@ func recordMQTTMessage(topic string, payload []byte) {
 				liveHistory = liveHistory[:liveMaxHist]
 			}
 		}
+		changed = true
+	}
+	liveMu.Unlock()
+	if changed {
+		broadcastLiveSSE()
 	}
 }
 
@@ -158,10 +212,15 @@ func liveSnapshot() map[string]any {
 	var activeCopy any
 	if liveActive != nil {
 		cp := *liveActive
+		enrichLiveEvent(&cp)
 		activeCopy = cp
 	}
 	hist := make([]LiveEvent, len(liveHistory))
-	copy(hist, liveHistory)
+	for i := range liveHistory {
+		cp := liveHistory[i]
+		enrichLiveEvent(&cp)
+		hist[i] = cp
+	}
 	return map[string]any{
 		"active":  activeCopy,
 		"history": hist,
@@ -170,6 +229,49 @@ func liveSnapshot() map[string]any {
 
 func liveHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, liveSnapshot())
+}
+
+func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		liveHandler(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "keep-alive")
+	ch := make(chan []byte, 8)
+	sseMu.Lock()
+	sseClients[ch] = struct{}{}
+	sseMu.Unlock()
+	defer func() {
+		sseMu.Lock()
+		delete(sseClients, ch)
+		sseMu.Unlock()
+	}()
+
+	if initData, err := json.Marshal(liveSnapshot()); err == nil {
+		_, _ = w.Write([]byte("event: live\ndata: "))
+		_, _ = w.Write(initData)
+		_, _ = w.Write([]byte("\n\n"))
+		flusher.Flush()
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-ch:
+			_, _ = w.Write([]byte("event: live\ndata: "))
+			_, _ = w.Write(msg)
+			_, _ = w.Write([]byte("\n\n"))
+			flusher.Flush()
+		case <-ticker.C:
+			_, _ = w.Write([]byte(": ping\n\n"))
+			flusher.Flush()
+		}
+	}
 }
 
 func historySummaryHandler(w http.ResponseWriter, r *http.Request) {

@@ -4,3 +4,5 @@ __pycache__/
 /output/
 *.img
 *.img.xz
+web-ui/node_modules/
+web-ui/dist/

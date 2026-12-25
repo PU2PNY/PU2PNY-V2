@@ -7,6 +7,7 @@ on:
     paths:
       - 'buildroot/v2-universal/daemon/**'
       - 'buildroot/v2-universal/rootfs-overlay/**'
+      - 'web-ui/**'
       - 'panel/**'
       - 'src/2pny-aprs-0.3.28.py'
       - 'src/2pny-config-tool-0.3.0.py'
@@ -18,7 +19,7 @@ on:
       notes:
         description: "Notas desta atualização OTA"
         required: false
-        default: "Atualização OTA PU2PNY-V2 Universal (OLED/LED/Nextion + painel)."
+        default: "Atualização OTA PU2PNY-V2 Universal (Console RF Preact + Terminal + Mapa APRS.fi + Fotos QRZ)."
 permissions:
   contents: write
 concurrency:
@@ -35,6 +36,13 @@ jobs:
         with:
           go-version: '1.24.9'
           cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Preact + TypeScript SPA
+        run: |
+          set -euo pipefail
+          (cd web-ui && npm ci --no-audit --no-fund && npm run build)
       - name: Run Go & Python tests
         run: |
           set -euo pipefail

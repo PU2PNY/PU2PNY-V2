@@ -124,7 +124,7 @@ p{color:var(--muted);margin:0 0 16px}
     <p id="reconnectText" style="color:var(--text)"></p>
     <p class="hint" id="reconnectHint"></p>
     <div class="actions hidden" id="reconnectActions">
-      <a class="btn primary" id="reconnectOpenBtn" href="http://pu2pny.local/hotspot.html">Abrir configuração de Protocolos</a>
+      <a class="btn primary" id="reconnectOpenBtn" href="http://pu2pny.local/protocols">Abrir configuração de Protocolos</a>
       <button class="btn" id="reconnectCloseBtn" type="button">Fechar aviso</button>
     </div>
   </div>
@@ -376,7 +376,7 @@ p{color:var(--muted);margin:0 0 16px}
   async function goToProtocols(targetBase){
     clearAutoAdvance();
     try{await api("/api/setup/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({complete:true})})}catch(_){}
-    var dest=(targetBase?targetBase.replace(/\/$/,""):"")+"/hotspot.html?setup=1";
+    var dest=(targetBase?targetBase.replace(/\/$/,""):"")+"/protocols?setup=1";
     location.replace(dest);
   }
 
@@ -498,14 +498,14 @@ p{color:var(--muted);margin:0 0 16px}
           if(ip&&reconnectCandidates.indexOf("http://"+ip)<0)reconnectCandidates.push("http://"+ip);
           bar.style.animation="none";bar.style.transform="none";bar.style.width="100%";bar.style.background="var(--green)";
           txt.innerHTML="<b>"+esc(t("reconnectDone"))+"</b>"+(ip?"<br>"+esc(t("wifiIPLabel"))+": <b>"+esc(ip)+"</b>":"");
-          hint.textContent="http://pu2pny.local/hotspot.html";
+          hint.textContent="http://pu2pny.local/protocols";
           try{await api("/api/setup/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({complete:true})})}catch(_){}
           for(var k=0;k<40;k++){
             var base=await findReconnectedBase();
-            if(base){location.replace(base+"/hotspot.html?setup=1");return}
+            if(base){location.replace(base+"/protocols?setup=1");return}
             await new Promise(function(r){setTimeout(r,500)});
           }
-          location.replace((ip?"http://"+ip:"http://pu2pny.local")+"/hotspot.html?setup=1");
+          location.replace((ip?"http://"+ip:"http://pu2pny.local")+"/protocols?setup=1");
           return;
         }
         if(st.state==="failed"||st.state==="error"||st.state==="recovery_ap"){
@@ -526,7 +526,7 @@ p{color:var(--muted);margin:0 0 16px}
         if(found){
           bar.style.animation="none";bar.style.transform="none";bar.style.width="100%";bar.style.background="var(--green)";
           txt.innerHTML="<b>"+esc(t("reconnectDone"))+"</b>";
-          location.replace(found+"/hotspot.html?setup=1");
+          location.replace(found+"/protocols?setup=1");
           return;
         }
       }
@@ -573,7 +573,7 @@ p{color:var(--muted);margin:0 0 16px}
     try{
       await api("/api/setup/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({complete:true})});
       op.done(t("openingProtocols"),700);
-      setTimeout(function(){location.replace("/hotspot.html?setup=1")},450);
+      setTimeout(function(){location.replace("/protocols?setup=1")},450);
     }catch(e){
       $("finishButton").disabled=false;
       op.error(e.message||t("genericError"));

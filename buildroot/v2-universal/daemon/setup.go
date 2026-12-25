@@ -140,28 +140,33 @@ func healthzHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"ok":true,"service":"pu2pnyd"}`))
 }
 
-var pageAliases = map[string]string{
-	"/dashboard": "index.html",
-	"/live":      "index.html",
-	"/internet":  "internet.html",
-	"/hotspot":   "hotspot.html",
-	"/protocols": "hotspot.html",
-	"/direct":    "direct.html",
-	"/aprs":      "aprs.html",
-	"/history":   "history.html",
-	"/display":   "display.html",
-	"/system":    "system.html",
-	"/expert":    "expert.html",
+var spaRoutes = map[string]bool{
+	"/dashboard":     true,
+	"/live":          true,
+	"/internet":      true,
+	"/internet.html": true,
+	"/hotspot":       true,
+	"/hotspot.html":  true,
+	"/protocols":     true,
+	"/direct":        true,
+	"/direct.html":   true,
+	"/aprs":          true,
+	"/aprs.html":     true,
+	"/history":       true,
+	"/history.html":  true,
+	"/display":       true,
+	"/display.html":  true,
+	"/system":        true,
+	"/system.html":   true,
+	"/expert":        true,
+	"/expert.html":   true,
 }
 
 func rootOrStaticHandler() http.Handler {
 	files := http.FileServer(http.Dir(wwwDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			// 1. If initial setup not completed yet:
-			//    - If Wi-Fi STA is already connected (e.g. user reconnected after AP handoff),
-			//      go straight to Protocolos (/hotspot.html) unless protocol is already configured!
-			//    - Otherwise open the initial setup wizard (/wizard).
+		p := r.URL.Path
+		if p == "/" {
 			st := getWifi()
 			wifiUp := st["state"] == "connected"
 			if !wifiUp {
@@ -172,17 +177,18 @@ func rootOrStaticHandler() http.Handler {
 				http.Redirect(w, r, "/wizard", http.StatusFound)
 				return
 			}
-			// 2. NEVER dump an unconfigured hotspot onto Ao Vivo (index.html)!
-			//    Until Callsign + Protocol + Frequency are configured, land on Protocolos!
 			if !hasConfiguredProtocol() {
-				http.Redirect(w, r, "/hotspot.html", http.StatusFound)
+				http.Redirect(w, r, "/protocols", http.StatusFound)
 				return
 			}
 		}
-		if target, ok := pageAliases[r.URL.Path]; ok {
+		if spaRoutes[p] {
 			w.Header().Set("Cache-Control", "no-store")
-			http.ServeFile(w, r, filepath.Join(wwwDir, target))
+			http.ServeFile(w, r, filepath.Join(wwwDir, "index.html"))
 			return
+		}
+		if strings.HasPrefix(p, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		files.ServeHTTP(w, r)
 	})

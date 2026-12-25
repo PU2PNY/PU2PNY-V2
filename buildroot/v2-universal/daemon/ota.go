@@ -138,7 +138,9 @@ func httpGetProgress(ctx context.Context, url string, limit int64, onProg func(f
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	req.Header.Set("User-Agent", "PU2PNY-V2/universal")
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -174,21 +176,21 @@ func httpGetProgress(ctx context.Context, url string, limit int64, onProg func(f
 
 func fetchManifestCached(ctx context.Context, force bool) (*otaManifest, error) {
 	otaMu.Lock()
-	if !force && time.Since(otaCacheAt) < otaCacheTTL && (otaCacheM != nil || otaCacheErr != "") {
-		m, e := otaCacheM, otaCacheErr
+	if !force && time.Since(otaCacheAt) < otaCacheTTL && otaCacheM != nil {
+		m := otaCacheM
 		otaMu.Unlock()
-		if e != "" {
-			return nil, fmt.Errorf("%s", e)
-		}
 		return m, nil
 	}
 	otaMu.Unlock()
 
+	// Raspberry Pi has no battery RTC; sync clock via NTP before TLS verification if year < 2025
+	if time.Now().Year() < 2025 && defaultIface() != "" {
+		_, _ = run(8*time.Second, "ntpd", "-nq", "-p", "216.239.35.0", "-p", "162.159.200.1")
+	}
+
 	b, err := httpGetProgress(ctx, otaManifestURL, 1<<20, nil)
 	if err != nil {
-		otaMu.Lock()
-		otaCacheM, otaCacheErr, otaCacheAt = nil, err.Error(), time.Now()
-		otaMu.Unlock()
+		// NEVER cache transient errors so user can retry immediately once network/NTP settles
 		return nil, err
 	}
 	var m otaManifest

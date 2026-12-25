@@ -29,6 +29,15 @@ jobs:
         with:
           go-version: '1.24.9'
           cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Preact + TypeScript + Vite web console
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd web-ui && npm ci --no-audit --no-fund && npm run build)
 
       - name: Run Go & Python unit test gates (all fixed bugs verified in SW)
         shell: bash

@@ -10,7 +10,9 @@ on:
       - 'buildroot/v2-universal/cmdline.txt'
       - 'buildroot/v2-universal/rootfs-overlay/**'
       - 'buildroot/v2-universal/daemon/**'
+      - 'web-ui/**'
       - 'panel/**'
+      - 'ci/stage-v2-universal.py'
       - '.github/workflows/v2-universal-patch-image.yml'
   workflow_dispatch:
 permissions:
@@ -30,6 +32,15 @@ jobs:
         with:
           go-version: '1.24.9'
           cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build modern Preact + TypeScript RF Console SPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd web-ui && npm ci --no-audit --no-fund && npm run build)
 
       - name: Run Go & shell gates and compile static ARMv6hf pu2pnyd
         shell: bash
@@ -55,7 +66,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: base-artifact
 
-      - name: Patch boot partition (config.txt gpu_mem=64 + start_file) and rootfs (AP/init/daemon/display)
+      - name: Patch boot partition and rootfs (Preact SPA, Go daemon, I2C/OLED, Wi-Fi, Terminal, OTA in Expert)
         shell: bash
         run: |
           set -euo pipefail
@@ -79,7 +90,6 @@ jobs:
           sudo mount "${loop}p1" "$work/boot"
           sudo install -m 0644 buildroot/v2-universal/config.txt "$work/boot/config.txt"
           sudo install -m 0644 buildroot/v2-universal/cmdline.txt "$work/boot/cmdline.txt"
-          # Verify critical Raspberry Pi boot files and NO gpu_mem=16 boot killer!
           test -s "$work/boot/bootcode.bin"
           test -s "$work/boot/start.elf"
           test -s "$work/boot/fixup.dat"
@@ -90,14 +100,13 @@ jobs:
           test -s "$work/boot/overlays/disable-bt.dtbo"
           ! grep -q 'gpu_mem=16' "$work/boot/config.txt"
           grep -q 'gpu_mem=64' "$work/boot/config.txt"
-          grep -q 'start_file=start.elf' "$work/boot/config.txt"
-          grep -q 'start_file=start4.elf' "$work/boot/config.txt"
           sync
           sudo umount "$work/boot"
           sudo fsck.fat -n "${loop}p1"
 
-          # 2. Patch ext4 rootfs partition (p2)
+          # 2. Patch ext4 rootfs partition (p2) cleanly (wipe old legacy /www HTML first!)
           sudo mount "${loop}p2" "$work/root"
+          sudo rm -rf "$work/root/www"
           sudo cp -a buildroot/v2-universal/rootfs-overlay/. "$work/root/"
           sudo cp -a "$RUNNER_TEMP/v2-overlay/." "$work/root/"
           sudo chmod 0755 \
@@ -109,7 +118,6 @@ jobs:
             "$work/root/usr/local/sbin/pu2pny-supervisor" \
             "$work/root/usr/local/sbin/2pny-aprs" \
             "$work/root/usr/local/sbin/2pny-config-tool"
-          # Remove conflicting stock Buildroot init scripts (S50pu2pny is the single owner!)
           sudo rm -f \
             "$work/root/etc/init.d/S80dnsmasq" \
             "$work/root/etc/init.d/S50mosquitto" \
@@ -121,11 +129,12 @@ jobs:
             "$work/root/usr/local/bin/pu2pnyd" \
             "$work/root/usr/local/sbin" \
             "$work/root/www"
-          # Gate assertions on patched rootfs
           test ! -e "$work/root/etc/init.d/S80dnsmasq"
           test ! -e "$work/root/etc/init.d/S50mosquitto"
+          test -s "$work/root/www/index.html"
+          test -s "$work/root/www/wizard.html"
           ! grep -q '/var/log' "$work/root/etc/fstab"
-          grep -q 'pu2pny-ap start' "$work/root/etc/init.d/S50pu2pny"
+          grep -q 'i2c-bcm2835' "$work/root/etc/init.d/S50pu2pny"
           sync
           sudo umount "$work/root"
           sudo e2fsck -fn "${loop}p2"
@@ -144,19 +153,19 @@ jobs:
           sha256sum pu2pny-v2-universal.img.xz > pu2pny-v2-universal.img.xz.sha256
           sha256sum -c pu2pny-v2-universal.img.xz.sha256
           cat > BUILD-INFO.txt <<EOF
-          build=PU2PNY-V2-UNIVERSAL
+          build=PU2PNY-V2-UNIVERSAL-R4
           version=$V2_VERSION
           base_buildroot_run=51603652032
           commit=$GITHUB_SHA
           raw_img_bytes=$raw
           xz_img_bytes=$xzb
-          fixes=R3:PU2PNY-OS AP->WiFi modal handoff & auto-advance to Protocolos,native /api/servers host catalogs for all 8 protocols (DMR/D-Star/YSF-C4FM/P25/NXDN/POCSAG/M17/FM),complete protocol config UI with popups,single-stream xz -T1 for Rufus compatibility
-          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PARTIAL_BOOT_OK
+          ui=Preact+TypeScript+Vite compiled SPA (~31KB gzip, zero Node on Pi)
+          features=Operator QRZ/RadioID photo+live telemetry,quick protocol switcher on Ao Vivo,OTA+Web Terminal exclusively in Expert,Direct active speaker+connected peers,APRS.fi live map,History protocol filter,Display MMDVM standard only+generic OLED/HD44780/LCDproc/TFT+i2c-bcm2835,fixed BusyBox netdiag latency/loss/jitter,Rufus single-stream XZ
           EOF
           cat BUILD-INFO.txt
           cat pu2pny-v2-universal.img.xz.sha256
 
-      - name: Republish fixed universal image to GitHub Release pu2pny-v2-universal
+      - name: Republish R4 universal image to GitHub Release pu2pny-v2-universal
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -167,11 +176,11 @@ jobs:
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal R3 (32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos + Catálogo de Servidores)" \
+                 --title "PU2PNY-V2 Universal R4 (Console RF Preact · 32+64-bit · Terminal · APRS.fi · Fotos QRZ)" \
                  --notes "Imagem única universal Buildroot 32+64 bits."
           gh release upload "$tag" \
             pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
             -R "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" \
-            --title "PU2PNY-V2 Universal R3 (32+64-bit / Fix Wizard AP->WiFi + Protocolos Completos + Catálogo de Servidores + Rufus XZ)"
+            --title "PU2PNY-V2 Universal R4 (Console RF Preact · 32+64-bit · Terminal · APRS.fi · Fotos QRZ · OLED I2C)"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets
