@@ -447,4 +447,62 @@ round-trip min/avg/max = 5.123/5.789/6.456 ms`
 	}
 }
 
+func TestR6AllProtocolStabilityAndDualOLED(t *testing.T) {
+	tmp := t.TempDir()
+	oldMmdvm, oldData := mmdvmDir, dataDir
+	mmdvmDir = filepath.Join(tmp, "mmdvm")
+	dataDir = filepath.Join(tmp, "data")
+	t.Cleanup(func() { mmdvmDir = oldMmdvm; dataDir = oldData })
+
+	// 1. P25 must NOT collide LocalPort=42020 with [Network] Port
+	c := defaultConfig()
+	c.Callsign, c.DMRID, c.Protocol = "PU2PNY", "7241234", "P25"
+	c.ServerName, c.ServerAddress, c.ServerPort = "10200", "p25.reflector.ampr.org", 41000
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("P25 writeAllRadioConfigs: %v", err)
+	}
+	p25b, _ := os.ReadFile(filepath.Join(mmdvmDir, "P25Gateway.ini"))
+	if !strings.Contains(string(p25b), "LocalPort=42020") || !strings.Contains(string(p25b), "Port=42010") {
+		t.Fatalf("P25 port separation missing:\n%s", string(p25b))
+	}
+
+	// 2. M17 must enable [M17] and [M17 Network] in MMDVM-Host.ini
+	c.Protocol, c.ServerName, c.ServerAddress, c.ServerPort = "M17", "M17-M17", "ref.m17.link", 17000
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("M17 writeAllRadioConfigs: %v", err)
+	}
+	mmdvmB, _ := os.ReadFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"))
+	if !strings.Contains(string(mmdvmB), "[M17]\nEnable=1") || !strings.Contains(string(mmdvmB), "[M17 Network]\nEnable=1") {
+		t.Fatalf("M17 missing from MMDVM-Host.ini:\n%s", string(mmdvmB))
+	}
+
+	// 3. 9-digit DMR ID must NOT double-append ESSID
+	c.Protocol, c.DMRID, c.ESSID = "DMR", "724123401", "01"
+	c.ServerName, c.ServerAddress, c.ServerPort = "BM_7242_Brazil", "7242.master.brandmeister.network", 62031
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("DMR writeAllRadioConfigs: %v", err)
+	}
+	dmrB, _ := os.ReadFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
+	if strings.Contains(string(dmrB), "Id=72412340101") || !strings.Contains(string(dmrB), "Id=724123401\n") {
+		t.Fatalf("9-digit DMR ID double-appended ESSID:\n%s", string(dmrB))
+	}
+
+	// 4. Dual Nextion + OLED I2C via MQTT
+	d := defaultDisplayConfig()
+	d.Type, d.Connection, d.Port, d.Layout, d.DualOLED = "nextion", "modem", "modem", 3, true
+	if err := writeDisplayConfigs(d); err != nil {
+		t.Fatalf("writeDisplayConfigs dual OLED: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mmdvmDir, "enable.display")); err != nil {
+		t.Fatalf("missing enable.display for Nextion")
+	}
+	if _, err := os.Stat(filepath.Join(mmdvmDir, "enable.display-oled")); err != nil {
+		t.Fatalf("missing enable.display-oled for simultaneous OLED")
+	}
+	oledIni, _ := os.ReadFile(filepath.Join(mmdvmDir, "MMDVM-Display-OLED.ini"))
+	if !strings.Contains(string(oledIni), "Display=OLED") || !strings.Contains(string(oledIni), "Name=display-oled") {
+		t.Fatalf("invalid MMDVM-Display-OLED.ini:\n%s", string(oledIni))
+	}
+}
+
 

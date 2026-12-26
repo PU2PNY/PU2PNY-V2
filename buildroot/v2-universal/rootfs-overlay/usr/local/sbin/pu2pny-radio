@@ -34,7 +34,7 @@ start_bg() {
 }
 
 stop_all() {
-	for p in MMDVM-Display NextionDriver-pu2pny DMRGateway YSFGateway DGIdGateway dstargateway P25Gateway NXDNGateway DAPNETGateway M17Gateway APRSGateway FMGateway MMDVM-Host; do
+	for p in MMDVM-Display-OLED MMDVM-Display NextionDriver-pu2pny DMRGateway YSFGateway DGIdGateway dstargateway P25Gateway NXDNGateway DAPNETGateway M17Gateway APRSGateway FMGateway MMDVM-Host; do
 		stop_proc "$p"
 	done
 	pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true
@@ -69,13 +69,17 @@ start_all() {
 	[ -x "$MMDVM_BIN" ] || { echo "pu2pny-radio: MMDVM-Host missing"; return 1; }
 	start_bg MMDVM-Host "$MMDVM_BIN" "$MMDVM_INI" /var/log/mmdvmhost.log
 
-	# Start Display stack (single port owner: NextionDriver PTY if ON7LDS USB/serial, else MMDVM-Display via MQTT/I2C/modem)
+	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
+	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
 	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then
-		start-stop-daemon -S -b -m -p "$PID_DIR/NextionDriver-pu2pny.pid" -x "$NXDRV_BIN" -- -c "$NXDRV_INI" >/var/log/nextiondriver.log 2>&1
+		start-stop-daemon -S -b -m -p "$PID_DIR/NextionDriver-pu2pny.pid" -x "$NXDRV_BIN" -- -d -i -c "$NXDRV_INI" >/var/log/nextiondriver.log 2>&1
 		sleep 0.5 2>/dev/null || true
 	fi
 	if [ -f /etc/mmdvmhost/enable.display ] && [ -x "$DISP_BIN" ] && [ -f "$DISP_INI" ]; then
-		start_bg MMDVM-Display "$DISP_BIN" "$DISP_INI" /var/log/mmdvm-display.log
+		start-stop-daemon -S -b -m -p "$PID_DIR/MMDVM-Display.pid" -x "$DISP_BIN" -- "$DISP_INI" >/var/log/mmdvm-display.log 2>&1
+	fi
+	if [ -f /etc/mmdvmhost/enable.display-oled ] && [ -x "$DISP_BIN" ] && [ -f /etc/mmdvmhost/MMDVM-Display-OLED.ini ]; then
+		start-stop-daemon -S -b -m -p "$PID_DIR/MMDVM-Display-OLED.pid" -x "$DISP_BIN" -- /etc/mmdvmhost/MMDVM-Display-OLED.ini >/var/log/mmdvm-display-oled.log 2>&1
 	fi
 
 	# Start PU2PNY APRS-IS messaging & opt-in position daemon when enabled

@@ -43,6 +43,7 @@ type DisplayConfig struct {
 	LCDprocHost    string `json:"lcdproc_host,omitempty"`    // localhost
 	LCDprocPort    int    `json:"lcdproc_port,omitempty"`    // 13666
 	TFTLayout      int    `json:"tft_layout,omitempty"`      // 0 or 1
+	DualOLED       bool   `json:"dual_oled,omitempty"`       // Run OLED I2C simultaneously with Nextion via MQTT
 }
 
 func displayConfigPath() string { return setupStatePath("display.json") }
@@ -244,6 +245,7 @@ func writeDisplayConfigs(d DisplayConfig) error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(mmdvmDir, "enable.display"))
+	_ = os.Remove(filepath.Join(mmdvmDir, "enable.display-oled"))
 	_ = os.Remove(filepath.Join(mmdvmDir, "enable.nextiondriver"))
 
 	t := strings.ToLower(strings.TrimSpace(d.Type))
@@ -370,6 +372,40 @@ CheckFrequency=0
 			return err
 		}
 		touchFlag("enable.nextiondriver")
+	}
+	if t == "nextion" && d.DualOLED {
+		oledIni := fmt.Sprintf(`[General]
+Display=OLED
+TemperatureInF=0
+Daemon=0
+
+[Log]
+MQTTLevel=1
+DisplayLevel=1
+
+[MQTT]
+Host=127.0.0.1
+Port=1883
+Keepalive=60
+Auth=0
+Name=display-oled
+HostMQTTName=host
+InfoMQTTName=info
+HostConfName=MMDVM-Host
+
+[OLED]
+Type=%d
+Brightness=%d
+Invert=%d
+Scroll=%d
+Rotate=%d
+Cast=0
+LogoScreensaver=%d
+`, d.OLEDType, d.Brightness, boolInt(d.Invert), boolInt(d.Scroll), boolInt(d.Rotate), boolInt(d.LogoSaver))
+		if err := os.WriteFile(filepath.Join(mmdvmDir, "MMDVM-Display-OLED.ini"), []byte(oledIni), 0o644); err != nil {
+			return err
+		}
+		touchFlag("enable.display-oled")
 	}
 	return nil
 }

@@ -104,14 +104,31 @@ jobs:
           sudo umount "$work/boot"
           sudo fsck.fat -n "${loop}p1"
 
-          # 2. Patch ext4 rootfs partition (p2) cleanly (wipe old legacy /www HTML first!)
+          # 2. Patch ext4 rootfs partition (p2) cleanly (wipe old legacy /www HTML first + enforce root:root ownership!)
           sudo mount "${loop}p2" "$work/root"
           sudo rm -rf "$work/root/www"
-          sudo cp -a buildroot/v2-universal/rootfs-overlay/. "$work/root/"
-          sudo cp -a "$RUNNER_TEMP/v2-overlay/." "$work/root/"
+          sudo cp -r --no-preserve=ownership buildroot/v2-universal/rootfs-overlay/. "$work/root/"
+          sudo cp -r --no-preserve=ownership "$RUNNER_TEMP/v2-overlay/." "$work/root/"
+          # Patch MMDVM-Display Nextion timers (bkcmd=0 SEGV fix: clock 400ms->1000ms, wait 500ms->100ms, credits PY3NZ)
+          sudo python3 - "$work/root/usr/local/bin/MMDVM-Display" <<'PYEOF'
+          import hashlib, sys
+          p = sys.argv[1]
+          b = bytearray(open(p, "rb").read())
+          expected_sha = "98d493678a8aba566dc650b426d3fa9cc6271b4fbb757c8d4a69f10b2be2eea8"
+          actual_sha = hashlib.sha256(b).hexdigest()
+          assert actual_sha == expected_sha, f"unexpected MMDVM-Display sha256={actual_sha}"
+          # 0x2b5cc: mov r3, #400 (193ea0e3) -> mov r3, #1000 (fa3fa0e3)
+          # 0x2b63c: mov r3, #500 (7d3fa0e3) -> mov r3, #100  (6430a0e3)
+          for pos, old_hex, new_hex in ((0x2b5cc, "193ea0e3", "fa3fa0e3"), (0x2b63c, "7d3fa0e3", "6430a0e3")):
+              assert b[pos:pos+4] == bytes.fromhex(old_hex), f"unexpected instruction at {hex(pos)}: {b[pos:pos+4].hex()}"
+              b[pos:pos+4] = bytes.fromhex(new_hex)
+          open(p, "wb").write(b)
+          print("MMDVM_DISPLAY_NEXTION_TIMERS_PATCHED_OK")
+          PYEOF
           sudo chmod 0755 \
             "$work/root/etc/init.d/S50pu2pny" \
             "$work/root/usr/local/bin/pu2pnyd" \
+            "$work/root/usr/local/bin/MMDVM-Display" \
             "$work/root/usr/local/sbin/pu2pny-ap" \
             "$work/root/usr/local/sbin/pu2pny-net" \
             "$work/root/usr/local/sbin/pu2pny-radio" \
@@ -122,12 +139,19 @@ jobs:
             "$work/root/etc/init.d/S80dnsmasq" \
             "$work/root/etc/init.d/S50mosquitto" \
             "$work/root/etc/init.d/S50dropbear"
+          sudo chown 0:0 "$work/root" "$work/root/etc" "$work/root/etc/init.d" "$work/root/usr" "$work/root/usr/local" "$work/root/usr/local/bin"
           sudo chown -R 0:0 \
             "$work/root/etc/init.d/S50pu2pny" \
             "$work/root/etc/fstab" \
             "$work/root/etc/pu2pny" \
+            "$work/root/etc/hostapd" \
+            "$work/root/etc/dnsmasq-ap.conf" \
+            "$work/root/etc/mosquitto.conf" \
+            "$work/root/lib/firmware/brcm" \
             "$work/root/usr/local/bin/pu2pnyd" \
+            "$work/root/usr/local/bin/MMDVM-Display" \
             "$work/root/usr/local/sbin" \
+            "$work/root/usr/local/share/pu2pny" \
             "$work/root/www"
           test ! -e "$work/root/etc/init.d/S80dnsmasq"
           test ! -e "$work/root/etc/init.d/S50mosquitto"
@@ -135,6 +159,7 @@ jobs:
           test -s "$work/root/www/wizard.html"
           ! grep -q '/var/log' "$work/root/etc/fstab"
           grep -q 'i2c-bcm2835' "$work/root/etc/init.d/S50pu2pny"
+          grep -q -- '-d -i -c' "$work/root/usr/local/sbin/pu2pny-radio"
           sync
           sudo umount "$work/root"
           sudo e2fsck -fn "${loop}p2"
@@ -142,7 +167,7 @@ jobs:
           sudo losetup -d "$loop"
           trap - EXIT
 
-          IMG_REV="r5"
+          IMG_REV="r6"
           SHORT_SHA="$(git rev-parse --short HEAD)"
           IMG_BASE="pu2pny-v2-universal-${IMG_REV}-${SHORT_SHA}"
           echo "IMG_REV=$IMG_REV" >> "$GITHUB_ENV"
@@ -186,7 +211,7 @@ jobs:
           xz_img_bytes=$xzb
           xz_check=crc32
           ui=Preact+TypeScript+Vite compiled SPA (~32KB gzip, zero Node on Pi)
-          features=Operator QRZ/RadioID photo+live telemetry,quick protocol switcher on Ao Vivo,OTA+Web Terminal exclusively in Expert,Direct active speaker+connected peers,APRS.fi live map,History protocol filter,Display MMDVM standard only+generic OLED/HD44780/LCDproc/TFT+i2c-bcm2835,fixed BusyBox netdiag latency/loss/jitter,Rufus 1MiB-aligned ZIP+CRC32 XZ
+          features=All 8 protocols fast+stable (DMR ESSID guard, YSF+FCS, D-Star live hosts, P25 port 42010 fix, NXDN/M17/POCSAG/FM),NextionDriver -d -i + MMDVM-Display bkcmd=0 zero-SEGV patch (100ms/1000ms) + Dual Nextion+OLED I2C,Operator QRZ/RadioID photo+live telemetry,OTA+Web Terminal in Expert,APRS.fi map,root:root clean ownership,Rufus 1MiB-aligned ZIP+CRC32 XZ
           EOF
           cat BUILD-INFO.txt
           cat "${IMG_BASE}.sha256"

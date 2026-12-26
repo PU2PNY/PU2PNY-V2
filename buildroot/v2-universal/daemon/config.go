@@ -393,6 +393,12 @@ CTCSSFrequency=88.4
 AccessMode=1
 LinkMode=0
 
+[M17]
+Enable=%d
+CAN=0
+SelfOnly=%d
+TXHang=5
+
 [D-Star Network]
 Enable=%d
 LocalAddress=127.0.0.1
@@ -453,6 +459,14 @@ GatewayAddress=127.0.0.1
 GatewayPort=4810
 Debug=0
 
+[M17 Network]
+Enable=%d
+LocalAddress=127.0.0.1
+LocalPort=17011
+GatewayAddress=127.0.0.1
+GatewayPort=17010
+Debug=0
+
 [Lock File]
 Enable=0
 
@@ -473,6 +487,7 @@ Port=7642
 		protoOn(c.Protocol, "NXDN"), ranVal, selfOnly,
 		protoOn(c.Protocol, "POCSAG"), txHz,
 		protoOn(c.Protocol, "FM"), cs,
+		protoOn(c.Protocol, "M17"), selfOnly,
 		protoOn(c.Protocol, "DSTAR"),
 		protoOn(c.Protocol, "DMR"), slot1, slot2,
 		protoOn(c.Protocol, "YSF"),
@@ -480,6 +495,7 @@ Port=7642
 		protoOn(c.Protocol, "NXDN"),
 		protoOn(c.Protocol, "POCSAG"),
 		protoOn(c.Protocol, "FM"),
+		protoOn(c.Protocol, "M17"),
 		duplex,
 	)
 }
@@ -558,9 +574,10 @@ func writeAllRadioConfigs(c Config) error {
 }
 
 func writeDMRGatewayINI(c Config) error {
-	id := c.DMRID
-	if c.ESSID != "" && len(c.ESSID) == 2 && !strings.EqualFold(c.NetworkKind, "XLX") {
-		id = c.DMRID + c.ESSID
+	id := strings.TrimSpace(c.DMRID)
+	// Only append 2-digit ESSID when operator entered a 7-digit base DMR ID (avoid 11-digit login rejection)
+	if len(id) == 7 && len(c.ESSID) == 2 && !strings.EqualFold(c.NetworkKind, "XLX") {
+		id = id + c.ESSID
 	}
 	pw := c.ServerPassword
 	if pw == "" {
@@ -627,6 +644,7 @@ PassAllTG=2
 
 func writeYSFGatewayINI(c Config) error {
 	hostsFile := filepath.Join(hostsDataDir(), "YSFHosts.txt")
+	fcsFile := filepath.Join(hostsDataDir(), "FCSHosts.txt")
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 Id=%s
@@ -660,8 +678,8 @@ Name=ysf-gateway
 
 [Network]
 Startup=%s
-InactivityTimeout=10
-Revert=1
+InactivityTimeout=0
+Revert=0
 Debug=0
 
 [YSF Network]
@@ -677,8 +695,13 @@ YSF2NXDNAddress=127.0.0.1
 YSF2NXDNPort=42014
 YSF2P25Address=127.0.0.1
 YSF2P25Port=42015
+
+[FCS Network]
+Enable=1
+Rooms=%s
+Port=62500
 `, c.Callsign, c.DMRID, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		nonEmpty(c.ServerName, c.ServerAddress), hostsFile)
+		nonEmpty(c.ServerName, c.ServerAddress), hostsFile, fcsFile)
 	return os.WriteFile(filepath.Join(mmdvmDir, "YSFGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -776,9 +799,9 @@ login=%s
 enabled=true
 
 [Paths]
-data=/usr/local/share/dstargateway.d/
+data=%s/
 log=/var/log/dstargateway/
-`, c.Callsign, c.Latitude, c.Longitude, c.Callsign, localMod, c.Callsign, ref, freqMHz, offMHz, c.Callsign)
+`, c.Callsign, c.Latitude, c.Longitude, c.Callsign, localMod, c.Callsign, ref, freqMHz, offMHz, c.Callsign, hostsDataDir())
 	return os.WriteFile(filepath.Join(mmdvmDir, "dstargateway.cfg"), []byte(cfg), 0o644)
 }
 
@@ -806,11 +829,12 @@ Keepalive=60
 Name=p25-gateway
 
 [Network]
-Port=42020
+Port=42010
 HostsFile1=%s
 ReloadTime=60
 Startup=%s
-InactivityTimeout=10
+InactivityTimeout=0
+Revert=0
 Debug=0
 `, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "P25Gateway.ini"), []byte(ini), 0o644)
@@ -845,7 +869,8 @@ Port=14050
 HostsFile1=%s
 ReloadTime=60
 Startup=%s
-InactivityTimeout=10
+InactivityTimeout=0
+Revert=0
 Debug=0
 `, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "NXDNGateway.ini"), []byte(ini), 0o644)
@@ -902,7 +927,7 @@ Port=17000
 HostsFile1=%s
 ReloadTime=60
 Startup=%s
-Revert=1
+Revert=0
 Debug=0
 `, c.Callsign, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "M17Gateway.ini"), []byte(ini), 0o644)

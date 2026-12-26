@@ -174,6 +174,12 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
                   </div>
                 </div>
               </div>
+              <div class="btn-row" style="margin-bottom:12px">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px">
+                  <input type="checkbox" checked={!!cfg.dual_oled} onChange={(e: any) => setCfg({ ...cfg, dual_oled: e.currentTarget.checked })} />
+                  Ativar OLED I2C simultâneo com Nextion (sem conflito de porta)
+                </label>
+              </div>
             </>
           )}
 
