@@ -88,10 +88,25 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
       return;
     }
     if (String(cfg.protocol || '').toUpperCase() === proto) return;
-    const op = startOp(`Ativando ${LABELS[proto]}`, `Aplicando perfil ${LABELS[proto]} (${(prof.rx_hz / 1e6).toFixed(4)} MHz) e reiniciando gateway...`);
+    const srvLabel = [prof.server_name, prof.module].filter(Boolean).join(' ');
+    const op = startOp(
+      `Conectando ao ${LABELS[proto]}`,
+      `Conectando ao protocolo ${LABELS[proto]}${srvLabel ? ` (${srvLabel})` : ''}... Aguardando áudio de conexão no rádio.`
+    );
     try {
       const r = await postJSON('/api/protocol/profiles', { action: 'activate', protocol: proto }, 30000);
-      op.done(r.message || `${LABELS[proto]} ativado.`);
+      op.step(`Iniciando gateway ${LABELS[proto]} e conectando em ${srvLabel || LABELS[proto]}...`, 60);
+      for (let i = 0; i < 15; i++) {
+        await new Promise((res) => setTimeout(res, 1000));
+        const st = await api('/api/protocol/status').catch(() => null);
+        if (st?.connected) {
+          op.done(`Conectado em ${LABELS[proto]}${srvLabel ? ` · ${srvLabel}` : ''}!`, 900);
+          onRefreshDash();
+          loadProfiles();
+          return;
+        }
+      }
+      op.done(r.message || `${LABELS[proto]} ativado.`, 1200);
       onRefreshDash();
       loadProfiles();
     } catch (e: any) {
@@ -211,19 +226,44 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </span>
           </div>
           <div class="kv-list">
-            <div class="kv"><span>Servidor / Rede</span><b class="mono">{cfg.server_name || '—'}</b></div>
-            <div class="kv"><span>Rede / Modo</span><b>{cfg.network_kind || '—'} · {cfg.public === false ? 'Privado' : 'Público'}</b></div>
+            <div class="kv">
+              <span>Servidor / Módulo</span>
+              <b class="mono">
+                {dash?.network_runtime?.linked_to || cfg.server_name || '—'}
+                {cfg.module && (activeProto === 'DSTAR' || activeProto === 'M17' || cfg.network_kind === 'XLX') ? ` · Mod ${cfg.module}` : ''}
+              </b>
+            </div>
+            <div class="kv">
+              <span>Rede / Acesso</span>
+              <b>
+                {cfg.network_kind || activeProto || '—'} · {cfg.public === false ? 'Privado' : 'Público'}
+                {activeProto === 'DMR' ? ` · CC${cfg.color_code ?? 1} · TS${cfg.dmr_slot || '2'}` : ''}
+                {activeProto === 'YSF' && cfg.dgid ? ` · DG-ID ${cfg.dgid}` : ''}
+              </b>
+            </div>
             <div class="kv"><span>Modem / Offset</span><b class="mono">{cfg.modem_port || '/dev/serial0'} · RX/TX {cfg.rx_offset ?? 0} Hz</b></div>
             <div class="kv"><span>Wi-Fi / IP</span><b class="mono">{conn.wifi_ssid ? `${conn.wifi_ssid} (${conn.wifi_signal ?? '—'}%)` : conn.ethernet ? 'Ethernet' : 'AP'} · {(conn.ipv4 || [])[0] || '—'}</b></div>
-            <div class="kv"><span>CPU / Temp / RAM</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'} · {tel.memory_used_mb ?? '—'} MB</b></div>
             <div class="kv">
-              <span>Serviços</span>
+              <span>CPU / Temp / RAM</span>
+              <b class="mono">
+                {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'} ·{' '}
+                {tel.memory_percent != null
+                  ? `${Number(tel.memory_percent).toFixed(1)}%`
+                  : (tel.memory_total_mb ? `${((tel.memory_used_mb / tel.memory_total_mb) * 100).toFixed(1)}%` : '—')}
+              </b>
+            </div>
+            <div class="kv">
+              <span>Serviços & Áudio</span>
               <b class="mono">
                 GW:{(dash?.dmrgateway_active || dash?.ysfgateway_active || dash?.dstargateway_active || dash?.p25gateway_active || dash?.nxdngateway_active || dash?.m17gateway_active || dash?.dapnetgateway_active || dash?.fmgateway_active) ? 'ON' : 'OFF'} ·
                 DISP:{dash?.display_core_active ? 'ON' : 'OFF'} ·
-                MQTT:{dash?.mqtt_active ? 'ON' : 'OFF'}
+                VOZ:{dash?.audio_enabled !== false ? 'ON' : 'OFF'} ·
+                HORA:{dash?.hourly_time_enabled !== false ? 'ON' : 'OFF'}
               </b>
             </div>
+            {dash?.hosts_last_sync && (
+              <div class="kv"><span>Listas & Contatos (12h)</span><b class="mono">{fmtTime(dash.hosts_last_sync)}</b></div>
+            )}
           </div>
 
           {/* Automatic BER detection & calibration bar */}

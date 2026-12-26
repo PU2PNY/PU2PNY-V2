@@ -310,7 +310,9 @@ Keepalive=60
 Name=host
 
 [CW Id]
-Enable=0
+Enable=1
+Time=60
+Callsign=%s
 
 [Modem]
 Protocol=uart
@@ -335,7 +337,11 @@ Trace=0
 Debug=0
 
 [Transparent Data]
-Enable=0
+Enable=%d
+RemoteAddress=127.0.0.1
+RemotePort=40094
+LocalPort=40095
+SendFrameType=1
 
 [D-Star]
 Enable=%d
@@ -475,15 +481,17 @@ Time=24
 Enable=0
 
 [Remote Control]
-Enable=%d
+Enable=1
 Address=127.0.0.1
 Port=7642
 `,
 		cs, id, duplex,
+		cs,
 		port, modemBaud, rxHz, txHz,
 		c.TXInvert, c.RXInvert, c.PTTInvert,
 		c.RXOffset, c.TXOffset,
 		c.RXLevel, c.TXLevel, c.RFLevel,
+		boolInt(nextionNeedsTransparentData(loadDisplayConfig())),
 		protoOn(c.Protocol, "DSTAR"), mod, selfOnly,
 		protoOn(c.Protocol, "DMR"), ccVal, selfOnly, boolInt(c.TalkerAlias),
 		protoOn(c.Protocol, "YSF"), selfOnly,
@@ -501,7 +509,6 @@ Port=7642
 		protoOn(c.Protocol, "FM"),
 		protoOn(c.Protocol, "M17"),
 		filepath.Join(hostsDataDir(), "DMRIds.dat"),
-		duplex,
 	)
 }
 
@@ -516,7 +523,7 @@ func writeAllRadioConfigs(c Config) error {
 	cleanFlagFiles()
 	// Always keep display configs synced regardless of protocol state
 	defer func() {
-		_ = writeDisplayConfigs(loadDisplayConfig())
+		_ = writeDisplayConfigsWithConfig(loadDisplayConfig(), c)
 		publishDisplayInfoMQTTWithConfig(c)
 	}()
 
@@ -664,9 +671,9 @@ Keepalive=60
 Name=dmr-gateway
 
 [Voice]
-Enabled=0
-Language=en_GB
-Directory=/usr/local/share/dmrgateway/Audio
+Enabled=1
+Language=%s
+Directory=/etc/pu2pny/audio/dmr
 
 [Info]
 Callsign=%s
@@ -714,25 +721,57 @@ PassAllPC=1
 PassAllPC=2
 PassAllTG=1
 PassAllTG=2
-`, baseID, cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
+`, baseID, voiceLangCode("dmr"), cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
 		c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
 		xlxEnabled, baseID, xlxFile, pw, xlxSlot, xlxStartup, xlxMod,
 		dmrNetEnabled, name, netID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, pw)
 	return os.WriteFile(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
 }
 
+func voiceLangCode(mode string) string {
+	lang := strings.ToLower(strings.TrimSpace(readFile(setupStatePath("language"))))
+	switch mode {
+	case "dmr":
+		switch lang {
+		case "en":
+			return "en_GB"
+		case "es":
+			return "es_ES"
+		default:
+			return "pt_PT"
+		}
+	case "dstar":
+		switch lang {
+		case "es":
+			return "espanol"
+		case "en":
+			return "english_uk"
+		default:
+			return "portugues"
+		}
+	default:
+		if lang == "es" {
+			return "es_ES"
+		}
+		return "en_GB"
+	}
+}
+
 func writeYSFGatewayINI(c Config) error {
-	hostsFile := filepath.Join(hostsDataDir(), "YSFHosts.txt")
+	_ = writeYSFHostsJSON(&c)
+	hostsJSON := filepath.Join(hostsDataDir(), "YSFHosts.json")
 	fcsFile := filepath.Join(hostsDataDir(), "FCSHosts.txt")
+	startup := canonicalYSFStartup(nonEmpty(c.ServerName, "BR-XLX026"))
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
+Suffix=RPT
 Id=%s
 RptAddress=127.0.0.1
 RptPort=3200
 LocalAddress=127.0.0.1
 LocalPort=4200
-WiresXMakeUpper=1
 WiresXCommandPassthrough=0
+Debug=0
 Daemon=0
 
 [Info]
@@ -749,15 +788,22 @@ Description=PU2PNY-V2
 MQTTLevel=1
 DisplayLevel=1
 
+[APRS]
+Enable=0
+Description=PU2PNY-V2
+Suffix=Y
+
 [MQTT]
-Host=127.0.0.1
+Address=127.0.0.1
 Port=1883
 Keepalive=60
+Auth=0
 Name=ysf-gateway
 
 [Network]
 Startup=%s
 InactivityTimeout=0
+Reconnect=1
 Revert=0
 Debug=0
 
@@ -778,9 +824,17 @@ YSF2P25Port=42015
 [FCS Network]
 Enable=1
 Rooms=%s
-Port=62500
+Port=42001
+
+[GPSD]
+Enable=0
+Address=127.0.0.1
+Port=2947
+
+[Remote Commands]
+Enable=0
 `, c.Callsign, c.DMRID, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		nonEmpty(c.ServerName, c.ServerAddress), hostsFile, fcsFile)
+		startup, hostsJSON, fcsFile)
 	return os.WriteFile(filepath.Join(mmdvmDir, "YSFGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -807,7 +861,7 @@ MQTTLevel=1
 DisplayLevel=1
 
 [MQTT]
-Host=127.0.0.1
+Address=127.0.0.1
 Port=1883
 Keepalive=60
 Name=dgid-gateway
@@ -823,6 +877,7 @@ Port=%d
 }
 
 func writeDStarGatewayCFG(c Config) error {
+	syncDStarAudioIntoHosts()
 	localMod := nonEmpty(c.DStarLocalMod, "B")
 	remoteMod := nonEmpty(c.Module, "D")
 	freqMHz := float64(c.RXHz) / 1e6
@@ -843,7 +898,7 @@ longitude=%.4f
 description1=PU2PNY-V2
 description2=Buildroot Universal
 url=https://pu2pny.local
-language=portugues
+language=%s
 
 [ircddb_1]
 enabled=true
@@ -880,7 +935,7 @@ enabled=true
 [Paths]
 data=%s/
 log=/var/log/dstargateway/
-`, c.Callsign, c.Latitude, c.Longitude, c.Callsign, localMod, c.Callsign, ref, freqMHz, offMHz, c.Callsign, hostsDataDir())
+`, c.Callsign, c.Latitude, c.Longitude, voiceLangCode("dstar"), c.Callsign, localMod, c.Callsign, ref, freqMHz, offMHz, c.Callsign, hostsDataDir())
 	return os.WriteFile(filepath.Join(mmdvmDir, "dstargateway.cfg"), []byte(cfg), 0o644)
 }
 
@@ -896,6 +951,12 @@ RptAddress=127.0.0.1
 RptPort=32010
 LocalPort=42020
 Daemon=0
+
+[Voice]
+Enabled=1
+Language=%s
+Directory=/etc/pu2pny/audio/p25
+AnnounceStatic=1
 
 [Log]
 MQTTLevel=1
@@ -915,7 +976,7 @@ Startup=%s
 InactivityTimeout=0
 Revert=0
 Debug=0
-`, c.Callsign, hostsFile, startup)
+`, c.Callsign, voiceLangCode("p25"), hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "P25Gateway.ini"), []byte(ini), 0o644)
 }
 
@@ -932,6 +993,12 @@ RptAddress=127.0.0.1
 RptPort=14021
 LocalPort=14020
 Daemon=0
+
+[Voice]
+Enabled=1
+Language=%s
+Directory=/etc/pu2pny/audio/nxdn
+AnnounceStatic=1
 
 [Log]
 MQTTLevel=1
@@ -951,7 +1018,7 @@ Startup=%s
 InactivityTimeout=0
 Revert=0
 Debug=0
-`, c.Callsign, hostsFile, startup)
+`, c.Callsign, voiceLangCode("nxdn"), hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "NXDNGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -1001,6 +1068,11 @@ LocalAddress=127.0.0.1
 LocalPort=17010
 Daemon=0
 
+[Voice]
+Enabled=1
+Language=%s
+Directory=/etc/pu2pny/audio/m17
+
 [Network]
 Port=17000
 HostsFile1=%s
@@ -1008,7 +1080,7 @@ ReloadTime=60
 Startup=%s
 Revert=0
 Debug=0
-`, c.Callsign, hostsFile, startup)
+`, c.Callsign, voiceLangCode("m17"), hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "M17Gateway.ini"), []byte(ini), 0o644)
 }
 

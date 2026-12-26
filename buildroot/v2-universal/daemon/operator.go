@@ -98,6 +98,13 @@ var (
 	localDMRLoaded time.Time
 )
 
+func invalidateLocalDMRCache() {
+	localDMRMu.Lock()
+	localDMRByID = nil
+	localDMRLoaded = time.Time{}
+	localDMRMu.Unlock()
+}
+
 func lookupLocalDMRCall(dmrID string) string {
 	dmrID = strings.TrimSpace(dmrID)
 	if !opIDRx.MatchString(dmrID) {

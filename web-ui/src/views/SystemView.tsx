@@ -74,7 +74,14 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
             <div class="kv"><span>Placa</span><b>{dash?.hardware?.model || 'Raspberry Pi'}</b></div>
             <div class="kv"><span>Kernel / Arch</span><b class="mono">{tel.kernel || '—'} ({tel.arch || '—'})</b></div>
             <div class="kv"><span>CPU / Temp</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</b></div>
-            <div class="kv"><span>RAM / Uptime</span><b class="mono">{tel.memory_used_mb ?? '—'}/{tel.memory_total_mb ?? '—'} MB · {upStr}</b></div>
+            <div class="kv">
+              <span>RAM / Uptime</span>
+              <b class="mono">
+                {tel.memory_percent != null
+                  ? `${Number(tel.memory_percent).toFixed(1)}%`
+                  : (tel.memory_total_mb ? `${((tel.memory_used_mb / tel.memory_total_mb) * 100).toFixed(1)}%` : '—')} · {upStr}
+              </b>
+            </div>
           </div>
         </section>
 
@@ -96,10 +103,35 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
         </section>
       </div>
 
+      <div class="grid-2">
+        <section class="panel">
+          <div class="panel-head"><h2>Desligar Hotspot pelo Rádio (RF)</h2></div>
+          <p class="dim" style="margin:0 0 8px;font-size:12px">
+            Aceito <b>apenas via RF</b> do indicativo/DMR ID do proprietário ({dash?.config?.callsign || '—'}):
+          </p>
+          <div class="kv-list">
+            <div class="kv"><span>D-Star (URCALL)</span><b class="mono">POWEROFF · SHUTDOWN · {(dash?.config?.callsign || 'PU2PNY')} P</b></div>
+            <div class="kv"><span>DMR (Chamada Privada/TG)</span><b class="mono">9999999 ou 99999</b></div>
+            <div class="kv"><span>YSF / C4FM</span><b class="mono">DG-ID 99</b></div>
+            <div class="kv"><span>P25 / NXDN / M17</span><b class="mono">TG 9999999 ou POWEROFF</b></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><h2>Áudio MMDVM & Sincronização Automática</h2></div>
+          <div class="kv-list">
+            <div class="kv"><span>Anúncios de voz MMDVM</span><b class="mono">Ativo (DMR · D-Star · P25 · NXDN · M17)</b></div>
+            <div class="kv"><span>Áudio de Hora Cheia</span><b class="mono">Ativo (a cada hora em :00 + CW ID)</b></div>
+            <div class="kv"><span>Listas de refletores & contatos</span><b class="mono">Automático no boot e a cada 12h</b></div>
+            <div class="kv"><span>Última sincronização</span><b class="mono">{dash?.hosts_last_sync || 'Aguardando primeira sincronização'}</b></div>
+          </div>
+        </section>
+      </div>
+
       <section class="panel">
         <div class="panel-head">
           <h2>Serviços do Sistema</h2>
-          <span class="dim" style="font-size:11.5px">Atualizações OTA e Terminal ficam disponíveis no menu <b>Expert</b>.</span>
+          <span class="dim" style="font-size:11.5px">Atualizações e Terminal ficam disponíveis no menu <b>Expert</b>.</span>
         </div>
         <div class="grid-4">
           {services.map(([name, active]) => (

@@ -601,7 +601,175 @@ func refreshHostfiles() (okCount, failCount int) {
 	if okCount > 0 {
 		_ = os.WriteFile(filepath.Join(dst, ".updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
 	}
+	// Always regenerate upstream-compliant YSFHosts.json and sync D-Star audio files
+	_ = writeYSFHostsJSONLocked(nil)
+	syncDStarAudioIntoHosts()
 	return okCount, failCount
+}
+
+type ysfJSONReflector struct {
+	Designator  string  `json:"designator"`
+	Country     string  `json:"country"`
+	Name        string  `json:"name"`
+	UseXXPrefix bool    `json:"use_xx_prefix"`
+	UserCount   string  `json:"user_count"`
+	Description string  `json:"description"`
+	Port        int     `json:"port"`
+	IPv4        *string `json:"ipv4"`
+	IPv6        *string `json:"ipv6"`
+}
+
+func splitYSFCountryName(full string) (country, name string, useXX bool) {
+	s := strings.ToUpper(strings.TrimSpace(full))
+	if idx := strings.IndexByte(s, '-'); idx == 2 && len(s) > 3 {
+		cc := s[:2]
+		rest := s[3:]
+		if cc == "XX" {
+			return "XX", rest, true
+		}
+		return cc, rest, false
+	}
+	return "BR", nonEmpty(s, "XLX026"), false
+}
+
+// canonicalYSFStartup returns the exact <CC>-<NAME> format that YSFReflectors::findByName expects.
+func canonicalYSFStartup(serverName string) string {
+	s := strings.ToUpper(strings.TrimSpace(serverName))
+	if s == "" {
+		return "BR-XLX026"
+	}
+	if strings.HasPrefix(s, "FCS") {
+		return s
+	}
+	cc, nm, useXX := splitYSFCountryName(s)
+	if useXX {
+		return "XX-" + nm
+	}
+	return cc + "-" + nm
+}
+
+func writeYSFHostsJSON(extra *Config) error {
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
+	return writeYSFHostsJSONLocked(extra)
+}
+
+func writeYSFHostsJSONLocked(extra *Config) error {
+	dst := hostsDataDir()
+	_ = os.MkdirAll(dst, 0o755)
+	seen := map[string]bool{}
+	refs := make([]ysfJSONReflector, 0, 256)
+	addRef := func(id, fullName, desc, addr string, port int) {
+		addr = strings.TrimSpace(addr)
+		if addr == "" || port <= 0 {
+			return
+		}
+		cc, nm, useXX := splitYSFCountryName(fullName)
+		key := cc + "-" + nm
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		if id == "" {
+			id = "99999"
+		}
+		if desc == "" {
+			desc = nm
+		}
+		ip := addr
+		refs = append(refs, ysfJSONReflector{
+			Designator:  id,
+			Country:     cc,
+			Name:        nm,
+			UseXXPrefix: useXX,
+			UserCount:   "001",
+			Description: desc,
+			Port:        port,
+			IPv4:        &ip,
+			IPv6:        nil,
+		})
+	}
+	// Guarantee currently configured YSF server is always present in YSFHosts.json
+	if extra != nil && strings.EqualFold(extra.Protocol, "YSF") && extra.ServerAddress != "" && extra.ServerPort > 0 && !strings.HasPrefix(strings.ToUpper(extra.ServerName), "FCS") {
+		addRef("99001", nonEmpty(extra.ServerName, "BR-XLX026"), nonEmpty(extra.ServerName, "Custom YSF"), extra.ServerAddress, extra.ServerPort)
+	}
+	for _, s := range seedCatalog("YSF") {
+		if s.Kind == "YSF" {
+			addRef(s.ID, s.Name, s.Description, s.Address, s.Port)
+		}
+	}
+	for _, s := range parseYSFHosts() {
+		if s.Kind == "YSF" {
+			addRef(s.ID, s.Name, s.Description, s.Address, s.Port)
+		}
+	}
+	payload := map[string]any{"reflectors": refs}
+	b, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(dst, "YSFHosts.json")
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+// syncDStarAudioIntoHosts ensures DStarGateway's [Paths] data= directory has all upstream
+// voice/time AMBE+INDX files alongside hostfiles so connection & hourly announcements work.
+func syncDStarAudioIntoHosts() {
+	srcDir := "/etc/pu2pny/audio/dstar"
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return
+	}
+	dst := hostsDataDir()
+	_ = os.MkdirAll(dst, 0o755)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		target := filepath.Join(dst, e.Name())
+		if st, err := os.Stat(target); err == nil && st.Size() > 0 {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(srcDir, e.Name())); err == nil {
+			_ = os.WriteFile(target, b, 0o644)
+		}
+	}
+}
+
+func hostsLastSync() string {
+	return strings.TrimSpace(readFile(filepath.Join(hostsDataDir(), ".updated")))
+}
+
+// startAutoHostSync updates all reflector hostlists + DMRIds.dat contacts automatically
+// on boot (once Internet is up) and every 12 hours thereafter.
+func startAutoHostSync() {
+	// Wait up to 2 minutes for Internet after boot
+	for i := 0; i < 24; i++ {
+		if internetUp() {
+			break
+		}
+		time.Sleep(5 * time.Second)
+	}
+	if internetUp() {
+		ok, _ := refreshHostfiles()
+		if ok > 0 {
+			invalidateLocalDMRCache()
+		}
+	}
+	t := time.NewTicker(12 * time.Hour)
+	defer t.Stop()
+	for range t.C {
+		if internetUp() {
+			ok, _ := refreshHostfiles()
+			if ok > 0 {
+				invalidateLocalDMRCache()
+			}
+		}
+	}
 }
 
 func minInt(a, b int) int {

@@ -188,9 +188,13 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     let pw = password;
     if (!pw && chosen?.default_password && !profiles[selected]?.password_set) pw = chosen.default_password;
 
+    const targetSrv = serverName || chosen?.name || address;
+    const modLabel = (selected === 'DSTAR' || selected === 'M17' || (selected === 'DMR' && family === 'XLX')) && remoteMod ? ` · Mod ${remoteMod}` : '';
     const op = startOp(
-      activate ? `Ativando ${DEFS[selected].label}` : `Salvando perfil ${DEFS[selected].label}`,
-      activate ? 'Gerando MMDVM-Host.ini + gateway e aplicando configuração...' : 'Salvando perfil sem reiniciar o rádio ativo...'
+      activate ? `Conectando ao ${DEFS[selected].label}` : `Salvando perfil ${DEFS[selected].label}`,
+      activate
+        ? `Conectando ao protocolo ${DEFS[selected].label} (${targetSrv}${modLabel})... Aguardando conexão e áudio no rádio.`
+        : 'Salvando perfil sem reiniciar o rádio ativo...'
     );
     try {
       const r = await postJSON('/api/protocol/profiles', {
@@ -203,7 +207,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         tx: useMode === 'repeater' ? txMHz : rxMHz,
         use_mode: useMode,
         network_kind: family || chosen?.kind || selected,
-        server_name: serverName || chosen?.name || address,
+        server_name: targetSrv,
         server_address: address || chosen?.address || '',
         server_port: Number(port || chosen?.port || 0),
         server_password: pw,
@@ -221,7 +225,20 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         rf_level: Number(rfLevel),
       }, 40000);
       setPassword('');
-      op.done(r.message || 'Configuração salva.');
+      if (activate) {
+        op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
+        for (let i = 0; i < 15; i++) {
+          await new Promise((res) => setTimeout(res, 1000));
+          const st = await api('/api/protocol/status').catch(() => null);
+          if (st?.connected) {
+            op.done(`Conectado em ${DEFS[selected].label} · ${targetSrv}${modLabel}!`, 900);
+            await loadAll(false);
+            onRefreshDash();
+            return;
+          }
+        }
+      }
+      op.done(r.message || 'Configuração salva.', 1200);
       await loadAll(false);
       onRefreshDash();
     } catch (e: any) {

@@ -319,7 +319,10 @@ export function App() {
             {conn.wifi_ssid ? `${conn.wifi_ssid} ${conn.wifi_signal ?? ''}%` : conn.ethernet ? 'ETH' : 'AP'}
           </span>
           <span class="chip mono">
-            CPU {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature}°C` : '—'}
+            CPU {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature}°C` : '—'} · RAM{' '}
+            {tel.memory_percent != null
+              ? `${Number(tel.memory_percent).toFixed(1)}%`
+              : (tel.memory_total_mb ? `${((tel.memory_used_mb / tel.memory_total_mb) * 100).toFixed(1)}%` : '—')}
           </span>
         </div>
         <div class="topbar-tools">

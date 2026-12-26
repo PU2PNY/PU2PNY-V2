@@ -532,7 +532,7 @@ func TestR7MQTTParserXLXAndAutoBER(t *testing.T) {
 	}
 	dmrB, _ := os.ReadFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
 	dmrS := string(dmrB)
-	for _, want := range []string{"Id=7241465", "RptPort=62032", "LocalPort=62031", "[Voice]\nEnabled=0", "[XLX Network]\nEnabled=1", "Startup=026", "Module=D", "[DMR Network 1]\nEnabled=0"} {
+	for _, want := range []string{"Id=7241465", "RptPort=62032", "LocalPort=62031", "[Voice]\nEnabled=1", "[XLX Network]\nEnabled=1", "Startup=026", "Module=D", "[DMR Network 1]\nEnabled=0"} {
 		if !strings.Contains(dmrS, want) {
 			t.Fatalf("DMRGateway.ini missing %q:\n%s", want, dmrS)
 		}
@@ -651,6 +651,119 @@ func TestR8NextionDisplayAndOTACache(t *testing.T) {
 		}
 	}
 }
+
+func TestR9YSFJsonVoicesRFPoweroffAndNextionL3(t *testing.T) {
+	setupTestEnv(t)
+
+	// 1. YSFGateway.ini must point to YSFHosts.json (valid JSON array of reflectors) and [MQTT] Address=127.0.0.1
+	c := defaultConfig()
+	c.Callsign = "PU2PNY"
+	c.DMRID = "7241465"
+	c.Protocol = "YSF"
+	c.NetworkKind = "YSF"
+	c.ServerName = "BR-XLX026"
+	c.ServerAddress = "82.152.175.30"
+	c.ServerPort = 42000
+	c.RXHz = 439925000
+	c.TXHz = 439925000
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("writeAllRadioConfigs YSF failed: %v", err)
+	}
+	ysfINI := readFile(filepath.Join(mmdvmDir, "YSFGateway.ini"))
+	for _, want := range []string{"Hosts=", "YSFHosts.json", "Address=127.0.0.1", "Startup=BR-XLX026", "Reconnect=1"} {
+		if !strings.Contains(ysfINI, want) {
+			t.Fatalf("YSFGateway.ini missing %q:\n%s", want, ysfINI)
+		}
+	}
+	var ysfJSON struct {
+		Reflectors []ysfJSONReflector `json:"reflectors"`
+	}
+	if err := json.Unmarshal([]byte(readFile(filepath.Join(hostsDataDir(), "YSFHosts.json"))), &ysfJSON); err != nil {
+		t.Fatalf("invalid YSFHosts.json: %v", err)
+	}
+	foundXLX := false
+	for _, r := range ysfJSON.Reflectors {
+		if r.Country == "BR" && r.Name == "XLX026" && r.Port == 42000 && r.IPv4 != nil && *r.IPv4 == "82.152.175.30" {
+			foundXLX = true
+		}
+	}
+	if !foundXLX {
+		t.Fatalf("YSFHosts.json missing BR-XLX026 entry: %+v", ysfJSON.Reflectors)
+	}
+
+	// 2. DMRGateway.ini must enable [Voice] Enabled=1 with /etc/pu2pny/audio/dmr
+	c.Protocol = "DMR"
+	c.NetworkKind = "XLX"
+	c.ServerName = "XLX026"
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("writeAllRadioConfigs DMR failed: %v", err)
+	}
+	dmrINI := readFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
+	if !strings.Contains(dmrINI, "Enabled=1\nLanguage=pt_PT\nDirectory=/etc/pu2pny/audio/dmr") {
+		t.Fatalf("DMRGateway.ini missing Portuguese [Voice] config:\n%s", dmrINI)
+	}
+
+	// 3. Nextion ON7LDS L3 (PD0DIB) on modem uses NextionDriver TransparentData (Port=modem, SendFrameType=1)
+	d := defaultDisplayConfig()
+	d.Type = "nextion"
+	d.Connection = "modem"
+	d.Port = "modem"
+	d.Layout = 3
+	if err := saveDisplayConfig(d); err != nil {
+		t.Fatalf("saveDisplayConfig L3 modem failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(mmdvmDir, "enable.nextiondriver")); err != nil {
+		t.Fatalf("expected enable.nextiondriver for ON7LDS L3 modem")
+	}
+	nxINI := readFile(filepath.Join(mmdvmDir, "NextionDriver.ini"))
+	for _, want := range []string{"[Transparent Data]", "Enable=1", "SendFrameType=1", "Port=modem", "ScreenLayout=3"} {
+		if !strings.Contains(nxINI, want) {
+			t.Fatalf("NextionDriver.ini missing %q:\n%s", want, nxINI)
+		}
+	}
+	hostINI := renderMMDVMHostINI(c)
+	if !strings.Contains(hostINI, "[Transparent Data]\nEnable=1\nRemoteAddress=127.0.0.1\nRemotePort=40094\nLocalPort=40095\nSendFrameType=1") {
+		t.Fatalf("MMDVM-Host.ini missing enabled Transparent Data for Nextion L3:\n%s", hostINI)
+	}
+
+	// 4. D-Star and YSF upstream MQTT JSON must parse real src_callsign, dst_callsign, reflector, dg-id
+	liveMu.Lock()
+	liveActive = nil
+	liveHistory = nil
+	liveMu.Unlock()
+	recordMQTTMessage("host/json", []byte(`{"YSF":{"source":"rf","action":"start","src_callsign":"PU2PNY","dg-id":0,"reflector":"BR-XLX026"}}`))
+	liveMu.Lock()
+	if liveActive == nil || liveActive.Callsign != "PU2PNY" || liveActive.Mode != "YSF" || liveActive.Target != "BR-XLX026" {
+		liveMu.Unlock()
+		t.Fatalf("bad YSF liveActive: %+v", liveActive)
+	}
+	liveMu.Unlock()
+	recordMQTTMessage("host/json", []byte(`{"D-Star":{"source":"network","action":"start","src_callsign":"PU2PLR","src_ext":"ID51","dst_callsign":"CQCQCQ","reflector":"XLX026 D"}}`))
+	liveMu.Lock()
+	if liveActive == nil || liveActive.Callsign != "PU2PLR" || liveActive.Mode != "DSTAR" || !strings.Contains(liveActive.Target, "XLX026 D") {
+		liveMu.Unlock()
+		t.Fatalf("bad D-Star liveActive: %+v", liveActive)
+	}
+	liveMu.Unlock()
+
+	// 5. RF poweroff must ONLY authorize owner RF transmissions, NEVER network or strangers
+	if !isAuthorizedRFPoweroff(c, "RF", "PU2PNY", "7241465", "TG 9999999", "9999999", "") {
+		t.Fatalf("expected owner RF DMR 9999999 to authorize poweroff")
+	}
+	if !isAuthorizedRFPoweroff(c, "RF", "PU2PNY", "", "POWEROFF", "POWEROFF", "") {
+		t.Fatalf("expected owner RF D-Star POWEROFF to authorize poweroff")
+	}
+	if isAuthorizedRFPoweroff(c, "Network", "PU2PNY", "7241465", "POWEROFF", "POWEROFF", "") {
+		t.Fatalf("Network transmission must NEVER authorize RF poweroff")
+	}
+	if isAuthorizedRFPoweroff(c, "RF", "PY9ZZZ", "7249999", "POWEROFF", "POWEROFF", "99") {
+		t.Fatalf("Stranger RF transmission must NEVER authorize RF poweroff")
+	}
+	if w := hourWordsForTime(15); len(w) != 4 || w[1] != "three" || w[3] != "PM" {
+		t.Fatalf("unexpected hourWordsForTime(15): %v", w)
+	}
+}
+
 
 
 

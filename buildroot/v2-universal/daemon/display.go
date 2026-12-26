@@ -239,9 +239,28 @@ func displayRuntimeMap(d DisplayConfig) map[string]any {
 	}
 }
 
-// writeDisplayConfigs renders MMDVM-Display.ini (and NextionDriver.ini when ON7LDS USB/serial
-// is selected), guaranteeing that two programs NEVER open the same physical serial port.
+// nextionNeedsTransparentData returns true when Nextion is attached to the modem header
+// using ON7LDS L3 DIY (PD0DIB) mode, which routes NextionDriver through MMDVM-Host UDP
+// Transparent Data (SendFrameType=1, zero serial port contention).
+func nextionNeedsTransparentData(d DisplayConfig) bool {
+	normalizeDisplayConfig(&d)
+	if d.Type != "nextion" {
+		return false
+	}
+	modemPort := detectModemPortPath()
+	nxPort := strings.TrimSpace(d.Port)
+	isModem := d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0"
+	return isModem && d.Layout == 3
+}
+
+// writeDisplayConfigs renders MMDVM-Display.ini (and NextionDriver.ini when ON7LDS L3 modem
+// TransparentData or ON7LDS USB/serial is selected), guaranteeing that two programs NEVER
+// open the same physical serial port.
 func writeDisplayConfigs(d DisplayConfig) error {
+	return writeDisplayConfigsWithConfig(d, loadConfig())
+}
+
+func writeDisplayConfigsWithConfig(d DisplayConfig, c Config) error {
 	normalizeDisplayConfig(&d)
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
@@ -256,19 +275,33 @@ func writeDisplayConfigs(d DisplayConfig) error {
 		return nil
 	}
 
-	// Single-owner serial guard: if Nextion uses physical modem port, MUST go through
-	// MMDVM-Host MQTT (Port=modem), NEVER open /dev/ttyAMA0 directly from NextionDriver!
+	// Single-owner serial guard: NEVER let NextionDriver open /dev/ttyAMA0 or /dev/serial0 directly!
+	// - Modem + G4KLX (L0) / ON7LDS (L2): MMDVM-Display uses Port=modem via MQTT host/display-in.
+	// - Modem + ON7LDS L3 DIY (PD0DIB): NextionDriver uses Port=modem via UDP TransparentData (SendFrameType=1)
+	//   and exposes PTY /run/2pny-nextiondriver/ttyNextionDriver for MMDVM-Display (proven ON7LDS/PY3NZ flow).
+	// - USB-TTL dedicated (/dev/ttyUSB0): NextionDriver owns /dev/ttyUSB0 and exposes PTY for MMDVM-Display.
 	modemPort := detectModemPortPath()
 	nxPort := strings.TrimSpace(d.Port)
 	useNxDrv := false
+	nxDrvPort := nxPort
 	dispNextionPort := nxPort
+	useTransparent := false
 
 	if t == "nextion" {
-		if d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0" {
-			dispNextionPort = "modem"
-			useNxDrv = false
+		isModem := d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0"
+		if isModem {
+			if d.Layout == 3 {
+				useNxDrv = true
+				useTransparent = true
+				nxDrvPort = "modem"
+				dispNextionPort = "/run/2pny-nextiondriver/ttyNextionDriver"
+			} else {
+				dispNextionPort = "modem"
+				useNxDrv = false
+			}
 		} else if d.UseNextionDrv && (d.Layout == 2 || d.Layout == 3) {
 			useNxDrv = true
+			nxDrvPort = nxPort
 			dispNextionPort = "/run/2pny-nextiondriver/ttyNextionDriver"
 		}
 	}
@@ -359,17 +392,86 @@ ScreenLayout=%d
 	touchFlag("enable.display")
 
 	if useNxDrv {
-		nxIni := fmt.Sprintf(`[NextionDriver]
+		rxHz := c.RXHz
+		if rxHz == 0 {
+			rxHz = 433500000
+		}
+		txHz := c.TXHz
+		if txHz == 0 {
+			txHz = rxHz
+		}
+		nxIni := fmt.Sprintf(`[Info]
+RXFrequency=%d
+TXFrequency=%d
+Location=%s
+
+[D-Star]
+Enable=%d
+
+[DMR]
+Enable=%d
+
+[System Fusion]
+Enable=%d
+
+[P25]
+Enable=%d
+
+[NXDN]
+Enable=%d
+
+[M17]
+Enable=%d
+
+[D-Star Network]
+Enable=%d
+
+[DMR Network]
+Enable=%d
+
+[System Fusion Network]
+Enable=%d
+
+[P25 Network]
+Enable=%d
+
+[NXDN Network]
+Enable=%d
+
+[M17 Network]
+Enable=%d
+
+[Nextion]
+Port=/run/2pny-nextiondriver/ttyNextionDriver
+ScreenLayout=%d
+DisplayTempInFahrenheit=0
+
+[Transparent Data]
+Enable=%d
+RemoteAddress=127.0.0.1
+RemotePort=40094
+LocalPort=40095
+SendFrameType=1
+
+[NextionDriver]
 Port=%s
-LogLevel=1
+LogLevel=2
 DataFilesPath=%s/
 GroupsFile=groups.txt
 DMRidFile=DMRIds.dat
 RemoveDim=0
 SleepWhenInactive=0
 ShowProgressBar=1
+WaitForLan=0
 CheckFrequency=0
-`, nxPort, hostsDataDir())
+`,
+			rxHz, txHz, nonEmpty(c.Location, "PU2PNY-V2"),
+			protoOn(c.Protocol, "DSTAR"), protoOn(c.Protocol, "DMR"), protoOn(c.Protocol, "YSF"),
+			protoOn(c.Protocol, "P25"), protoOn(c.Protocol, "NXDN"), protoOn(c.Protocol, "M17"),
+			protoOn(c.Protocol, "DSTAR"), protoOn(c.Protocol, "DMR"), protoOn(c.Protocol, "YSF"),
+			protoOn(c.Protocol, "P25"), protoOn(c.Protocol, "NXDN"), protoOn(c.Protocol, "M17"),
+			d.Layout, boolInt(useTransparent), nxDrvPort, hostsDataDir(),
+		)
 		if err := os.WriteFile(filepath.Join(mmdvmDir, "NextionDriver.ini"), []byte(nxIni), 0o644); err != nil {
 			return err
 		}
@@ -469,6 +571,10 @@ func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 	if err := saveDisplayConfig(in); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar configuração de display"})
 		return
+	}
+	// Regenerate MMDVM-Host.ini so [Transparent Data] stays synced with NextionDriver modem mode
+	if c := loadConfig(); c.Callsign != "" {
+		_ = os.WriteFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"), []byte(renderMMDVMHostINI(c)), 0o644)
 	}
 	go func(cfg DisplayConfig) {
 		restartRadio()

@@ -196,6 +196,10 @@ func wifiLinkMetrics() (ssid string, rssi int, hasRSSI bool, connected bool) {
 
 func telemetry() map[string]any {
 	uMB, tMB := memoryMB()
+	memPct := 0.0
+	if tMB > 0 {
+		memPct = roundTo(float64(uMB)/float64(tMB)*100.0, 1)
+	}
 	wifi := map[string]any{}
 	if ssid, rssi, hasRSSI, ok := wifiLinkMetrics(); ok {
 		wifi["ssid"] = ssid
@@ -209,6 +213,7 @@ func telemetry() map[string]any {
 		"temperature":     temperatureC(),
 		"memory_used_mb":  uMB,
 		"memory_total_mb": tMB,
+		"memory_percent":  memPct,
 		"kernel":          strings.TrimSpace(readFile("/proc/sys/kernel/osrelease")),
 		"arch":            strings.TrimSpace(runOut("uname -m")),
 		"network":         map[string]any{"wifi": wifi, "ethernet": ethernet()},
@@ -247,13 +252,14 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	cfg := configAsMap()
 	disp := loadDisplayConfig()
 	liveSnap := liveSnapshot()
+	gwConn, gwName := gatewayLinkState()
 	writeJSON(w, 200, map[string]any{
 		"version":              currentVersion(),
 		"telemetry":            telemetry(),
 		"connectivity":         connectivityV3(),
 		"hardware":             hardware(),
 		"config":               cfg,
-		"network_runtime":      map[string]any{"server_name": cfg["server_name"], "protocol": cfg["protocol"]},
+		"network_runtime":      map[string]any{"server_name": cfg["server_name"], "protocol": cfg["protocol"], "linked": gwConn, "linked_to": gwName},
 		"display_runtime":      displayRuntimeMap(disp),
 		"active":               liveSnap["active"],
 		"mmdvm_baud":           modemBaud,
@@ -271,6 +277,9 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		"mqtt_active":          procAlive("mosquitto"),
 		"mdns_active":          mdnsRunning.Load(),
 		"ber_auto":             autoBERSnapshot(),
+		"hosts_last_sync":      hostsLastSync(),
+		"audio_enabled":        true,
+		"hourly_time_enabled":  true,
 		"updated":              time.Now().UTC().Format(time.RFC3339),
 	})
 }
@@ -509,6 +518,8 @@ func main() {
 	go startMDNS()
 	go bootNetworkManager()
 	go startMQTTLiveSubscriber()
+	go startAutoHostSync()
+	go startHourlyVoiceAnnouncer()
 	go func() {
 		// Start radio stack once boot settles if already configured
 		time.Sleep(3 * time.Second)

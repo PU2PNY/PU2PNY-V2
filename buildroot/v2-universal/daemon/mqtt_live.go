@@ -117,7 +117,15 @@ func parseRSSIField(m map[string]any) int {
 }
 
 func formatTarget(m map[string]any) string {
-	dst := strField(m, "dst_info", "destination_info", "dst_id", "destination_id", "dst", "target", "talkgroup")
+	refl := strings.TrimSpace(strField(m, "reflector"))
+	dst := strField(m, "dst_callsign", "dst_info", "destination_info", "dst_id", "destination_id", "dst", "target", "talkgroup")
+	dgid := strField(m, "dg-id", "dgid")
+	if dst == "" && refl != "" {
+		return refl
+	}
+	if dst == "" && dgid != "" {
+		return "DG-ID " + dgid
+	}
 	if dst == "" {
 		return ""
 	}
@@ -127,7 +135,98 @@ func formatTarget(m map[string]any) string {
 			return "TG " + dst
 		}
 	}
+	if refl != "" && !strings.EqualFold(refl, dst) {
+		return dst + " · " + refl
+	}
 	return dst
+}
+
+// isAuthorizedRFPoweroff checks whether an RF transmission from the hotspot owner
+// explicitly requested a complete hotspot poweroff via radio:
+//   - D-Star: UR call = POWEROFF, SHUTDOWN, or "<CALLSIGN> P"
+//   - DMR:    Target  = 9999999 / TG 9999999 / 99999 / TG 99999
+//   - YSF/P25/NXDN/M17: Target = POWEROFF / SHUTDOWN / DG-ID 99 / 9999999
+func isAuthorizedRFPoweroff(c Config, dir, call, dmrID, target, dstRaw, dgid string) bool {
+	if !strings.EqualFold(dir, "RF") {
+		return false
+	}
+	ownerCall := strings.ToUpper(strings.TrimSpace(c.Callsign))
+	ownerID := strings.TrimSpace(c.DMRID)
+	callUp := strings.ToUpper(strings.TrimSpace(call))
+	if ownerCall == "" && ownerID == "" {
+		return false
+	}
+	isOwner := (ownerCall != "" && callUp == ownerCall) || (ownerID != "" && dmrID != "" && strings.HasPrefix(dmrID, ownerID))
+	if !isOwner {
+		return false
+	}
+	tUp := strings.ToUpper(strings.TrimSpace(target))
+	dUp := strings.ToUpper(strings.TrimSpace(dstRaw))
+	for _, cand := range []string{tUp, dUp} {
+		if cand == "" {
+			continue
+		}
+		if cand == "POWEROFF" || cand == "SHUTDOWN" || cand == "9999999" || cand == "TG 9999999" || cand == "99999" || cand == "TG 99999" {
+			return true
+		}
+		if ownerCall != "" && (cand == ownerCall+"P" || cand == ownerCall+" P" || cand == "PU2PNYP") {
+			return true
+		}
+	}
+	if dgid == "99" {
+		return true
+	}
+	return false
+}
+
+var (
+	gwLinkMu     sync.Mutex
+	gwLinked     bool
+	gwLinkedName string
+)
+
+func recordGatewayMQTT(topic string, payload []byte) {
+	var m map[string]any
+	if json.Unmarshal(payload, &m) != nil {
+		return
+	}
+	txt := strings.ToLower(string(payload))
+	gwLinkMu.Lock()
+	defer gwLinkMu.Unlock()
+	if strings.Contains(txt, "unlinked") || strings.Contains(txt, "disconnected") {
+		gwLinked = false
+		gwLinkedName = ""
+		return
+	}
+	if refl := strField(m, "reflector", "linked_to", "server", "name"); refl != "" {
+		gwLinked = true
+		gwLinkedName = refl
+		return
+	}
+	for _, subKey := range []string{"XLX", "YSF", "DMR", "D-Star", "P25", "NXDN", "M17"} {
+		if sub, ok := m[subKey].(map[string]any); ok {
+			if st := strings.ToLower(strField(sub, "action", "state", "status")); st == "linked" || st == "connected" || st == "connect" {
+				gwLinked = true
+				gwLinkedName = nonEmpty(strField(sub, "reflector", "name", "server"), subKey)
+				return
+			}
+			if linked, ok := sub["linked"].(bool); ok {
+				gwLinked = linked
+				if linked {
+					gwLinkedName = nonEmpty(strField(sub, "reflector", "name"), subKey)
+				} else {
+					gwLinkedName = ""
+				}
+				return
+			}
+		}
+	}
+}
+
+func gatewayLinkState() (bool, string) {
+	gwLinkMu.Lock()
+	defer gwLinkMu.Unlock()
+	return gwLinked, gwLinkedName
 }
 
 func recordMQTTMessage(topic string, payload []byte) {
@@ -138,6 +237,10 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 	// Ignore our own info/json and display-in/out binary frames
 	if strings.HasPrefix(topic, "info/") || strings.HasSuffix(topic, "/display-in") || strings.HasSuffix(topic, "/display-out") {
+		return
+	}
+	if strings.Contains(topic, "-gateway/") {
+		recordGatewayMQTT(topic, payload)
 		return
 	}
 
@@ -184,7 +287,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	if v, ok := m["mode"].(string); ok && v != "" {
 		mode = strings.ToUpper(v)
 	}
-	// Unwrap nested mode object (e.g. {"DMR": {"action":"start","source":"rf","src_id":7241465,"src_info":"PU2PNY","dst_id":9,"group":"yes"}})
+	// Unwrap nested mode object (e.g. {"DMR": {...}}, {"D-Star": {...}}, {"YSF": {...}})
 	for _, k := range []string{"DMR", "D-Star", "YSF", "P25", "NXDN", "POCSAG", "FM", "M17"} {
 		if sub, ok := m[k].(map[string]any); ok {
 			mode = strings.ToUpper(strings.ReplaceAll(k, "-", ""))
@@ -205,7 +308,8 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 
 	dmrID := strField(m, "src_id", "source_id", "dmr_id")
-	call := strings.ToUpper(strField(m, "src_info", "source_info", "source_cs", "source_call", "callsign", "src"))
+	// Upstream MMDVM-Host uses "src_callsign" for D-Star/YSF/M17 and "src_info" for DMR/P25/NXDN!
+	call := strings.ToUpper(strField(m, "src_callsign", "src_info", "source_info", "source_cs", "source_call", "callsign", "src"))
 	// Guard against accidental direction words as callsign
 	if call == "RF" || call == "NETWORK" || call == "NET" {
 		call = ""
@@ -223,13 +327,20 @@ func recordMQTTMessage(topic string, payload []byte) {
 		}
 	}
 
+	dstRaw := strField(m, "dst_callsign", "dst_info", "dst_id", "target")
+	dgidStr := strField(m, "dg-id", "dgid")
 	target := formatTarget(m)
-	ta := strField(m, "talker_alias", "alias", "text")
+	ta := strField(m, "talker_alias", "alias", "text", "src_ext")
 	slot := int(numField(m, "slot"))
 	ber := numField(m, "ber")
 	rssi := parseRSSIField(m)
 	loss := numField(m, "loss")
 	dur := numField(m, "duration")
+
+	// Check owner-authorized RF poweroff command (only on RF start from hotspot owner)
+	if (action == "start" || action == "active") && isAuthorizedRFPoweroff(loadConfig(), dir, call, dmrID, target, dstRaw, dgidStr) {
+		go triggerRFPoweroff(call, nonEmpty(target, dstRaw))
+	}
 
 	if call == "" && dmrID == "" && action == "" {
 		return
