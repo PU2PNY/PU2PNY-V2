@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
+import { api, closeOp, hzToMHz, OpState, postJSON, startOp, subscribeOp } from './api';
 import { Lang, tr } from './i18n';
 import { LiveView } from './views/LiveView';
 import { InternetView } from './views/InternetView';
@@ -107,6 +107,8 @@ export function App() {
   const [dash, setDash] = useState<any>({});
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [clock, setClock] = useState('--:--:--');
+  const [updBanner, setUpdBanner] = useState<{ version: string; notes: string; url: string; sha256: string } | null>(null);
+  const [updDismissed, setUpdDismissed] = useState(false);
 
   function navigate(target: string) {
     const url = new URL(target, location.origin);
@@ -135,12 +137,34 @@ export function App() {
     api('/api/dashboard').then(setDash).catch(() => {});
   };
 
+  const checkUpdatesSilently = () => {
+    api('/api/update', { timeoutMs: 12000 })
+      .then((d) => {
+        const rel = (d.releases || [])[0] || {};
+        if (d.available && rel.version && rel.version !== d.current) {
+          setUpdBanner({
+            version: rel.version,
+            notes: rel.notes || '',
+            url: rel.bundle_url || '',
+            sha256: rel.bundle_sha256 || '',
+          });
+        } else {
+          setUpdBanner(null);
+        }
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     api('/api/language')
       .then((d) => { if (d.language === 'pt' || d.language === 'en' || d.language === 'es') setLang(d.language); })
       .catch(() => {});
     refreshDash();
     api('/api/live').then((d) => setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] })).catch(() => {});
+
+    // Silently check for updates so a banner appears whenever fixes are published
+    const updTimer = window.setTimeout(checkUpdatesSilently, 2500);
+    const updIv = window.setInterval(() => { if (!document.hidden) checkUpdatesSilently(); }, 30 * 60 * 1000);
 
     // Real-time SSE stream for instant TX/RX updates across all tabs
     let es: EventSource | null = null;
@@ -160,10 +184,54 @@ export function App() {
     }, 1000);
     return () => {
       es?.close();
+      clearTimeout(updTimer);
+      clearInterval(updIv);
       clearInterval(dashIv);
       clearInterval(clkIv);
     };
   }, []);
+
+  async function applyBannerUpdate() {
+    if (!updBanner) return;
+    const op = startOp(`Atualizando para ${updBanner.version}`, 'Baixando pacote e validando SHA-256...');
+    try {
+      const r1 = await postJSON('/api/update', {
+        action: 'download', url: updBanner.url, sha256: updBanner.sha256, version: updBanner.version,
+      }, 15000);
+      if (r1.ok === false) throw new Error(r1.error || 'Falha ao iniciar download');
+      for (let i = 0; i < 180; i++) {
+        await new Promise((res) => setTimeout(res, 1000));
+        const st = await api('/api/update').catch(() => null);
+        if (!st) continue;
+        const up = st.updater || {};
+        op.step(up.message || 'Baixando atualização...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
+        if (up.state === 'downloaded') break;
+        if (up.state === 'error' || up.state === 'rolled_back') throw new Error(up.message || 'Falha no download');
+      }
+      op.step('Criando ponto de retorno e aplicando atualização...', 75);
+      const r2 = await postJSON('/api/update', {
+        action: 'install-staged', url: updBanner.url, sha256: updBanner.sha256, version: updBanner.version,
+      }, 15000);
+      if (r2.ok === false) throw new Error(r2.error || 'Falha ao aplicar atualização');
+      for (let i = 0; i < 120; i++) {
+        await new Promise((res) => setTimeout(res, 1000));
+        const st = await api('/api/update').catch(() => null);
+        if (!st) continue;
+        const up = st.updater || {};
+        op.step(up.message || 'Instalando...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
+        if (up.state === 'done') {
+          op.done('Atualização aplicada! Recarregando painel...', 2500);
+          setUpdBanner(null);
+          setTimeout(() => location.reload(), 2600);
+          return;
+        }
+        if (up.state === 'error' || up.state === 'rolled_back') throw new Error(up.message || 'Falha na instalação');
+      }
+      op.done('Atualização enviada. Aguarde alguns segundos e recarregue.');
+    } catch (e: any) {
+      op.error(e.message || 'Erro ao atualizar.');
+    }
+  }
 
   async function changeLang(next: Lang) {
     setLang(next);
@@ -207,7 +275,7 @@ export function App() {
             onClick={() => navigate('/expert')}
           >
             <span class="nav-dot" />
-            <span>{tr(lang, 'expert')} (OTA · Shell)</span>
+            <span>{tr(lang, 'expert')}</span>
           </button>
         </nav>
         <div class="nav-foot">
@@ -253,6 +321,18 @@ export function App() {
       </header>
 
       <main class="main-pane">
+        {updBanner && !updDismissed && (
+          <div class="panel" style="border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface));padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px;font-size:12.5px">
+              <span class="led g" />
+              <span><b>Nova atualização disponível:</b> <code class="mono">{updBanner.version}</code> — deseja atualizar agora?</span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn primary sm" onClick={applyBannerUpdate}>Atualizar agora</button>
+              <button type="button" class="btn sm" onClick={() => setUpdDismissed(true)}>Agora não</button>
+            </div>
+          </div>
+        )}
         {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
         {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
         {route === 'protocols' && <ProtocolsView dash={dash} onRefreshDash={refreshDash} />}

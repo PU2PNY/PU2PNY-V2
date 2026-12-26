@@ -542,6 +542,7 @@ var upstreamHostSources = []hostSource{
 	{"DCS_Hosts.txt", "https://www.pistar.uk/downloads/DCS_Hosts.txt", 10},
 	{"XLXHosts.txt", "https://www.pistar.uk/downloads/XLXHosts.txt", 10},
 	{"M17Hosts.txt", "https://hostfiles.refcheck.radio/M17Hosts.txt", 10},
+	{"DMRIds.dat", "https://radioid.net/static/dmrid.dat", 1000},
 }
 
 func refreshHostfiles() (okCount, failCount int) {
@@ -549,9 +550,9 @@ func refreshHostfiles() (okCount, failCount int) {
 	defer catalogMu.Unlock()
 	dst := hostsDataDir()
 	_ = os.MkdirAll(dst, 0o755)
-	client := &http.Client{Timeout: 18 * time.Second}
+	client := &http.Client{Timeout: 25 * time.Second}
 	for _, src := range upstreamHostSources {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 		if err != nil {
 			cancel()
@@ -565,7 +566,7 @@ func refreshHostfiles() (okCount, failCount int) {
 			failCount++
 			continue
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		resp.Body.Close()
 		cancel()
 		if rerr != nil || resp.StatusCode != 200 {

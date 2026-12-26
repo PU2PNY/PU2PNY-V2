@@ -3,17 +3,24 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Pure-Go lightweight MQTT 3.1.1 subscriber to local mosquitto (127.0.0.1:1883).
-// Consumes g4klx/MMDVM-Host JSON telemetry on topic "host/#" with near-zero CPU/RAM
-// to drive real-time Ao Vivo, Histórico, BER, RSSI, Talker Alias, and Contacts.
+// Pure-Go lightweight MQTT 3.1.1 client to local mosquitto (127.0.0.1:1883).
+// 1. Consumes g4klx/MMDVM-Host JSON telemetry on "host/#" (exact upstream schema:
+//    source="rf"|"network", src_id, src_info, dst_id, group, slot, ber, loss, duration,
+//    rssi={"min","max","ave"} or int, plus standalone RSSI/BER frames) to drive Ao Vivo,
+//    Histórico, Operator Photo lookup, and Auto-BER calibration.
+// 2. Acts as built-in SysInfo responder on "info/command" -> "info/json" so MMDVM-Display
+//    (Nextion via modem/USB and OLED I2C) receives Callsign, DMR ID, RX/TX Frequency,
+//    IPv4 addresses, and CPU temperature/frequency/load without any extra daemon!
 
 type LiveEvent struct {
 	Timestamp   string  `json:"timestamp"`
@@ -44,13 +51,26 @@ var (
 	liveMaxHist = 200
 	sseMu       sync.Mutex
 	sseClients  = map[chan []byte]struct{}{}
+
+	mqttWriteMu sync.Mutex
+	mqttActive  net.Conn
 )
 
 func enrichLiveEvent(ev *LiveEvent) {
-	if ev == nil || ev.Callsign == "" {
+	if ev == nil {
 		return
 	}
-	if prof := getCachedOperator(ev.Callsign); prof != nil {
+	key := strings.TrimSpace(ev.Callsign)
+	if key == "" || strings.EqualFold(key, "RF") || strings.EqualFold(key, "NETWORK") {
+		key = strings.TrimSpace(ev.DMRID)
+	}
+	if key == "" {
+		return
+	}
+	if prof := getCachedOperator(key); prof != nil {
+		if prof.Callsign != "" && (ev.Callsign == "" || opIDRx.MatchString(ev.Callsign)) {
+			ev.Callsign = prof.Callsign
+		}
 		if prof.Name != "" {
 			ev.Name = prof.Name
 		}
@@ -80,23 +100,91 @@ func broadcastLiveSSE() {
 	sseMu.Unlock()
 }
 
+func parseRSSIField(m map[string]any) int {
+	v, ok := m["rssi"]
+	if !ok || v == nil {
+		return 0
+	}
+	switch t := v.(type) {
+	case float64:
+		return int(t)
+	case map[string]any:
+		if ave := numField(t, "ave", "avg", "max", "min"); ave != 0 {
+			return int(ave)
+		}
+	}
+	return 0
+}
+
+func formatTarget(m map[string]any) string {
+	dst := strField(m, "dst_info", "destination_info", "dst_id", "destination_id", "dst", "target", "talkgroup")
+	if dst == "" {
+		return ""
+	}
+	grp := strings.ToLower(strField(m, "group"))
+	if (grp == "yes" || grp == "true" || grp == "1") && !strings.HasPrefix(strings.ToUpper(dst), "TG") {
+		if _, err := strconv.Atoi(dst); err == nil {
+			return "TG " + dst
+		}
+	}
+	return dst
+}
+
 func recordMQTTMessage(topic string, payload []byte) {
+	// Answer MMDVM-Display SysInfo queries on info/command -> info/json
+	if topic == "info/command" {
+		handleDisplayInfoCommand(strings.TrimSpace(string(payload)))
+		return
+	}
+	// Ignore our own info/json and display-in/out binary frames
+	if strings.HasPrefix(topic, "info/") || strings.HasSuffix(topic, "/display-in") || strings.HasSuffix(topic, "/display-out") {
+		return
+	}
+
 	var m map[string]any
 	if json.Unmarshal(payload, &m) != nil {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
+	// Handle standalone live RSSI / BER telemetry frames emitted mid-transmission by MMDVM-Host
+	if rssiObj, ok := m["RSSI"].(map[string]any); ok {
+		val := int(numField(rssiObj, "value", "ave", "rssi"))
+		if val != 0 {
+			liveMu.Lock()
+			if liveActive != nil {
+				liveActive.RSSI = val
+				liveMu.Unlock()
+				broadcastLiveSSE()
+				return
+			}
+			liveMu.Unlock()
+		}
+		return
+	}
+	if berObj, ok := m["BER"].(map[string]any); ok {
+		val := numField(berObj, "value", "ber")
+		liveMu.Lock()
+		if liveActive != nil {
+			liveActive.BER = val
+			liveMu.Unlock()
+			broadcastLiveSSE()
+			return
+		}
+		liveMu.Unlock()
+		return
+	}
+
 	// g4klx/MMDVM-Host publishes JSON events under host/json or host/DMR, host/D-Star, host/YSF, etc.
 	mode := ""
 	parts := strings.Split(topic, "/")
-	if len(parts) >= 2 {
+	if len(parts) >= 2 && !strings.EqualFold(parts[1], "json") {
 		mode = strings.ToUpper(parts[1])
 	}
 	if v, ok := m["mode"].(string); ok && v != "" {
 		mode = strings.ToUpper(v)
 	}
-	// Flatten nested mode object (e.g. {"DMR": {"action": "start", "source_info": ...}})
+	// Unwrap nested mode object (e.g. {"DMR": {"action":"start","source":"rf","src_id":7241465,"src_info":"PU2PNY","dst_id":9,"group":"yes"}})
 	for _, k := range []string{"DMR", "D-Star", "YSF", "P25", "NXDN", "POCSAG", "FM", "M17"} {
 		if sub, ok := m[k].(map[string]any); ok {
 			mode = strings.ToUpper(strings.ReplaceAll(k, "-", ""))
@@ -106,30 +194,57 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 
 	action := strings.ToLower(strField(m, "action", "state", "event"))
-	call := strings.ToUpper(strField(m, "source_info", "source_cs", "callsign", "src", "source"))
-	dmrID := strField(m, "source_id", "dmr_id")
-	target := strField(m, "destination_info", "destination_id", "dst", "target", "talkgroup")
-	dir := strField(m, "source", "direction")
-	if strings.EqualFold(dir, "rf") {
+	// Upstream MMDVM-Host uses "source" for direction ("rf" | "network"), NEVER for callsign!
+	dirRaw := strings.ToLower(strField(m, "source", "direction"))
+	dir := ""
+	switch dirRaw {
+	case "rf":
 		dir = "RF"
-	} else if dir != "" {
+	case "network", "net":
 		dir = "Network"
 	}
-	ta := strField(m, "talker_alias", "alias")
+
+	dmrID := strField(m, "src_id", "source_id", "dmr_id")
+	call := strings.ToUpper(strField(m, "src_info", "source_info", "source_cs", "source_call", "callsign", "src"))
+	// Guard against accidental direction words as callsign
+	if call == "RF" || call == "NETWORK" || call == "NET" {
+		call = ""
+	}
+	// Clean trailing info after space in src_info if present (e.g. "PU2PNY   " or "PU2PNY Dario")
+	if call != "" {
+		call = strings.Fields(call)[0]
+	}
+	// If callsign is empty but we have numeric DMR ID, resolve via local DMRIds.dat / RadioID cache
+	if call == "" && dmrID != "" {
+		if cLocal := lookupLocalDMRCall(dmrID); cLocal != "" {
+			call = cLocal
+		} else {
+			call = dmrID
+		}
+	}
+
+	target := formatTarget(m)
+	ta := strField(m, "talker_alias", "alias", "text")
 	slot := int(numField(m, "slot"))
 	ber := numField(m, "ber")
-	rssi := int(numField(m, "rssi"))
+	rssi := parseRSSIField(m)
 	loss := numField(m, "loss")
 	dur := numField(m, "duration")
 
-	if call == "" && action == "" {
+	if call == "" && dmrID == "" && action == "" {
 		return
 	}
 
 	liveMu.Lock()
 	changed := false
+	var rfEndedBER float64
+	var rfEndedCall string
+	var isRFEnded bool
 
 	if action == "start" || action == "late_entry" || action == "active" {
+		if dir == "" {
+			dir = "RF"
+		}
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
 			Callsign: call, DMRID: dmrID, Target: target, Slot: slot,
@@ -145,6 +260,12 @@ func recordMQTTMessage(topic string, payload []byte) {
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, Duration: dur, State: "ended",
 		}
 		if liveActive != nil {
+			if ev.Mode == "" {
+				ev.Mode = liveActive.Mode
+			}
+			if ev.Direction == "" {
+				ev.Direction = liveActive.Direction
+			}
 			if ev.Callsign == "" {
 				ev.Callsign = liveActive.Callsign
 			}
@@ -154,45 +275,69 @@ func recordMQTTMessage(topic string, payload []byte) {
 			if ev.Target == "" {
 				ev.Target = liveActive.Target
 			}
+			if ev.Slot == 0 {
+				ev.Slot = liveActive.Slot
+			}
 			if ev.TalkerAlias == "" {
 				ev.TalkerAlias = liveActive.TalkerAlias
+			}
+			if ev.RSSI == 0 {
+				ev.RSSI = liveActive.RSSI
+			}
+		}
+		if ev.Direction == "" {
+			// RF transmissions report BER with 0 loss when source is omitted on end
+			if ev.Loss > 0 {
+				ev.Direction = "Network"
+			} else {
+				ev.Direction = "RF"
 			}
 		}
 		enrichLiveEvent(&ev)
 		liveActive = nil
-		if ev.Callsign != "" {
+		if ev.Callsign != "" || ev.DMRID != "" {
 			liveHistory = append([]LiveEvent{ev}, liveHistory...)
 			if len(liveHistory) > liveMaxHist {
 				liveHistory = liveHistory[:liveMaxHist]
 			}
 		}
+		if ev.Direction == "RF" && ev.BER > 0 && ev.Duration >= 0.8 {
+			isRFEnded = true
+			rfEndedBER = ev.BER
+			rfEndedCall = ev.Callsign
+		}
+		changed = true
+	} else if liveActive != nil && ta != "" {
+		// Talker Alias update mid-transmission
+		liveActive.TalkerAlias = ta
 		changed = true
 	}
 	liveMu.Unlock()
 	if changed {
 		broadcastLiveSSE()
 	}
+	if isRFEnded {
+		recordRFBERSample(rfEndedCall, rfEndedBER)
+	}
 }
 
 func strField(m map[string]any, keys ...string) string {
 	for _, k := range keys {
-		if v, ok := m[k]; ok {
+		if v, ok := m[k]; ok && v != nil {
 			switch t := v.(type) {
 			case string:
 				if strings.TrimSpace(t) != "" {
 					return strings.TrimSpace(t)
 				}
 			case float64:
-				return strings.TrimSuffix(strings.TrimSuffix(jsonNumber(t), ".0"), ".")
+				if t == float64(int64(t)) {
+					return strconv.FormatInt(int64(t), 10)
+				}
+				return strconv.FormatFloat(t, 'f', -1, 64)
 			}
 		}
 	}
 	return ""
-}
-
-func jsonNumber(f float64) string {
-	b, _ := json.Marshal(f)
-	return string(b)
 }
 
 func numField(m map[string]any, keys ...string) float64 {
@@ -279,19 +424,23 @@ func historySummaryHandler(w http.ResponseWriter, r *http.Request) {
 	defer liveMu.Unlock()
 	byMode := map[string]int{}
 	uniqueCalls := map[string]bool{}
-	for _, ev := range liveHistory {
-		if ev.Mode != "" {
-			byMode[ev.Mode]++
+	hist := make([]LiveEvent, len(liveHistory))
+	for i, ev := range liveHistory {
+		cp := ev
+		enrichLiveEvent(&cp)
+		hist[i] = cp
+		if cp.Mode != "" {
+			byMode[cp.Mode]++
 		}
-		if ev.Callsign != "" {
-			uniqueCalls[ev.Callsign] = true
+		if cp.Callsign != "" {
+			uniqueCalls[cp.Callsign] = true
 		}
 	}
 	writeJSON(w, 200, map[string]any{
-		"total":            len(liveHistory),
+		"total":            len(hist),
 		"unique_callsigns": len(uniqueCalls),
 		"by_mode":          byMode,
-		"history":          liveHistory,
+		"history":          hist,
 	})
 }
 
@@ -301,22 +450,139 @@ func contactsHandler(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	out := []map[string]any{}
 	for _, ev := range liveHistory {
-		if ev.Callsign == "" || seen[ev.Callsign] {
+		cp := ev
+		enrichLiveEvent(&cp)
+		if cp.Callsign == "" || seen[cp.Callsign] {
 			continue
 		}
-		seen[ev.Callsign] = true
+		seen[cp.Callsign] = true
 		out = append(out, map[string]any{
-			"callsign":     ev.Callsign,
-			"talker_alias": ev.TalkerAlias,
-			"last_mode":    ev.Mode,
-			"last_target":  ev.Target,
-			"last_seen":    ev.Timestamp,
+			"callsign":     cp.Callsign,
+			"name":         cp.Name,
+			"talker_alias": cp.TalkerAlias,
+			"last_mode":    cp.Mode,
+			"last_target":  cp.Target,
+			"last_seen":    cp.Timestamp,
 		})
 	}
 	writeJSON(w, 200, out)
 }
 
-// ---- Minimal MQTT 3.1.1 client (CONNECT + SUBSCRIBE host/# + PINGREQ) ------
+// ---- Built-in SysInfo MQTT Responder for MMDVM-Display (Nextion & OLED) ----
+
+func mqttPublish(topic string, payload []byte) {
+	mqttWriteMu.Lock()
+	conn := mqttActive
+	if conn == nil {
+		mqttWriteMu.Unlock()
+		return
+	}
+	body := append(mqttEncodeString(topic), payload...)
+	pkt := append([]byte{0x30}, mqttEncodeRemLen(len(body))...)
+	pkt = append(pkt, body...)
+	_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Write(pkt)
+	mqttWriteMu.Unlock()
+}
+
+func buildHostConfigInfoJSON() []byte {
+	return buildHostConfigInfoJSONFrom(loadConfig())
+}
+
+func buildHostConfigInfoJSONFrom(c Config) []byte {
+	duplex := "0"
+	if strings.EqualFold(c.UseMode, "repeater") {
+		duplex = "1"
+	}
+	rx := c.RXHz
+	if rx == 0 {
+		rx = 433500000
+	}
+	tx := c.TXHz
+	if tx == 0 {
+		tx = rx
+	}
+	b, _ := json.Marshal(map[string]any{
+		"MMDVM-Host": map[string]any{
+			"General": map[string]string{
+				"Callsign": nonEmpty(c.Callsign, "PU2PNY"),
+				"Id":       nonEmpty(c.DMRID, "0"),
+				"Duplex":   duplex,
+			},
+			"Modem": map[string]string{
+				"RXFrequency": strconv.FormatInt(rx, 10),
+				"TXFrequency": strconv.FormatInt(tx, 10),
+			},
+		},
+	})
+	return b
+}
+
+func buildAddressesInfoJSON() []byte {
+	addrs := []map[string]string{}
+	for _, ifc := range []string{"eth0", apIface} {
+		if ips := ipv4Of(ifc); len(ips) > 0 {
+			addrs = append(addrs, map[string]string{
+				"name": ifc,
+				"ipv4": strings.Split(ips[0], "/")[0],
+			})
+		}
+	}
+	if len(addrs) == 0 {
+		addrs = append(addrs, map[string]string{"name": "wlan0", "ipv4": "10.43.0.1"})
+	}
+	b, _ := json.Marshal(map[string]any{"Addresses": addrs})
+	return b
+}
+
+func buildCPUInfoJSON() []byte {
+	cpu := cpuPct.get()
+	temp := temperatureC()
+	freqMHz := 1000
+	if raw := strings.TrimSpace(readFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")); raw != "" {
+		if khz, err := strconv.Atoi(raw); err == nil && khz > 0 {
+			freqMHz = khz / 1000
+		}
+	}
+	b, _ := json.Marshal(map[string]any{
+		"CPU": map[string]any{
+			"temperature": temp,
+			"frequency":   freqMHz,
+			"load":        cpu,
+		},
+	})
+	return b
+}
+
+func publishDisplayInfoMQTT() {
+	mqttPublish("info/json", buildHostConfigInfoJSON())
+	mqttPublish("info/json", buildAddressesInfoJSON())
+	mqttPublish("info/json", buildCPUInfoJSON())
+}
+
+func publishDisplayInfoMQTTWithConfig(c Config) {
+	mqttPublish("info/json", buildHostConfigInfoJSONFrom(c))
+	mqttPublish("info/json", buildAddressesInfoJSON())
+	mqttPublish("info/json", buildCPUInfoJSON())
+}
+
+func handleDisplayInfoCommand(cmd string) {
+	lc := strings.ToLower(strings.TrimSpace(cmd))
+	switch {
+	case strings.HasPrefix(lc, "config"):
+		mqttPublish("info/json", buildHostConfigInfoJSON())
+	case lc == "addresses":
+		mqttPublish("info/json", buildAddressesInfoJSON())
+	case lc == "cpu":
+		mqttPublish("info/json", buildCPUInfoJSON())
+	default:
+		if strings.Contains(lc, "mmdvm") {
+			mqttPublish("info/json", buildHostConfigInfoJSON())
+		}
+	}
+}
+
+// ---- Minimal MQTT 3.1.1 client (CONNECT + SUBSCRIBE # + PUBLISH + PINGREQ) -
 
 func mqttEncodeString(s string) []byte {
 	b := make([]byte, 2+len(s))
@@ -366,6 +632,11 @@ func startMQTTLiveSubscriber() {
 			continue
 		}
 		_ = runMQTTSession(conn)
+		mqttWriteMu.Lock()
+		if mqttActive == conn {
+			mqttActive = nil
+		}
+		mqttWriteMu.Unlock()
 		_ = conn.Close()
 		time.Sleep(3 * time.Second)
 	}
@@ -376,7 +647,7 @@ func runMQTTSession(conn net.Conn) error {
 	var vh []byte
 	vh = append(vh, mqttEncodeString("MQTT")...)
 	vh = append(vh, 0x04, 0x02, 0x00, 0x2D)
-	pl := mqttEncodeString("pu2pnyd-live")
+	pl := mqttEncodeString(fmt.Sprintf("pu2pnyd-%d", time.Now().UnixNano()%100000))
 	body := append(vh, pl...)
 	pkt := append([]byte{0x10}, mqttEncodeRemLen(len(body))...)
 	pkt = append(pkt, body...)
@@ -391,7 +662,7 @@ func runMQTTSession(conn net.Conn) error {
 		return io.ErrUnexpectedEOF
 	}
 
-	// SUBSCRIBE to "#" (local broker has only MMDVM-Host/gateways)
+	// SUBSCRIBE to "#" (local broker has only MMDVM-Host, gateways, and MMDVM-Display)
 	subBody := []byte{0x00, 0x01} // Packet ID = 1
 	subBody = append(subBody, mqttEncodeString("#")...)
 	subBody = append(subBody, 0x00) // QoS 0
@@ -401,17 +672,37 @@ func runMQTTSession(conn net.Conn) error {
 		return err
 	}
 
+	mqttWriteMu.Lock()
+	mqttActive = conn
+	mqttWriteMu.Unlock()
+
+	// Publish initial host config, IP, and CPU info for Nextion/OLED displays immediately
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		publishDisplayInfoMQTT()
+	}()
+
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		t := time.NewTicker(30 * time.Second)
-		defer t.Stop()
+		pingT := time.NewTicker(30 * time.Second)
+		infoT := time.NewTicker(15 * time.Second)
+		defer pingT.Stop()
+		defer infoT.Stop()
 		for {
 			select {
 			case <-done:
 				return
-			case <-t.C:
-				_, _ = conn.Write([]byte{0xC0, 0x00}) // PINGREQ
+			case <-pingT.C:
+				mqttWriteMu.Lock()
+				if mqttActive == conn {
+					_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					_, _ = conn.Write([]byte{0xC0, 0x00}) // PINGREQ
+				}
+				mqttWriteMu.Unlock()
+			case <-infoT.C:
+				mqttPublish("info/json", buildCPUInfoJSON())
+				mqttPublish("info/json", buildAddressesInfoJSON())
 			}
 		}
 	}()

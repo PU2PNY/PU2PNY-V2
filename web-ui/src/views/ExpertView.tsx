@@ -245,29 +245,29 @@ export function ExpertView() {
         </div>
       </section>
 
-      {/* 2. OTA Updates + Rollback (EXCLUSIVELY in Expert!) */}
+      {/* 2. Buscar atualizações + Rollback (EXCLUSIVELY in Expert!) */}
       <div class="grid-2">
         <section class="panel">
           <div class="panel-head">
-            <h2>Atualização OTA & Rollback</h2>
+            <h2>Buscar atualizações</h2>
             <span class={`chip mono ${ota.available ? 'live-tx' : 'live-rx'}`}>
-              {otaChecking ? 'Verificando...' : ota.available ? `Nova: ${ota.latest}` : `Atual: ${ota.current || '—'}`}
+              {otaChecking ? 'Verificando...' : ota.available ? `Disponível: ${ota.latest}` : `Atualizado (${ota.current || '—'})`}
             </span>
           </div>
           {ota.check_error && (
             <div class="banner warn" style="margin-bottom:8px">
-              Não foi possível consultar o servidor OTA: <code class="mono">{ota.check_error}</code>. Verifique Internet/NTP e clique em <b>Verificar OTA</b>.
+              Não foi possível consultar atualizações: <code class="mono">{ota.check_error}</code>. Verifique Internet/NTP e clique em <b>Buscar atualizações</b>.
             </div>
           )}
           <div class="kv-list" style="margin-bottom:10px">
             <div class="kv"><span>Versão instalada</span><b class="mono">{ota.current || '—'}</b></div>
-            <div class="kv"><span>Última disponível</span><b class="mono">{ota.latest || '—'}</b></div>
-            <div class="kv"><span>Estado</span><b>{up.message || up.state || 'Pronto'}</b></div>
+            <div class="kv"><span>Última versão</span><b class="mono">{ota.latest || '—'}</b></div>
+            <div class="kv"><span>Estado</span><b>{up.message || up.state || (ota.available ? 'Nova atualização pronta' : 'Sistema atualizado')}</b></div>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" disabled={otaChecking} onClick={() => loadOta(true)}>↻ Verificar OTA</button>
+            <button type="button" class="btn" disabled={otaChecking} onClick={() => loadOta(true)}>↻ Buscar atualizações</button>
             {ota.available && !staged && (
-              <button type="button" class="btn primary" onClick={() => runOtaAction('download')}>Baixar {rel.version}</button>
+              <button type="button" class="btn primary" onClick={() => runOtaAction('download')}>Atualizar ({rel.version})</button>
             )}
             {staged && (
               <button type="button" class="btn good" onClick={() => { if (confirm(`Instalar ${rel.version} validado por SHA-256? O hotspot será reiniciado.`)) runOtaAction('install-staged'); }}>
@@ -288,9 +288,9 @@ export function ExpertView() {
           )}
         </section>
 
-        {/* 3. Backup / Reset / SSH / QRZ */}
+        {/* 3. Backup / Reset / SSH / Fotos QRZ */}
         <section class="panel">
-          <div class="panel-head"><h2>Backup, Reset, SSH & QRZ</h2></div>
+          <div class="panel-head"><h2>Backup, Reset, SSH & Fotos</h2></div>
           <div class="btn-row" style="margin-bottom:10px">
             <a class="btn" href="/api/config/export">Exportar backup (.tar.gz)</a>
             <input type="file" ref={fileRef} accept=".tar.gz,.tgz" style="font-size:11.5px;max-inline-size:190px" />
@@ -305,13 +305,36 @@ export function ExpertView() {
 
           <div style="padding-top:10px;border-top:1px solid var(--border)">
             <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">
-              QRZ XML (OPCIONAL PARA FOTOS EM ALTA RESOLUÇÃO) · {qrz.configured ? `Ativo (${qrz.username})` : 'Modo público automático'}
+              QRZ XML (FOTOS AUTOMÁTICAS DOS OPERADORES NO AO VIVO) · {qrz.configured ? `Ativo (${qrz.username})` : 'Não configurado'}
             </div>
-            <div class="inline-input">
+            <div class="inline-input" style="margin-bottom:10px">
               <input value={qrzUser} onInput={(e: any) => setQrzUser(e.currentTarget.value)} placeholder="Usuário QRZ" />
               <input type="password" value={qrzPass} onInput={(e: any) => setQrzPass(e.currentTarget.value)} placeholder="Senha QRZ" />
               <button type="button" class="btn sm primary" onClick={saveQrz}>Salvar</button>
               {qrz.configured && <button type="button" class="btn sm danger" onClick={removeQrz}>Remover</button>}
+            </div>
+            <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">
+              FOTO LOCAL DA ESTAÇÃO (JPG / PNG / WEBP)
+            </div>
+            <div class="btn-row">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                style="font-size:11.5px;max-inline-size:210px"
+                onChange={async (e: any) => {
+                  const f = e.currentTarget.files?.[0];
+                  if (!f) return;
+                  const op = startOp('Enviando foto', 'Salvando foto local da estação...');
+                  try {
+                    const fd = new FormData();
+                    fd.append('photo', f);
+                    const res = await fetch('/api/operator/photo/upload', { method: 'POST', body: fd });
+                    const j = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+                    op.done(j.message || 'Foto salva!');
+                  } catch (err: any) { op.error(err.message); }
+                }}
+              />
             </div>
           </div>
         </section>

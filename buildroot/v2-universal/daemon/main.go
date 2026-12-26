@@ -270,6 +270,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		"display_core_active":  procAlive("MMDVM-Display") || procAlive("NextionDriver-pu2pny"),
 		"mqtt_active":          procAlive("mosquitto"),
 		"mdns_active":          mdnsRunning.Load(),
+		"ber_auto":             autoBERSnapshot(),
 		"updated":              time.Now().UTC().Format(time.RFC3339),
 	})
 }
@@ -486,6 +487,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/protocol/apply", protocolApplyHandler)
 	mux.HandleFunc("/api/protocol/profiles", protocolProfilesHandler)
 	mux.HandleFunc("/api/rf/ber-calibration", berCalibrationHandler)
+	mux.HandleFunc("/api/rf/ber-auto", berAutoHandler)
 	mux.HandleFunc("/api/wifi/scan", wifiScanHandler)
 	mux.HandleFunc("/api/network/connect", wifiConnectHandler)
 	mux.HandleFunc("/api/network/connect/status", wifiStatusHandler)

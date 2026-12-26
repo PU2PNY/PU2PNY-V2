@@ -485,10 +485,10 @@ p{color:var(--muted);margin:0 0 16px}
     bar.style.animation="wizslide 1.2s ease-in-out infinite alternate";
     bar.style.width="36%";bar.style.background="var(--blue)";
     $("reconnectTitle").textContent=t("reconnectTitle");
-    txt.innerHTML=esc(t("reconnectSending"))+" <b>"+esc(ssid)+"</b>...";
-    hint.textContent=t("reconnectHint");
+    txt.innerHTML=esc(t("reconnectSending"))+" <b>"+esc(ssid)+"</b>...<br><span style=\"font-size:12px;opacity:.85\">"+esc(t("reconnectHint"))+"</span>";
+    hint.textContent="Aguardando conexão em "+ssid+" para abrir Protocolos automaticamente...";
 
-    var deadline=Date.now()+90000,offlineSeen=false;
+    var offlineSeen=false;
     while(true){
       try{
         var st=await api("/api/network/connect/status");
@@ -498,9 +498,9 @@ p{color:var(--muted);margin:0 0 16px}
           if(ip&&reconnectCandidates.indexOf("http://"+ip)<0)reconnectCandidates.push("http://"+ip);
           bar.style.animation="none";bar.style.transform="none";bar.style.width="100%";bar.style.background="var(--green)";
           txt.innerHTML="<b>"+esc(t("reconnectDone"))+"</b>"+(ip?"<br>"+esc(t("wifiIPLabel"))+": <b>"+esc(ip)+"</b>":"");
-          hint.textContent="http://pu2pny.local/protocols";
+          hint.textContent="Abrindo configuração de Protocolos...";
           try{await api("/api/setup/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({complete:true})})}catch(_){}
-          for(var k=0;k<40;k++){
+          for(var k=0;k<60;k++){
             var base=await findReconnectedBase();
             if(base){location.replace(base+"/protocols?setup=1");return}
             await new Promise(function(r){setTimeout(r,500)});
@@ -519,21 +519,17 @@ p{color:var(--muted);margin:0 0 16px}
       }catch(_){
         if(!offlineSeen){
           offlineSeen=true;
-          txt.innerHTML="<b>"+esc(t("reconnectSwitched"))+"</b>";
-          acts.classList.remove("hidden");
+          txt.innerHTML="<b>"+esc(t("reconnectSwitched"))+"</b><br><span style=\"font-size:12px;opacity:.85\">Conecte seu celular/PC na rede <b>"+esc(ssid)+"</b>. Esta janela fecha automaticamente assim que a tela de Protocolos abrir.</span>";
+          hint.textContent="Procurando hotspot em http://pu2pny.local ...";
         }
         var found=await findReconnectedBase();
         if(found){
           bar.style.animation="none";bar.style.transform="none";bar.style.width="100%";bar.style.background="var(--green)";
           txt.innerHTML="<b>"+esc(t("reconnectDone"))+"</b>";
+          hint.textContent="Abrindo configuração de Protocolos...";
           location.replace(found+"/protocols?setup=1");
           return;
         }
-      }
-      if(Date.now()>deadline){
-        txt.innerHTML="<b>"+esc(t("reconnectSlow"))+"</b>";
-        acts.classList.remove("hidden");
-        deadline=Date.now()+120000;
       }
       await new Promise(function(r){setTimeout(r,800)});
     }

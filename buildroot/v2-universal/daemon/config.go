@@ -467,6 +467,10 @@ GatewayAddress=127.0.0.1
 GatewayPort=17010
 Debug=0
 
+[DMR Id Lookup]
+File=%s
+Time=24
+
 [Lock File]
 Enable=0
 
@@ -496,6 +500,7 @@ Port=7642
 		protoOn(c.Protocol, "POCSAG"),
 		protoOn(c.Protocol, "FM"),
 		protoOn(c.Protocol, "M17"),
+		filepath.Join(hostsDataDir(), "DMRIds.dat"),
 		duplex,
 	)
 }
@@ -509,12 +514,18 @@ func writeAllRadioConfigs(c Config) error {
 		return err
 	}
 	cleanFlagFiles()
+	// Always keep display configs synced regardless of protocol state
+	defer func() {
+		_ = writeDisplayConfigs(loadDisplayConfig())
+		publishDisplayInfoMQTTWithConfig(c)
+	}()
 
 	proto := strings.ToUpper(strings.TrimSpace(c.Protocol))
 	if proto == "" {
 		return nil
 	}
-	if proto != "DSTAR" && (c.ServerAddress == "" || c.ServerPort == 0) {
+	isXLX := strings.EqualFold(c.NetworkKind, "XLX") || strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.ServerName)), "XLX")
+	if proto != "DSTAR" && !isXLX && (c.ServerAddress == "" || c.ServerPort == 0) {
 		return nil
 	}
 
@@ -568,30 +579,78 @@ func writeAllRadioConfigs(c Config) error {
 		touchFlag("enable.fm")
 	}
 
-	// Also refresh display config cleanly
-	_ = writeDisplayConfigs(loadDisplayConfig())
 	return nil
 }
 
 func writeDMRGatewayINI(c Config) error {
-	id := strings.TrimSpace(c.DMRID)
+	baseID := strings.TrimSpace(c.DMRID)
+	if baseID == "" {
+		baseID = "0000000"
+	}
+	netID := baseID
+	isXLX := strings.EqualFold(c.NetworkKind, "XLX") || strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.ServerName)), "XLX")
 	// Only append 2-digit ESSID when operator entered a 7-digit base DMR ID (avoid 11-digit login rejection)
-	if len(id) == 7 && len(c.ESSID) == 2 && !strings.EqualFold(c.NetworkKind, "XLX") {
-		id = id + c.ESSID
+	if len(netID) == 7 && len(c.ESSID) == 2 && !isXLX {
+		netID = netID + c.ESSID
 	}
 	pw := c.ServerPassword
 	if pw == "" {
 		pw = "passw0rd"
 	}
-	name := c.ServerName
-	if name == "" {
-		name = "DMR_Network_1"
+	name := nonEmpty(c.ServerName, "DMR_Network_1")
+	cs := nonEmpty(c.Callsign, "N0CALL")
+	duplex := 0
+	if strings.EqualFold(c.UseMode, "repeater") {
+		duplex = 1
+	}
+	slot1, slot2 := 1, 1
+	xlxSlot := 2
+	if duplex == 0 {
+		if c.DMRSlot == "1" {
+			slot1, slot2, xlxSlot = 1, 0, 1
+		} else {
+			slot1, slot2, xlxSlot = 0, 1, 2
+		}
+	}
+	ccVal := c.ColorCode
+	if ccVal < 0 || ccVal > 15 {
+		ccVal = 1
+	}
+	xlxStartup := "026"
+	if m := digitsRx.FindString(name); m != "" {
+		if len(m) > 3 {
+			m = m[len(m)-3:]
+		}
+		for len(m) < 3 {
+			m = "0" + m
+		}
+		xlxStartup = m
+	}
+	xlxMod := strings.ToUpper(strings.TrimSpace(c.Module))
+	if len(xlxMod) != 1 || xlxMod[0] < 'A' || xlxMod[0] > 'Z' {
+		xlxMod = "D"
+	}
+	xlxFile := filepath.Join(hostsDataDir(), "XLXHosts.txt")
+	dmrNetEnabled := 1
+	xlxEnabled := 0
+	if isXLX {
+		dmrNetEnabled = 0
+		xlxEnabled = 1
+	}
+	dmrPort := c.ServerPort
+	if dmrPort <= 0 {
+		dmrPort = 62031
 	}
 	ini := fmt.Sprintf(`[General]
-Daemon=0
+Id=%s
+RptAddress=127.0.0.1
+RptPort=62032
+LocalAddress=127.0.0.1
+LocalPort=62031
 RFTimeout=10
 NetTimeout=10
 RuleTrace=0
+Daemon=0
 Debug=0
 
 [Log]
@@ -604,11 +663,20 @@ Port=1883
 Keepalive=60
 Name=dmr-gateway
 
+[Voice]
+Enabled=0
+Language=en_GB
+Directory=/usr/local/share/dmrgateway/Audio
+
 [Info]
-Enabled=1
+Callsign=%s
 RXFrequency=%d
 TXFrequency=%d
 Power=1
+ColorCode=%d
+Duplex=%d
+Slot1=%d
+Slot2=%d
 Latitude=%.4f
 Longitude=%.4f
 Height=0
@@ -616,15 +684,24 @@ Location=%s
 Description=PU2PNY-V2
 URL=https://pu2pny.local
 
-[MMDVM Network]
-LocalAddress=127.0.0.1
-LocalPort=62031
-RptAddress=127.0.0.1
-RptPort=62032
+[XLX Network]
+Enabled=%d
+Id=%s
+File=%s
+Port=62030
+Password=%s
+ReloadTime=60
+Slot=%d
+TG=6
+Base=64000
+Startup=%s
+Module=%s
+Relink=10
+UserControl=1
 Debug=0
 
 [DMR Network 1]
-Enabled=1
+Enabled=%d
 Name=%s
 Id=%s
 Address=%s
@@ -637,8 +714,10 @@ PassAllPC=1
 PassAllPC=2
 PassAllTG=1
 PassAllTG=2
-`, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		name, id, c.ServerAddress, c.ServerPort, pw)
+`, baseID, cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
+		c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
+		xlxEnabled, baseID, xlxFile, pw, xlxSlot, xlxStartup, xlxMod,
+		dmrNetEnabled, name, netID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, pw)
 	return os.WriteFile(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
 }
 

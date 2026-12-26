@@ -30,7 +30,8 @@ start_bg() {
 	[ -x "$bin" ] || return 0
 	[ -f "$cfg" ] || return 0
 	pidof "$name" >/dev/null 2>&1 && return 0
-	start-stop-daemon -S -b -m -p "$PID_DIR/$name.pid" -x "$bin" -- "$cfg" >"$log" 2>&1
+	"$bin" "$cfg" </dev/null >"$log" 2>&1 &
+	echo $! > "$PID_DIR/$name.pid"
 }
 
 stop_all() {
@@ -61,7 +62,7 @@ start_all() {
 	[ -f /etc/mmdvmhost/enable.p25 ] && start_bg P25Gateway /usr/local/bin/P25Gateway /etc/mmdvmhost/P25Gateway.ini /var/log/p25gateway.log
 	[ -f /etc/mmdvmhost/enable.nxdn ] && start_bg NXDNGateway /usr/local/bin/NXDNGateway /etc/mmdvmhost/NXDNGateway.ini /var/log/nxdngateway.log
 	[ -f /etc/mmdvmhost/enable.pocsag ] && start_bg DAPNETGateway /usr/local/bin/DAPNETGateway /etc/mmdvmhost/DAPNETGateway.ini /var/log/dapnetgateway.log
-	[ -f /etc/mmdvmhost/enable.m17 ] && start_bg M17Gateway /usr/local/bin/M17Gateway /etc/mmdvmhost/M17Gateway.ini /var/log/m17gateway.log
+	[ -f /etc/mmdvmhost/enable.m17 ] && start_bg M17Gateway /usr/local/bin/M17Gateway /etc/mmdvmhost/M17Gateway.ini /var/log/mmdvm-m17gateway.log
 	[ -f /etc/mmdvmhost/enable.fm ] && start_bg FMGateway /usr/local/bin/FMGateway /etc/mmdvmhost/FMGateway.ini /var/log/fmgateway.log
 	[ -f /etc/mmdvmhost/enable.aprsgw ] && start_bg APRSGateway /usr/local/bin/APRSGateway /etc/mmdvmhost/APRSGateway.ini /var/log/aprsgateway.log
 
@@ -72,14 +73,17 @@ start_all() {
 	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
 	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
 	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then
-		start-stop-daemon -S -b -m -p "$PID_DIR/NextionDriver-pu2pny.pid" -x "$NXDRV_BIN" -- -d -i -c "$NXDRV_INI" >/var/log/nextiondriver.log 2>&1
+		"$NXDRV_BIN" -d -i -c "$NXDRV_INI" </dev/null >/var/log/nextiondriver.log 2>&1 &
+		echo $! > "$PID_DIR/NextionDriver-pu2pny.pid"
 		sleep 0.5 2>/dev/null || true
 	fi
 	if [ -f /etc/mmdvmhost/enable.display ] && [ -x "$DISP_BIN" ] && [ -f "$DISP_INI" ]; then
-		start-stop-daemon -S -b -m -p "$PID_DIR/MMDVM-Display.pid" -x "$DISP_BIN" -- "$DISP_INI" >/var/log/mmdvm-display.log 2>&1
+		"$DISP_BIN" "$DISP_INI" </dev/null >/var/log/mmdvm-display.log 2>&1 &
+		echo $! > "$PID_DIR/MMDVM-Display.pid"
 	fi
 	if [ -f /etc/mmdvmhost/enable.display-oled ] && [ -x "$DISP_BIN" ] && [ -f /etc/mmdvmhost/MMDVM-Display-OLED.ini ]; then
-		start-stop-daemon -S -b -m -p "$PID_DIR/MMDVM-Display-OLED.pid" -x "$DISP_BIN" -- /etc/mmdvmhost/MMDVM-Display-OLED.ini >/var/log/mmdvm-display-oled.log 2>&1
+		"$DISP_BIN" /etc/mmdvmhost/MMDVM-Display-OLED.ini </dev/null >/var/log/mmdvm-display-oled.log 2>&1 &
+		echo $! > "$PID_DIR/MMDVM-Display-OLED.pid"
 	fi
 
 	# Start PU2PNY APRS-IS messaging & opt-in position daemon when enabled

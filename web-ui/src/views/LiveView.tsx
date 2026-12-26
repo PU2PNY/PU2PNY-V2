@@ -201,7 +201,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           </div>
         </section>
 
-        {/* Compact RF / Gateway / System Telemetry */}
+        {/* Compact RF / Gateway / System Telemetry + Auto-BER */}
         <section class="panel">
           <div class="panel-head">
             <h2>Telemetria RF & Sistema</h2>
@@ -213,11 +213,58 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           <div class="kv-list">
             <div class="kv"><span>Servidor / Rede</span><b class="mono">{cfg.server_name || '—'}</b></div>
             <div class="kv"><span>Rede / Modo</span><b>{cfg.network_kind || '—'} · {cfg.public === false ? 'Privado' : 'Público'}</b></div>
-            <div class="kv"><span>Modem UART</span><b class="mono">{cfg.modem_port || '/dev/serial0'}</b></div>
+            <div class="kv"><span>Modem / Offset</span><b class="mono">{cfg.modem_port || '/dev/serial0'} · RX/TX {cfg.rx_offset ?? 0} Hz</b></div>
             <div class="kv"><span>Wi-Fi / IP</span><b class="mono">{conn.wifi_ssid ? `${conn.wifi_ssid} (${conn.wifi_signal ?? '—'}%)` : conn.ethernet ? 'Ethernet' : 'AP'} · {(conn.ipv4 || [])[0] || '—'}</b></div>
-            <div class="kv"><span>CPU / Temp</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</b></div>
-            <div class="kv"><span>Memória RAM</span><b class="mono">{tel.memory_used_mb ?? '—'} / {tel.memory_total_mb ?? '—'} MB</b></div>
-            <div class="kv"><span>Serviços</span><b class="mono">MQTT:{dash?.mqtt_active ? 'ON' : 'OFF'} · mDNS:{dash?.mdns_active ? 'ON' : 'OFF'}</b></div>
+            <div class="kv"><span>CPU / Temp / RAM</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'} · {tel.memory_used_mb ?? '—'} MB</b></div>
+            <div class="kv">
+              <span>Serviços</span>
+              <b class="mono">
+                GW:{(dash?.dmrgateway_active || dash?.ysfgateway_active || dash?.dstargateway_active || dash?.p25gateway_active || dash?.nxdngateway_active || dash?.m17gateway_active || dash?.dapnetgateway_active || dash?.fmgateway_active) ? 'ON' : 'OFF'} ·
+                DISP:{dash?.display_core_active ? 'ON' : 'OFF'} ·
+                MQTT:{dash?.mqtt_active ? 'ON' : 'OFF'}
+              </b>
+            </div>
+          </div>
+
+          {/* Automatic BER detection & calibration bar */}
+          <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
+              <span style="font-size:11.5px;font-weight:700">
+                Auto-BER RF{' '}
+                <span class={`chip mono ${dash?.ber_auto?.status === 'optimal' ? 'live-rx' : dash?.ber_auto?.status === 'tuning' ? 'live-tx' : ''}`}>
+                  {dash?.ber_auto?.enabled === false ? 'OFF' : dash?.ber_auto?.avg_ber ? `${dash.ber_auto.avg_ber}%` : 'ATIVO'}
+                </span>
+              </span>
+              <div class="btn-row">
+                <button
+                  type="button"
+                  class="btn sm"
+                  onClick={async () => {
+                    await postJSON('/api/rf/ber-auto', { action: 'toggle', enabled: !(dash?.ber_auto?.enabled !== false) }).catch(() => {});
+                    onRefreshDash();
+                  }}
+                >
+                  {dash?.ber_auto?.enabled === false ? 'Ativar' : 'Pausar'}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm primary"
+                  onClick={async () => {
+                    const op = startOp('Auto-BER', 'Aplicando próximo passo de calibração de offset RX/TX...');
+                    try {
+                      const r = await postJSON('/api/rf/ber-auto', { action: 'step_now' });
+                      op.done(r.message || 'Offset ajustado.');
+                      onRefreshDash();
+                    } catch (e: any) { op.error(e.message); }
+                  }}
+                >
+                  Auto-ajustar BER
+                </button>
+              </div>
+            </div>
+            <div class="dim" style="font-size:11.5px">
+              {dash?.ber_auto?.message || 'Monitorando BER de RF automaticamente (limite 1.2%).'}
+            </div>
           </div>
         </section>
       </div>

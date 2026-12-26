@@ -505,4 +505,69 @@ func TestR6AllProtocolStabilityAndDualOLED(t *testing.T) {
 	}
 }
 
+func TestR7MQTTParserXLXAndAutoBER(t *testing.T) {
+	tmp := t.TempDir()
+	oldMmdvm, oldData := mmdvmDir, dataDir
+	mmdvmDir = filepath.Join(tmp, "mmdvm")
+	dataDir = filepath.Join(tmp, "data")
+	t.Cleanup(func() {
+		mmdvmDir = oldMmdvm
+		dataDir = oldData
+		autoBERMu.Lock()
+		autoBERCache = nil
+		autoBERMu.Unlock()
+	})
+
+	// 1. formatAnyID must never produce scientific notation
+	if got := formatAnyID(float64(7241465)); got != "7241465" {
+		t.Fatalf("formatAnyID(7241465) = %q, want 7241465", got)
+	}
+
+	// 2. DMRGateway XLX026 must enable [XLX Network] + [General] Id + [Voice] Enabled=0
+	c := defaultConfig()
+	c.Callsign, c.DMRID, c.Protocol = "PU2PNY", "7241465", "DMR"
+	c.NetworkKind, c.ServerName, c.Module = "XLX", "XLX026", "D"
+	if err := writeAllRadioConfigs(c); err != nil {
+		t.Fatalf("XLX writeAllRadioConfigs: %v", err)
+	}
+	dmrB, _ := os.ReadFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
+	dmrS := string(dmrB)
+	for _, want := range []string{"Id=7241465", "RptPort=62032", "LocalPort=62031", "[Voice]\nEnabled=0", "[XLX Network]\nEnabled=1", "Startup=026", "Module=D", "[DMR Network 1]\nEnabled=0"} {
+		if !strings.Contains(dmrS, want) {
+			t.Fatalf("DMRGateway.ini missing %q:\n%s", want, dmrS)
+		}
+	}
+
+	// 3. Upstream g4klx/MMDVMHost DMR JSON must parse real Callsign, RF direction, TG 9, integer DMR ID, and nested RSSI object
+	liveMu.Lock()
+	liveActive = nil
+	liveHistory = nil
+	liveMu.Unlock()
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"timestamp":"2026-12-26T14:00:00Z","source":"rf","action":"start","slot":2,"src_id":7241465,"dst_id":9,"group":"yes","src_info":"PU2PNY"}}`))
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"timestamp":"2026-12-26T14:00:05Z","action":"end","slot":2,"duration":4.8,"ber":1.9,"rssi":{"min":-80,"max":-72,"ave":-75}}}`))
+	liveMu.Lock()
+	if len(liveHistory) != 1 {
+		liveMu.Unlock()
+		t.Fatalf("expected 1 history item, got %d", len(liveHistory))
+	}
+	ev := liveHistory[0]
+	liveMu.Unlock()
+	if ev.Callsign != "PU2PNY" || ev.Direction != "RF" || ev.Target != "TG 9" || ev.DMRID != "7241465" || ev.RSSI != -75 {
+		t.Fatalf("bad parsed LiveEvent: %+v", ev)
+	}
+
+	// 4. Auto-BER detects 3 high-BER RF samples and adjusts RXOffset/TXOffset away from 0 Hz
+	autoBERMu.Lock()
+	autoBERCache = nil
+	autoBERMu.Unlock()
+	_ = saveConfig(c)
+	recordRFBERSample("PU2PNY", 2.1)
+	recordRFBERSample("PU2PNY", 1.8)
+	recordRFBERSample("PU2PNY", 2.4)
+	updated := loadConfig()
+	if updated.RXOffset == 0 {
+		t.Fatalf("expected Auto-BER to adjust RXOffset away from 0 Hz, still 0")
+	}
+}
+
 
