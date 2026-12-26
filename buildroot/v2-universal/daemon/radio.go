@@ -379,6 +379,7 @@ func netdiagHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	qualLabel := map[string]string{"best": "Excelente", "good": "Bom", "poor": "Regular", "terrible": "Offline / Ruim"}[health]
+	recordNetQualitySample(avgMs, lossPct, jitterMs, ok, health, qualLabel)
 	writeJSON(w, 200, map[string]any{
 		"health":        health,
 		"quality_label": qualLabel,
@@ -388,6 +389,108 @@ func netdiagHandler(w http.ResponseWriter, r *http.Request) {
 		"dns_servers":   dns,
 		"updated":       time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+type NetQualitySample struct {
+	Timestamp  string  `json:"ts"`
+	LatencyMs  float64 `json:"latency_ms"`
+	LossPct    int     `json:"loss_pct"`
+	JitterMs   float64 `json:"jitter_ms"`
+	WifiSignal int     `json:"wifi_signal"`
+	WifiRSSI   int     `json:"wifi_rssi_dbm"`
+	Online     bool    `json:"online"`
+}
+
+var (
+	netQualMu     sync.Mutex
+	netQualHist   []NetQualitySample
+	netQualHealth = "monitoring"
+	netQualLabel  = "Medindo..."
+)
+
+func recordNetQualitySample(avgMs float64, lossPct int, jitterMs float64, ok bool, health, label string) {
+	_, rssi, hasRSSI, staUp := wifiLinkMetrics()
+	wifiPct := 0
+	if staUp && hasRSSI {
+		wifiPct = rssiToPercent(rssi)
+	}
+	if !ok {
+		lossPct = 100
+		avgMs = 0
+		jitterMs = 0
+	}
+	s := NetQualitySample{
+		Timestamp:  time.Now().UTC().Format(time.RFC3339),
+		LatencyMs:  roundTo(avgMs, 1),
+		LossPct:    lossPct,
+		JitterMs:   roundTo(jitterMs, 1),
+		WifiSignal: wifiPct,
+		WifiRSSI:   rssi,
+		Online:     ok,
+	}
+	netQualMu.Lock()
+	netQualHist = append(netQualHist, s)
+	if len(netQualHist) > 24 {
+		netQualHist = netQualHist[len(netQualHist)-24:]
+	}
+	netQualHealth = health
+	netQualLabel = label
+	netQualMu.Unlock()
+}
+
+func sampleNetQualityOnce() {
+	out, _ := run(4*time.Second, "ping", "-c", "2", "-W", "1", "1.1.1.1")
+	avgMs, lossPct, jitterMs, ok := parsePingStats(out)
+	if !ok {
+		t0 := time.Now()
+		if conn, err := net.DialTimeout("tcp", "1.1.1.1:53", 2*time.Second); err == nil {
+			conn.Close()
+			avgMs = float64(time.Since(t0).Microseconds()) / 1000.0
+			lossPct = 0
+			jitterMs = 0
+			ok = true
+		}
+	}
+	health := "terrible"
+	if ok {
+		switch {
+		case lossPct >= 30:
+			health = "terrible"
+		case avgMs < 40 && lossPct == 0:
+			health = "best"
+		case avgMs < 120 && lossPct < 10:
+			health = "good"
+		default:
+			health = "poor"
+		}
+	}
+	label := map[string]string{"best": "Excelente", "good": "Bom", "poor": "Regular", "terrible": "Offline / Ruim"}[health]
+	recordNetQualitySample(avgMs, lossPct, jitterMs, ok, health, label)
+}
+
+func startNetQualitySampler() {
+	time.Sleep(4 * time.Second)
+	for {
+		sampleNetQualityOnce()
+		time.Sleep(20 * time.Second)
+	}
+}
+
+func netQualitySnapshot() map[string]any {
+	netQualMu.Lock()
+	defer netQualMu.Unlock()
+	hist := make([]NetQualitySample, len(netQualHist))
+	copy(hist, netQualHist)
+	var cur any
+	if len(hist) > 0 {
+		cur = hist[len(hist)-1]
+	}
+	return map[string]any{
+		"health":        netQualHealth,
+		"quality_label": netQualLabel,
+		"current":       cur,
+		"history":       hist,
+	}
 }
 
 func marshalCompact(v any) string {

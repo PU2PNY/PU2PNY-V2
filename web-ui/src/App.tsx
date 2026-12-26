@@ -270,11 +270,14 @@ export function App() {
 
       <aside class={`sidebar ${drawerOpen ? 'open' : ''}`}>
         <div class="brand-head">
-          <img src="/favicon.png" alt="PU2PNY" />
-          <div>
-            <b>PU2PNY-V2</b>
-            <small>{dash?.version || 'universal'}</small>
+          <div class="brand-row">
+            <img src="/favicon.png" alt="PU2PNY" />
+            <div>
+              <b>PU2PNY-V2</b>
+              <small>{dash?.version || 'universal'}</small>
+            </div>
           </div>
+          <div class="brand-slogan">{tr(lang, 'slogan')}</div>
         </div>
         <nav class="nav-list" aria-label="Principal">
           {navMain.map((id) => (
@@ -294,8 +297,9 @@ export function App() {
             class={`nav-item ${route === 'expert' ? 'active' : ''}`}
             onClick={() => navigate('/expert')}
           >
-            <span class="nav-dot" />
+            <span class={`nav-dot`} />
             <span>{tr(lang, 'expert')}</span>
+            {updBanner && <span class="nav-badge">{tr(lang, 'updateBadge')}</span>}
           </button>
         </nav>
         <div class="nav-foot">
@@ -309,7 +313,7 @@ export function App() {
         <div class="telem-strip">
           <span class={`chip mono ${active ? (active.direction === 'RF' ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
             <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : 'm'}`} />
-            {active ? `${active.direction || 'NET'} ${active.callsign}` : tr(lang, 'standby')}
+            {active ? `${active.direction === 'RF' ? 'RF' : 'REDE'} · ${active.callsign}` : tr(lang, 'standby')}
           </span>
           <span class="chip mono">
             {cfg.callsign || '—'} · {cfg.protocol || '—'} {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : ''}
@@ -345,26 +349,31 @@ export function App() {
 
       <main class="main-pane">
         {updBanner && !updDismissed && (
-          <div class="panel" style="border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--surface));padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <div style="display:flex;align-items:center;gap:8px;font-size:12.5px">
-              <span class="led g" />
-              <span><b>Nova atualização disponível:</b> <code class="mono">{updBanner.version}</code> — deseja atualizar agora?</span>
+          <div class="update-banner">
+            <div style="display:flex;align-items:center;gap:10px;font-size:13px">
+              <span class="nav-badge" style="margin:0">{tr(lang, 'updateBadge')}</span>
+              <span>
+                <b>{tr(lang, 'updateReady')}:</b> <code class="mono">{updBanner.version}</code>
+                {updBanner.notes ? <span class="dim"> — {updBanner.notes.split('\n')[0].slice(0, 90)}</span> : null}
+              </span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn primary sm" onClick={applyBannerUpdate}>Atualizar agora</button>
-              <button type="button" class="btn sm" onClick={() => setUpdDismissed(true)}>Agora não</button>
+              <button type="button" class="btn primary sm" onClick={applyBannerUpdate}>{tr(lang, 'updateNow')}</button>
+              <button type="button" class="btn sm" onClick={() => setUpdDismissed(true)}>{tr(lang, 'updateLater')}</button>
             </div>
           </div>
         )}
-        {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
-        {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
-        {route === 'protocols' && <ProtocolsView dash={dash} onRefreshDash={refreshDash} />}
-        {route === 'direct' && <DirectView />}
-        {route === 'aprs' && <AprsView dash={dash} />}
-        {route === 'history' && <HistoryView live={live} />}
-        {route === 'display' && <DisplayView dash={dash} onRefreshDash={refreshDash} />}
-        {route === 'system' && <SystemView dash={dash} onRefreshDash={refreshDash} />}
-        {route === 'expert' && <ExpertView />}
+        <div key={route} class="view-enter">
+          {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
+          {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
+          {route === 'protocols' && <ProtocolsView dash={dash} onRefreshDash={refreshDash} />}
+          {route === 'direct' && <DirectView />}
+          {route === 'aprs' && <AprsView dash={dash} />}
+          {route === 'history' && <HistoryView lang={lang} dash={dash} live={live} />}
+          {route === 'display' && <DisplayView dash={dash} onRefreshDash={refreshDash} />}
+          {route === 'system' && <SystemView dash={dash} onRefreshDash={refreshDash} />}
+          {route === 'expert' && <ExpertView />}
+        </div>
       </main>
 
       <OperationDialog lang={lang} />

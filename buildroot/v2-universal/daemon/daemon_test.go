@@ -764,6 +764,91 @@ func TestR9YSFJsonVoicesRFPoweroffAndNextionL3(t *testing.T) {
 	}
 }
 
+func TestR10PublicQRZYSFBufferGatewayAndNetQuality(t *testing.T) {
+	tmp := t.TempDir()
+	oldData, oldSetup, oldMMDVM, oldPhoto := dataDir, setupDataDir, mmdvmDir, photoCacheDir
+	dataDir, setupDataDir, mmdvmDir, photoCacheDir = tmp, tmp, filepath.Join(tmp, "mmdvm"), filepath.Join(tmp, "photos")
+	defer func() {
+		dataDir, setupDataDir, mmdvmDir, photoCacheDir = oldData, oldSetup, oldMMDVM, oldPhoto
+	}()
+
+	// 1. Public QRZ photo URL extraction (XLX-Modern-Dashboard pattern — no login!)
+	htmlSample := `<meta property="og:image" content="https://cdn-bio.qrz.com/y/pu2pny/foto.jpg?v=123">`
+	if got := extractQRZPublicImageURL(htmlSample); got != "https://cdn-bio.qrz.com/y/pu2pny/foto.jpg?v=123" {
+		t.Fatalf("expected cdn-bio.qrz.com photo URL, got %q", got)
+	}
+	if bad := extractQRZPublicImageURL(`<meta property="og:image" content="https://evil.example.com/a.jpg">`); bad != "" {
+		t.Fatalf("expected non-QRZ host to be rejected, got %q", bad)
+	}
+	// /api/expert/qrz must report public 7-day cache mode (no login)
+	req := httptest.NewRequest(http.MethodGet, "http://pu2pny.local/api/expert/qrz", nil)
+	rec := httptest.NewRecorder()
+	buildMux().ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"public_qrz_7d"`) {
+		t.Fatalf("expected public_qrz_7d mode, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. YSF XLX026 must enable WiresXCommandPassthrough=1, Suffix=ND, Revert=1, InactivityTimeout=10
+	c := defaultConfig()
+	c.Callsign = "PU2PNY"
+	c.DMRID = "7241465"
+	c.Protocol = "YSF"
+	c.ServerName = "BR-XLX026"
+	c.ServerAddress = "82.152.175.30"
+	c.ServerPort = 42000
+	c.RXHz = 439925000
+	c.TXHz = 439925000
+	c.DMRJitter = 480
+	if err := saveConfig(c); err != nil {
+		t.Fatalf("saveConfig: %v", err)
+	}
+	ysfINI := readFile(filepath.Join(mmdvmDir, "YSFGateway.ini"))
+	for _, want := range []string{"Suffix=ND", "WiresXCommandPassthrough=1", "Startup=BR-XLX026", "InactivityTimeout=10", "Revert=1"} {
+		if !strings.Contains(ysfINI, want) {
+			t.Fatalf("YSFGateway.ini missing %q:\n%s", want, ysfINI)
+		}
+	}
+	// Configurable DMRJitter anti-drop buffer rendered in MMDVM-Host.ini
+	hostINI := readFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"))
+	if !strings.Contains(hostINI, "Jitter=480") {
+		t.Fatalf("MMDVM-Host.ini missing Jitter=480")
+	}
+
+	// 3. Nextion default layout must be ON7LDS L3 (3) so CPU temp & DMR names work out of the box
+	if d := defaultDisplayConfig(); d.Layout != 3 || !d.UseNextionDrv {
+		t.Fatalf("expected default Nextion Layout=3 + UseNextionDrv=true, got %+v", d)
+	}
+
+	// 4. MQTT live event must populate Gateway, Suffix, and XLX Module from DG-ID 12 -> C (DG-12)
+	liveMu.Lock()
+	liveActive = nil
+	liveHistory = nil
+	liveMu.Unlock()
+	recordMQTTMessage("host/json", []byte(`{"YSF":{"source":"rf","action":"start","src_callsign":"PU2PNY","dg-id":12,"ber":0.8}}`))
+	liveMu.Lock()
+	if liveActive == nil || liveActive.Module != "C (DG-12)" || liveActive.Gateway != "PU2PNY B" || liveActive.Suffix != "YSF" {
+		liveMu.Unlock()
+		t.Fatalf("unexpected YSF LiveEvent enrichment: %+v", liveActive)
+	}
+	liveMu.Unlock()
+	// Remote repeater/gateway distinct from operator callsign
+	recordMQTTMessage("host/json", []byte(`{"D-Star":{"source":"network","action":"start","src_callsign":"PY2KCT","src_ext":"AMBE","rpt1":"PY2KCT B","dst_callsign":"CQCQCQ","reflector":"XLX026 C"}}`))
+	liveMu.Lock()
+	if liveActive == nil || liveActive.Gateway != "PY2KCT B" || liveActive.Suffix != "AMBE" {
+		liveMu.Unlock()
+		t.Fatalf("unexpected D-Star gateway/suffix: %+v", liveActive)
+	}
+	liveMu.Unlock()
+
+	// 5. Net quality ring buffer returns bounded history and latest metrics
+	recordNetQualitySample(22.4, 0, 1.2, true, "best", "Excelente")
+	nq := netQualitySnapshot()
+	if nq["health"] != "best" || nq["quality_label"] != "Excelente" {
+		t.Fatalf("unexpected netQualitySnapshot: %+v", nq)
+	}
+}
+
+
 
 
 

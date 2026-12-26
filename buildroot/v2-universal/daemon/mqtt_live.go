@@ -27,6 +27,9 @@ type LiveEvent struct {
 	Mode        string  `json:"mode"`
 	Direction   string  `json:"direction"` // RF or Network
 	Callsign    string  `json:"callsign"`
+	Suffix      string  `json:"suffix,omitempty"`
+	Gateway     string  `json:"gateway,omitempty"`
+	Module      string  `json:"module,omitempty"`
 	DMRID       string  `json:"dmr_id,omitempty"`
 	Name        string  `json:"name,omitempty"`
 	City        string  `json:"city,omitempty"`
@@ -331,6 +334,35 @@ func recordMQTTMessage(topic string, payload []byte) {
 	dgidStr := strField(m, "dg-id", "dgid")
 	target := formatTarget(m)
 	ta := strField(m, "talker_alias", "alias", "text", "src_ext")
+	suffix := strings.ToUpper(strings.TrimSpace(strField(m, "src_ext", "suffix")))
+	if suffix == "" {
+		suffix = mode
+	}
+	cfgNow := loadConfig()
+	gateway := strings.ToUpper(strings.TrimSpace(strField(m, "rpt1", "gateway", "repeater", "reflector")))
+	if gateway == "" {
+		if dir == "RF" && cfgNow.Callsign != "" {
+			localMod := nonEmpty(cfgNow.DStarLocalMod, "B")
+			gateway = strings.ToUpper(cfgNow.Callsign) + " " + localMod
+		} else if dir == "Network" {
+			_, linked := gatewayLinkState()
+			gateway = nonEmpty(linked, cfgNow.ServerName)
+		}
+	}
+	modVal := strings.ToUpper(strings.TrimSpace(strField(m, "module")))
+	if modVal == "" {
+		if dgidStr != "" {
+			if n, err := strconv.Atoi(dgidStr); err == nil && n >= 10 && n <= 35 {
+				modVal = string(rune('A'+(n-10))) + " (DG-" + dgidStr + ")"
+			} else {
+				modVal = "DG-" + dgidStr
+			}
+		} else if cfgNow.Module != "" && (mode == "DSTAR" || mode == "M17" || strings.EqualFold(cfgNow.NetworkKind, "XLX")) {
+			modVal = strings.ToUpper(cfgNow.Module)
+		} else if target != "" {
+			modVal = target
+		}
+	}
 	slot := int(numField(m, "slot"))
 	ber := numField(m, "ber")
 	rssi := parseRSSIField(m)
@@ -338,7 +370,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	dur := numField(m, "duration")
 
 	// Check owner-authorized RF poweroff command (only on RF start from hotspot owner)
-	if (action == "start" || action == "active") && isAuthorizedRFPoweroff(loadConfig(), dir, call, dmrID, target, dstRaw, dgidStr) {
+	if (action == "start" || action == "active") && isAuthorizedRFPoweroff(cfgNow, dir, call, dmrID, target, dstRaw, dgidStr) {
 		go triggerRFPoweroff(call, nonEmpty(target, dstRaw))
 	}
 
@@ -358,7 +390,8 @@ func recordMQTTMessage(topic string, payload []byte) {
 		}
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, DMRID: dmrID, Target: target, Slot: slot,
+			Callsign: call, Suffix: suffix, Gateway: gateway, Module: modVal,
+			DMRID: dmrID, Target: target, Slot: slot,
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, State: "active",
 		}
 		enrichLiveEvent(&ev)
@@ -367,7 +400,8 @@ func recordMQTTMessage(topic string, payload []byte) {
 	} else if action == "end" || action == "lost" || action == "watchdog" {
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, DMRID: dmrID, Target: target, Slot: slot,
+			Callsign: call, Suffix: suffix, Gateway: gateway, Module: modVal,
+			DMRID: dmrID, Target: target, Slot: slot,
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, Duration: dur, State: "ended",
 		}
 		if liveActive != nil {
@@ -379,6 +413,15 @@ func recordMQTTMessage(topic string, payload []byte) {
 			}
 			if ev.Callsign == "" {
 				ev.Callsign = liveActive.Callsign
+			}
+			if ev.Suffix == "" {
+				ev.Suffix = liveActive.Suffix
+			}
+			if ev.Gateway == "" {
+				ev.Gateway = liveActive.Gateway
+			}
+			if ev.Module == "" {
+				ev.Module = liveActive.Module
 			}
 			if ev.DMRID == "" {
 				ev.DMRID = liveActive.DMRID

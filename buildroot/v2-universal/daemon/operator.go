@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,20 +18,35 @@ import (
 	"time"
 )
 
-// Native Go operator lookup (RadioID + QRZ photo/profile with 7-day disk cache)
+// Native Go operator lookup (RadioID.net API + public QRZ profile photo with 7-day disk cache,
+// matching XLX-Modern-Dashboard's public photo architecture — zero QRZ login required)
 // and Expert interactive web terminal for PU2PNY-V2 Universal.
 
 type OperatorProfile struct {
-	Callsign    string `json:"callsign"`
-	ID          string `json:"id,omitempty"`
-	Name        string `json:"name,omitempty"`
-	City        string `json:"city,omitempty"`
-	State       string `json:"state,omitempty"`
-	Country     string `json:"country,omitempty"`
-	CountryCode string `json:"country_code,omitempty"`
-	PhotoURL    string `json:"photo_url,omitempty"`
-	Updated     string `json:"updated,omitempty"`
+	Callsign    string    `json:"callsign"`
+	ID          string    `json:"id,omitempty"`
+	Name        string    `json:"name,omitempty"`
+	City        string    `json:"city,omitempty"`
+	State       string    `json:"state,omitempty"`
+	Country     string    `json:"country,omitempty"`
+	CountryCode string    `json:"country_code,omitempty"`
+	PhotoURL    string    `json:"photo_url,omitempty"`
+	Updated     string    `json:"updated,omitempty"`
+	cachedAt    time.Time
 }
+
+type photoCacheMeta struct {
+	Callsign  string `json:"callsign"`
+	Photo     bool   `json:"photo"`
+	File      string `json:"file,omitempty"`
+	FetchedAt int64  `json:"fetched_at"`
+}
+
+const (
+	qrzPositiveTTL = 7 * 24 * time.Hour
+	qrzNegativeTTL = 12 * time.Hour
+	qrzPublicUA    = "XLX-Modern-Dashboard-QRZ/1.0"
+)
 
 var (
 	photoCacheDir = envOr("PU2PNY_PHOTO_CACHE_DIR", "/var/cache/pu2pny/photos")
@@ -40,8 +55,11 @@ var (
 	opInFlight    = map[string]bool{}
 	opCallRx      = regexp.MustCompile(`^[A-Z0-9]{3,12}(?:/[A-Z0-9]{1,6})?$`)
 	opIDRx        = regexp.MustCompile(`^[0-9]{5,9}$`)
-	ogImageRx1    = regexp.MustCompile(`(?i)<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']`)
-	ogImageRx2    = regexp.MustCompile(`(?i)<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']`)
+	ogImageRx1    = regexp.MustCompile(`(?i)<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']`)
+	ogImageRx2    = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']`)
+	qrzMyPicRx    = regexp.MustCompile(`(?i)<img[^>]+id=["']mypic["'][^>]+src=["']([^"']+)["']`)
+	qrzNameRx     = regexp.MustCompile(`(?i)<span[^>]+class=["'][^"']*csgn[^"']*["'][^>]*>[^<]*</span>\s*<[^>]+>([^<]{3,64})<`)
+	hamqthPicRx   = regexp.MustCompile(`(?i)https://(?:www\.)?hamqth\.com/images/[^"' <>]+\.(?:jpg|jpeg|png|webp)`)
 )
 
 var countryCodeMap = map[string]string{
@@ -53,7 +71,7 @@ var countryCodeMap = map[string]string{
 	"japan": "JP", "australia": "AU", "new zealand": "NZ", "netherlands": "NL",
 	"belgium": "BE", "switzerland": "CH", "austria": "AT", "poland": "PL",
 	"norway": "NO", "sweden": "SE", "denmark": "DK", "finland": "FI",
-	"ireland": "IE", "south africa": "ZA",
+	"ireland": "IE", "south africa": "ZA", "venezuela": "VE", "ecuador": "EC",
 }
 
 func operatorPhotoPath(call string) string {
@@ -61,8 +79,9 @@ func operatorPhotoPath(call string) string {
 	return filepath.Join(photoCacheDir, safe+".img")
 }
 
-func qrzCredsPath() string {
-	return filepath.Join(setupDataDir, "qrz.json")
+func operatorPhotoMetaPath(call string) string {
+	safe := strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(call)), "/", "_")
+	return filepath.Join(photoCacheDir, safe+".json")
 }
 
 func formatAnyID(v any) string {
@@ -92,17 +111,76 @@ func formatAnyID(v any) string {
 	return ""
 }
 
+type localDMREntry struct {
+	Callsign string
+	Name     string
+	City     string
+	State    string
+	Country  string
+}
+
 var (
 	localDMRMu     sync.Mutex
-	localDMRByID   map[string]string
+	localDMRByID   map[string]localDMREntry
+	localDMRByCall map[string]localDMREntry
 	localDMRLoaded time.Time
 )
 
 func invalidateLocalDMRCache() {
 	localDMRMu.Lock()
 	localDMRByID = nil
+	localDMRByCall = nil
 	localDMRLoaded = time.Time{}
 	localDMRMu.Unlock()
+}
+
+func loadLocalDMRIndexLocked() {
+	if localDMRByID != nil && time.Since(localDMRLoaded) <= 10*time.Minute {
+		return
+	}
+	p := filepath.Join(hostsDataDir(), "DMRIds.dat")
+	b, err := os.ReadFile(p)
+	if err != nil || len(b) == 0 {
+		return
+	}
+	byID := make(map[string]localDMREntry, 8192)
+	byCall := make(map[string]localDMREntry, 8192)
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		// Supports both tab-separated RadioID dmrid.dat and space-separated lines
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			parts = strings.Fields(line)
+		}
+		if len(parts) < 2 || !opIDRx.MatchString(strings.TrimSpace(parts[0])) {
+			continue
+		}
+		id := strings.TrimSpace(parts[0])
+		cs := strings.ToUpper(strings.TrimSpace(parts[1]))
+		ent := localDMREntry{Callsign: cs}
+		if len(parts) >= 3 {
+			ent.Name = strings.TrimSpace(parts[2])
+		}
+		if len(parts) >= 4 {
+			ent.City = strings.TrimSpace(parts[3])
+		}
+		if len(parts) >= 5 {
+			ent.State = strings.TrimSpace(parts[4])
+		}
+		if len(parts) >= 6 {
+			ent.Country = strings.TrimSpace(parts[5])
+		}
+		byID[id] = ent
+		if _, exists := byCall[cs]; !exists {
+			byCall[cs] = ent
+		}
+	}
+	localDMRByID = byID
+	localDMRByCall = byCall
+	localDMRLoaded = time.Now()
 }
 
 func lookupLocalDMRCall(dmrID string) string {
@@ -112,42 +190,63 @@ func lookupLocalDMRCall(dmrID string) string {
 	}
 	localDMRMu.Lock()
 	defer localDMRMu.Unlock()
-	if localDMRByID == nil || time.Since(localDMRLoaded) > 10*time.Minute {
-		p := filepath.Join(hostsDataDir(), "DMRIds.dat")
-		if b, err := os.ReadFile(p); err == nil && len(b) > 0 {
-			m := make(map[string]string, 4096)
-			for _, line := range strings.Split(string(b), "\n") {
-				f := strings.Fields(line)
-				if len(f) >= 2 && opIDRx.MatchString(f[0]) {
-					m[f[0]] = strings.ToUpper(f[1])
-				}
-			}
-			localDMRByID = m
-			localDMRLoaded = time.Now()
-		}
-	}
+	loadLocalDMRIndexLocked()
 	if localDMRByID != nil {
-		return localDMRByID[dmrID]
+		return localDMRByID[dmrID].Callsign
 	}
 	return ""
 }
 
-func httpFetchLimited(ctx context.Context, rawURL string, form url.Values, limit int64) ([]byte, error) {
-	var body io.Reader
-	method := http.MethodGet
-	if form != nil {
-		method = http.MethodPost
-		body = strings.NewReader(form.Encode())
+func lookupLocalDMREntry(key string) (localDMREntry, bool) {
+	key = strings.ToUpper(strings.TrimSpace(key))
+	if key == "" {
+		return localDMREntry{}, false
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+	localDMRMu.Lock()
+	defer localDMRMu.Unlock()
+	loadLocalDMRIndexLocked()
+	if opIDRx.MatchString(key) && localDMRByID != nil {
+		e, ok := localDMRByID[key]
+		return e, ok
+	}
+	if localDMRByCall != nil {
+		e, ok := localDMRByCall[key]
+		return e, ok
+	}
+	return localDMREntry{}, false
+}
+
+func httpFetchPublic(ctx context.Context, rawURL, accept string, limit int64) ([]byte, error) {
+	// Prefer system curl (OpenSSL TLS fingerprint, identical to PHP curl_exec in XLX-Modern-Dashboard)
+	// when fetching public QRZ pages/images so Cloudflare/WAF sees a standard libcurl client.
+	if strings.Contains(rawURL, "qrz.com") {
+		if curlPath, err := exec.LookPath("curl"); err == nil {
+			cctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(cctx, curlPath,
+				"-fsSL", "--max-redirs", "3",
+				"--connect-timeout", "3", "--max-time", "5",
+				"-A", qrzPublicUA,
+				"-H", "Accept: "+accept,
+				rawURL,
+			)
+			if out, err := cmd.Output(); err == nil && len(out) > 0 {
+				if int64(len(out)) > limit {
+					out = out[:limit]
+				}
+				return out, nil
+			}
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", qrzPublicUA)
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	}
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := &http.Client{Timeout: 6 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -159,112 +258,121 @@ func httpFetchLimited(ctx context.Context, rawURL string, form url.Values, limit
 	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
-var (
-	qrzMyPicRx  = regexp.MustCompile(`(?i)<img[^>]+id=["']mypic["'][^>]+src=["']([^"']+)["']`)
-	hamqthPicRx = regexp.MustCompile(`(?i)https://(?:www\.)?hamqth\.com/images/[^"' <>]+\.(?:jpg|jpeg|png|webp)`)
-	qrzcqPicRx  = regexp.MustCompile(`(?i)https://(?:www\.|cdn\.)?qrzcq\.(?:com|net)/img/(?:call|user|avatar)[^"' <>]+\.(?:jpg|jpeg|png|webp)`)
-)
+func readPhotoMeta(call string) *photoCacheMeta {
+	b, err := os.ReadFile(operatorPhotoMetaPath(call))
+	if err != nil {
+		return nil
+	}
+	var m photoCacheMeta
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return &m
+}
 
+func writePhotoMeta(call string, m photoCacheMeta) {
+	_ = os.MkdirAll(photoCacheDir, 0o755)
+	if b, err := json.Marshal(m); err == nil {
+		tmp := operatorPhotoMetaPath(call) + ".tmp"
+		if os.WriteFile(tmp, b, 0o644) == nil {
+			_ = os.Rename(tmp, operatorPhotoMetaPath(call))
+		}
+	}
+}
+
+func validImageBytes(b []byte) bool {
+	if len(b) < 16 {
+		return false
+	}
+	isJPEG := b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF
+	isPNG := b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G'
+	isWEBP := string(b[:4]) == "RIFF"
+	isGIF := string(b[:4]) == "GIF8"
+	return isJPEG || isPNG || isWEBP || isGIF
+}
+
+func extractQRZPublicImageURL(pageHTML string) string {
+	for _, rx := range []*regexp.Regexp{ogImageRx1, ogImageRx2, qrzMyPicRx} {
+		if m := rx.FindStringSubmatch(pageHTML); m != nil {
+			cand := html.UnescapeString(strings.TrimSpace(m[1]))
+			u, err := url.Parse(cand)
+			if err != nil || u.Scheme != "https" {
+				continue
+			}
+			host := strings.ToLower(u.Hostname())
+			if host == "cdn-bio.qrz.com" || host == "files.qrz.com" ||
+				(host == "s3.amazonaws.com" && strings.HasPrefix(u.Path, "/files.qrz.com/")) {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+// fetchQRZPhoto fetches the operator's PUBLIC QRZ profile photo (no login required)
+// with a 7-day positive disk cache and 12-hour negative cache, matching XLX-Modern-Dashboard.
 func fetchQRZPhoto(ctx context.Context, call string) string {
 	call = strings.ToUpper(strings.TrimSpace(call))
+	// Strip portable/mobile suffix (e.g. PU2PNY/P -> PU2PNY) for QRZ public page
+	if i := strings.IndexByte(call, '/'); i > 0 {
+		call = call[:i]
+	}
 	if !opCallRx.MatchString(call) {
 		return ""
 	}
 	dest := operatorPhotoPath(call)
-	if st, err := os.Stat(dest); err == nil && time.Since(st.ModTime()) < 7*24*time.Hour && st.Size() > 64 {
-		return "/api/operator/photo/" + filepath.Base(dest)
+	now := time.Now()
+	meta := readPhotoMeta(call)
+
+	// 1. Fresh positive or negative cache hit
+	if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
+		age := time.Since(st.ModTime())
+		if meta != nil && meta.FetchedAt > 0 {
+			age = now.Sub(time.Unix(meta.FetchedAt, 0))
+		}
+		if age >= 0 && age < qrzPositiveTTL {
+			ver := st.ModTime().Unix()
+			if meta != nil && meta.FetchedAt > 0 {
+				ver = meta.FetchedAt
+			}
+			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(ver, 10)
+		}
+	} else if meta != nil && !meta.Photo && meta.FetchedAt > 0 {
+		age := now.Sub(time.Unix(meta.FetchedAt, 0))
+		if age >= 0 && age < qrzNegativeTTL {
+			return ""
+		}
 	}
 
+	// 2. Fetch public QRZ bio page (exact XLX-Modern-Dashboard pattern)
 	imgURL := ""
-	// 1. Optional QRZ XML API credentials (official QRZ API — works reliably even behind Cloudflare)
-	if b, err := os.ReadFile(qrzCredsPath()); err == nil {
-		var creds struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
-		}
-		if json.Unmarshal(b, &creds) == nil && creds.Username != "" && creds.Password != "" {
-			if raw, err := httpFetchLimited(ctx, "https://xmldata.qrz.com/xml/current/", url.Values{
-				"username": {creds.Username},
-				"password": {creds.Password},
-				"agent":    {"PU2PNY-V2"},
-			}, 256*1024); err == nil {
-				var auth struct {
-					Session struct {
-						Key string `xml:"Key"`
-					} `xml:"Session"`
-				}
-				if xml.Unmarshal(raw, &auth) == nil && auth.Session.Key != "" {
-					if raw2, err := httpFetchLimited(ctx, "https://xmldata.qrz.com/xml/current/", url.Values{
-						"s":        {auth.Session.Key},
-						"callsign": {call},
-					}, 256*1024); err == nil {
-						var bio struct {
-							Callsign struct {
-								Image string `xml:"image"`
-							} `xml:"Callsign"`
-						}
-						if xml.Unmarshal(raw2, &bio) == nil && bio.Callsign.Image != "" {
-							imgURL = strings.TrimSpace(bio.Callsign.Image)
-						}
-					}
-				}
-			}
-		}
+	if page, err := httpFetchPublic(ctx, "https://www.qrz.com/db/"+url.PathEscape(call), "text/html,application/xhtml+xml", 768*1024); err == nil {
+		imgURL = extractQRZPublicImageURL(string(page))
 	}
 
-	// 2. Public QRZ bio page fallback (when accessible)
+	// 3. Secondary public fallback: HamQTH (no login required)
 	if imgURL == "" {
-		if page, err := httpFetchLimited(ctx, "https://www.qrz.com/db/"+url.PathEscape(call), nil, 768*1024); err == nil {
-			s := string(page)
-			if m := qrzMyPicRx.FindStringSubmatch(s); m != nil {
-				imgURL = m[1]
-			} else if m := ogImageRx1.FindStringSubmatch(s); m != nil {
-				imgURL = m[1]
-			} else if m := ogImageRx2.FindStringSubmatch(s); m != nil {
-				imgURL = m[1]
-			}
-		}
-	}
-
-	// 3. Public HamQTH / QRZCQ operator photo fallback (no login required)
-	if imgURL == "" {
-		if page, err := httpFetchLimited(ctx, "https://www.hamqth.com/"+url.PathEscape(call), nil, 512*1024); err == nil {
+		if page, err := httpFetchPublic(ctx, "https://www.hamqth.com/"+url.PathEscape(call), "text/html,application/xhtml+xml", 512*1024); err == nil {
 			if m := hamqthPicRx.FindString(string(page)); m != "" {
 				imgURL = m
 			}
 		}
 	}
-	if imgURL == "" {
-		if page, err := httpFetchLimited(ctx, "https://www.qrzcq.com/call/"+url.PathEscape(call), nil, 512*1024); err == nil {
-			if m := qrzcqPicRx.FindString(string(page)); m != "" {
-				imgURL = m
-			}
-		}
-	}
 
 	if imgURL == "" {
+		// Stale-while-error: keep serving existing cached photo if we already have one on disk!
+		if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
+			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(st.ModTime().Unix(), 10)
+		}
+		writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: false, FetchedAt: now.Unix()})
 		return ""
 	}
-	u, err := url.Parse(imgURL)
-	if err != nil || u.Scheme != "https" {
-		return ""
-	}
-	host := strings.ToLower(u.Hostname())
-	allowed := host == "cdn-bio.qrz.com" || host == "files.qrz.com" ||
-		host == "www.hamqth.com" || host == "hamqth.com" ||
-		host == "www.qrzcq.com" || host == "cdn.qrzcq.net" ||
-		(host == "s3.amazonaws.com" && strings.HasPrefix(u.Path, "/files.qrz.com/"))
-	if !allowed {
-		return ""
-	}
-	imgBytes, err := httpFetchLimited(ctx, imgURL, nil, 2<<20)
-	if err != nil || len(imgBytes) < 16 {
-		return ""
-	}
-	isJPEG := len(imgBytes) >= 3 && imgBytes[0] == 0xFF && imgBytes[1] == 0xD8 && imgBytes[2] == 0xFF
-	isPNG := len(imgBytes) >= 4 && imgBytes[0] == 0x89 && imgBytes[1] == 'P' && imgBytes[2] == 'N' && imgBytes[3] == 'G'
-	isWEBP := len(imgBytes) >= 4 && string(imgBytes[:4]) == "RIFF"
-	if !isJPEG && !isPNG && !isWEBP {
+
+	imgBytes, err := httpFetchPublic(ctx, imgURL, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20)
+	if err != nil || !validImageBytes(imgBytes) {
+		if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
+			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(st.ModTime().Unix(), 10)
+		}
 		return ""
 	}
 	if err := os.MkdirAll(photoCacheDir, 0o755); err != nil {
@@ -272,10 +380,24 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 	}
 	tmp := dest + ".tmp"
 	if os.WriteFile(tmp, imgBytes, 0o644) == nil && os.Rename(tmp, dest) == nil {
-		return "/api/operator/photo/" + filepath.Base(dest)
+		ts := now.Unix()
+		writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: true, File: filepath.Base(dest), FetchedAt: ts})
+		return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(ts, 10)
 	}
 	_ = os.Remove(tmp)
 	return ""
+}
+
+func operatorCacheFresh(p *OperatorProfile) bool {
+	if p == nil {
+		return false
+	}
+	age := time.Since(p.cachedAt)
+	if p.PhotoURL != "" && p.Name != "" {
+		return age < 6*time.Hour
+	}
+	// If photo/name is still missing (e.g. lookup ran right after boot before Internet), retry in 5 min
+	return age < 5*time.Minute
 }
 
 func lookupOperator(ctx context.Context, key string) *OperatorProfile {
@@ -284,29 +406,45 @@ func lookupOperator(ctx context.Context, key string) *OperatorProfile {
 		return nil
 	}
 	opCacheMu.Lock()
-	if cached, ok := opCache[key]; ok {
+	if cached, ok := opCache[key]; ok && operatorCacheFresh(cached) {
 		cp := *cached
 		opCacheMu.Unlock()
 		return &cp
 	}
 	opCacheMu.Unlock()
 
-	prof := &OperatorProfile{Updated: time.Now().UTC().Format(time.RFC3339)}
+	prof := &OperatorProfile{
+		Updated:  time.Now().UTC().Format(time.RFC3339),
+		cachedAt: time.Now(),
+	}
 	if opIDRx.MatchString(key) {
 		prof.ID = key
-		if localCall := lookupLocalDMRCall(key); localCall != "" {
-			prof.Callsign = localCall
+		if ent, ok := lookupLocalDMREntry(key); ok {
+			prof.Callsign = ent.Callsign
+			prof.Name = ent.Name
+			prof.City = ent.City
+			prof.State = ent.State
+			prof.Country = ent.Country
 		}
 	} else {
 		prof.Callsign = key
+		if ent, ok := lookupLocalDMREntry(key); ok {
+			prof.Name = ent.Name
+			prof.City = ent.City
+			prof.State = ent.State
+			prof.Country = ent.Country
+		}
 	}
 
 	field := "callsign"
+	lookupKey := key
 	if opIDRx.MatchString(key) {
 		field = "id"
+	} else if i := strings.IndexByte(key, '/'); i > 0 {
+		lookupKey = key[:i]
 	}
-	apiURL := "https://radioid.net/api/dmr/user/?" + field + "=" + url.QueryEscape(key)
-	if raw, err := httpFetchLimited(ctx, apiURL, nil, 512*1024); err == nil {
+	apiURL := "https://radioid.net/api/dmr/user/?" + field + "=" + url.QueryEscape(lookupKey)
+	if raw, err := httpFetchPublic(ctx, apiURL, "application/json", 512*1024); err == nil {
 		var res struct {
 			Results []struct {
 				ID          any    `json:"id"`
@@ -323,7 +461,7 @@ func lookupOperator(ctx context.Context, key string) *OperatorProfile {
 		if json.Unmarshal(raw, &res) == nil && len(res.Results) > 0 {
 			r := res.Results[0]
 			for _, cand := range res.Results {
-				if strings.EqualFold(cand.Callsign, key) || formatAnyID(cand.ID) == key {
+				if strings.EqualFold(cand.Callsign, lookupKey) || formatAnyID(cand.ID) == lookupKey {
 					r = cand
 					break
 				}
@@ -338,15 +476,36 @@ func lookupOperator(ctx context.Context, key string) *OperatorProfile {
 			if fullName == "" {
 				fullName = strings.TrimSpace(r.Name)
 			}
-			prof.Name = fullName
-			prof.City = strings.TrimSpace(r.City)
-			prof.State = strings.TrimSpace(r.State)
-			prof.Country = strings.TrimSpace(r.Country)
+			if fullName != "" {
+				prof.Name = fullName
+			}
+			if strings.TrimSpace(r.City) != "" {
+				prof.City = strings.TrimSpace(r.City)
+			}
+			if strings.TrimSpace(r.State) != "" {
+				prof.State = strings.TrimSpace(r.State)
+			}
+			if strings.TrimSpace(r.Country) != "" {
+				prof.Country = strings.TrimSpace(r.Country)
+			}
 			cc := strings.ToUpper(strings.TrimSpace(r.CountryCode))
 			if len(cc) != 2 {
 				cc = countryCodeMap[strings.ToLower(prof.Country)]
 			}
 			prof.CountryCode = cc
+		}
+	}
+	if prof.CountryCode == "" && prof.Country != "" {
+		prof.CountryCode = countryCodeMap[strings.ToLower(prof.Country)]
+	}
+	// Brazilian callsign prefix fallback if offline
+	if prof.CountryCode == "" && len(prof.Callsign) >= 2 {
+		switch prof.Callsign[:2] {
+		case "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX", "PY", "ZV", "ZW", "ZX", "ZY", "ZZ":
+			prof.CountryCode = "BR"
+			if prof.Country == "" {
+				prof.Country = "Brasil"
+			}
 		}
 	}
 
@@ -376,7 +535,7 @@ func getCachedOperator(key string) *OperatorProfile {
 		return nil
 	}
 	opCacheMu.Lock()
-	if p, ok := opCache[key]; ok {
+	if p, ok := opCache[key]; ok && operatorCacheFresh(p) {
 		cp := *p
 		opCacheMu.Unlock()
 		return &cp
@@ -395,6 +554,11 @@ func getCachedOperator(key string) *OperatorProfile {
 				broadcastLiveSSE()
 			}
 		}(key)
+	}
+	if p, ok := opCache[key]; ok {
+		cp := *p
+		opCacheMu.Unlock()
+		return &cp
 	}
 	opCacheMu.Unlock()
 	return nil
@@ -505,19 +669,20 @@ func operatorPhotoHandler(w http.ResponseWriter, r *http.Request) {
 
 func qrzCredsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		configured := false
-		user := ""
-		if b, err := os.ReadFile(qrzCredsPath()); err == nil {
-			var c struct {
-				Username string `json:"username"`
-				Password string `json:"password"`
-			}
-			if json.Unmarshal(b, &c) == nil && c.Username != "" && c.Password != "" {
-				configured = true
-				user = c.Username
+		cached := 0
+		if ents, err := os.ReadDir(photoCacheDir); err == nil {
+			for _, e := range ents {
+				if strings.HasSuffix(e.Name(), ".img") {
+					cached++
+				}
 			}
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "configured": configured, "username": user})
+		writeJSON(w, 200, map[string]any{
+			"ok":            true,
+			"mode":          "public_qrz_7d",
+			"cache_days":    7,
+			"cached_photos": cached,
+		})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -528,34 +693,22 @@ func qrzCredsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Action   string `json:"action"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Action string `json:"action"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
+	if in.Action == "clear-cache" {
+		if ents, err := os.ReadDir(photoCacheDir); err == nil {
+			for _, e := range ents {
+				_ = os.Remove(filepath.Join(photoCacheDir, e.Name()))
+			}
+		}
+		opCacheMu.Lock()
+		opCache = map[string]*OperatorProfile{}
+		opCacheMu.Unlock()
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Cache de fotos públicas limpo. As fotos serão recarregadas automaticamente."})
 		return
 	}
-	if in.Action == "remove" {
-		_ = os.Remove(qrzCredsPath())
-		writeJSON(w, 200, map[string]any{"ok": true, "configured": false, "message": "Credenciais QRZ removidas."})
-		return
-	}
-	u, p := strings.TrimSpace(in.Username), strings.TrimSpace(in.Password)
-	if u == "" || p == "" {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe usuário e senha QRZ"})
-		return
-	}
-	blob, _ := json.Marshal(map[string]string{"username": u, "password": p})
-	if err := writeSetupState("qrz.json", blob); err != nil {
-		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar credenciais QRZ"})
-		return
-	}
-	// Clear cached profiles so QRZ photos refresh immediately
-	opCacheMu.Lock()
-	opCache = map[string]*OperatorProfile{}
-	opCacheMu.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": true, "configured": true, "username": u, "message": "Credenciais QRZ salvas com segurança."})
+	writeJSON(w, 200, map[string]any{"ok": true, "mode": "public_qrz_7d", "message": "Fotos públicas do QRZ ativas automaticamente com cache de 7 dias (sem login)."})
 }
 
 // ---- Expert Interactive Web Terminal ---------------------------------------

@@ -29,10 +29,8 @@ export function ExpertView() {
   const [histIdx, setHistIdx] = useState(-1);
   const termOutRef = useRef<HTMLDivElement>(null);
 
-  // QRZ XML optional credentials
-  const [qrz, setQrz] = useState<{ configured: boolean; username: string }>({ configured: false, username: '' });
-  const [qrzUser, setQrzUser] = useState('');
-  const [qrzPass, setQrzPass] = useState('');
+  // Public QRZ 7-day photo cache info (NO QRZ login required)
+  const [photoCache, setPhotoCache] = useState<{ cached_photos: number; cache_days: number }>({ cached_photos: 0, cache_days: 7 });
 
   // Diagnostics & SSH
   const [reportText, setReportText] = useState('');
@@ -50,16 +48,16 @@ export function ExpertView() {
     setOtaChecking(false);
   }
 
-  async function loadQrz() {
+  async function loadPhotoCache() {
     try {
       const d = await api('/api/expert/qrz');
-      setQrz({ configured: !!d.configured, username: d.username || '' });
+      setPhotoCache({ cached_photos: Number(d.cached_photos || 0), cache_days: Number(d.cache_days || 7) });
     } catch {}
   }
 
   useEffect(() => {
     loadOta(false);
-    loadQrz();
+    loadPhotoCache();
   }, []);
 
   useEffect(() => {
@@ -146,22 +144,12 @@ export function ExpertView() {
     } catch (e: any) { op.error(e.message); }
   }
 
-  async function saveQrz() {
-    const op = startOp('Salvando credenciais QRZ', 'Armazenando acesso QRZ XML...');
+  async function clearPhotoCache() {
+    const op = startOp('Limpando cache de fotos', 'Removendo cache temporário para buscar fotos atualizadas do QRZ público...');
     try {
-      const r = await postJSON('/api/expert/qrz', { username: qrzUser, password: qrzPass });
-      op.done(r.message || 'Salvo.');
-      setQrzPass('');
-      loadQrz();
-    } catch (e: any) { op.error(e.message); }
-  }
-
-  async function removeQrz() {
-    const op = startOp('Removendo QRZ', 'Apagando credenciais...');
-    try {
-      await postJSON('/api/expert/qrz', { action: 'remove' });
-      op.done('Credenciais removidas.');
-      loadQrz();
+      const r = await postJSON('/api/expert/qrz', { action: 'clear-cache' });
+      op.done(r.message || 'Cache limpo.');
+      loadPhotoCache();
     } catch (e: any) { op.error(e.message); }
   }
 
@@ -204,7 +192,7 @@ export function ExpertView() {
   }
 
   async function toggleSsh(on: boolean) {
-    const op = startOp(on ? 'Ativando SSH' : 'Desativando SSH', 'Configurando Dropbear porta 22...');
+    const op = startOp(on ? 'Ativando SSH' : 'Desativando SSH', 'Configurando acesso remoto na porta 22...');
     try {
       const r = await postJSON('/api/system', { action: on ? 'ssh-on' : 'ssh-off' });
       setSshActive(!!r.ssh_active);
@@ -222,7 +210,7 @@ export function ExpertView() {
       {/* 1. Interactive Web Terminal */}
       <section class="panel">
         <div class="panel-head">
-          <h2>Terminal Interativo (Shell Linux)</h2>
+          <h2>Terminal Interativo (Linux)</h2>
           <div class="btn-row">
             {QUICK_CMDS.map((q) => (
               <button key={q.label} type="button" class="btn sm" disabled={termBusy} onClick={() => runTerm(q.cmd)}>{q.label}</button>
@@ -266,11 +254,11 @@ export function ExpertView() {
 
       {/* 2. Buscar atualizações + Rollback (EXCLUSIVELY in Expert!) */}
       <div class="grid-2">
-        <section class="panel">
+        <section class={`panel ${ota.available ? 'update-banner' : ''}`} style={ota.available ? 'display:block' : undefined}>
           <div class="panel-head">
             <h2>Buscar atualizações</h2>
-            <span class={`chip mono ${ota.available ? 'live-tx' : 'live-rx'}`}>
-              {otaChecking ? 'Verificando...' : ota.available ? `Disponível: ${ota.latest}` : `Atualizado (${ota.current || '—'})`}
+            <span class={`chip mono ${ota.available ? 'live-rx' : 'live-stby'}`}>
+              {otaChecking ? 'Verificando...' : ota.available ? `Nova versão: ${ota.latest}` : `Atualizado (${ota.current || '—'})`}
             </span>
           </div>
           {ota.check_error && (
@@ -281,7 +269,7 @@ export function ExpertView() {
           <div class="kv-list" style="margin-bottom:10px">
             <div class="kv"><span>Versão instalada</span><b class="mono">{ota.current || '—'}</b></div>
             <div class="kv"><span>Última versão</span><b class="mono">{ota.latest || '—'}</b></div>
-            <div class="kv"><span>Estado</span><b>{up.message || up.state || (ota.available ? 'Nova atualização pronta' : 'Sistema atualizado')}</b></div>
+            <div class="kv"><span>Situação</span><b>{up.message || up.state || (ota.available ? 'Nova atualização disponível!' : 'Sistema atualizado')}</b></div>
           </div>
           <div class="btn-row">
             <button type="button" class="btn" disabled={otaChecking} onClick={() => loadOta(true)}>↻ Buscar atualizações</button>
@@ -296,7 +284,7 @@ export function ExpertView() {
           </div>
           {backups.length > 0 && (
             <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
-              <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">PONTOS DE ROLLBACK ({backups.length})</div>
+              <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">PONTOS DE RETORNO / ROLLBACK ({backups.length})</div>
               {backups.slice(0, 4).map((b) => (
                 <div key={b} class="kv">
                   <span class="mono">{b}</span>
@@ -307,7 +295,7 @@ export function ExpertView() {
           )}
         </section>
 
-        {/* 3. Backup / Reset / SSH / Fotos QRZ */}
+        {/* 3. Backup / Reset / SSH / Public QRZ 7-day photo cache */}
         <section class="panel">
           <div class="panel-head"><h2>Backup, Reset, SSH & Fotos</h2></div>
           <div class="btn-row" style="margin-bottom:10px">
@@ -323,27 +311,35 @@ export function ExpertView() {
           </div>
 
           <div style="padding-top:10px;border-top:1px solid var(--border)">
-            <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">
-              QRZ XML (FOTOS AUTOMÁTICAS DOS OPERADORES NO AO VIVO) · {qrz.configured ? `Ativo (${qrz.username})` : 'Não configurado'}
+            <div class="kv-list" style="margin-bottom:10px">
+              <div class="kv">
+                <span>Fotos dos operadores (QRZ público)</span>
+                <b class="ok">Automático · sem login ({photoCache.cache_days} dias de cache)</b>
+              </div>
+              <div class="kv">
+                <span>Fotos em cache no cartão</span>
+                <b class="mono">{photoCache.cached_photos} foto(s)</b>
+              </div>
+              <div class="kv">
+                <span>Dados de nome e cidade</span>
+                <b class="ok">API RadioID.net + DMRIds.dat (12h)</b>
+              </div>
             </div>
-            <div class="inline-input" style="margin-bottom:10px">
-              <input value={qrzUser} onInput={(e: any) => setQrzUser(e.currentTarget.value)} placeholder="Usuário QRZ" />
-              <input type="password" value={qrzPass} onInput={(e: any) => setQrzPass(e.currentTarget.value)} placeholder="Senha QRZ" />
-              <button type="button" class="btn sm primary" onClick={saveQrz}>Salvar</button>
-              {qrz.configured && <button type="button" class="btn sm danger" onClick={removeQrz}>Remover</button>}
+            <div class="btn-row" style="margin-bottom:10px">
+              <button type="button" class="btn sm" onClick={clearPhotoCache}>Limpar cache de fotos</button>
             </div>
             <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">
-              FOTO LOCAL DA ESTAÇÃO (JPG / PNG / WEBP)
+              FOTO PERSONALIZADA DA SUA ESTAÇÃO (OPCIONAL · JPG / PNG / WEBP)
             </div>
             <div class="btn-row">
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                style="font-size:11.5px;max-inline-size:210px"
+                style="font-size:11.5px;max-inline-size:240px"
                 onChange={async (e: any) => {
                   const f = e.currentTarget.files?.[0];
                   if (!f) return;
-                  const op = startOp('Enviando foto', 'Salvando foto local da estação...');
+                  const op = startOp('Enviando foto', 'Salvando foto personalizada da estação...');
                   try {
                     const fd = new FormData();
                     fd.append('photo', f);
@@ -351,6 +347,7 @@ export function ExpertView() {
                     const j = await res.json().catch(() => ({}));
                     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
                     op.done(j.message || 'Foto salva!');
+                    loadPhotoCache();
                   } catch (err: any) { op.error(err.message); }
                 }}
               />

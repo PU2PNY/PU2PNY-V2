@@ -277,6 +277,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		"mqtt_active":          procAlive("mosquitto"),
 		"mdns_active":          mdnsRunning.Load(),
 		"ber_auto":             autoBERSnapshot(),
+		"net_quality":          netQualitySnapshot(),
 		"hosts_last_sync":      hostsLastSync(),
 		"audio_enabled":        true,
 		"hourly_time_enabled":  true,
@@ -520,6 +521,7 @@ func main() {
 	go startMQTTLiveSubscriber()
 	go startAutoHostSync()
 	go startHourlyVoiceAnnouncer()
+	go startNetQualitySampler()
 	go func() {
 		// Start radio stack once boot settles if already configured
 		time.Sleep(3 * time.Second)

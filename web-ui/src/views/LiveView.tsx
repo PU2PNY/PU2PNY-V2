@@ -1,23 +1,102 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, flagEmoji, fmtTime, hzToMHz, postJSON, startOp } from '../api';
+import { api, fmtTime, hzToMHz, postJSON, startOp } from '../api';
+import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const LABELS: Record<string, string> = {
-  DMR: 'DMR', DSTAR: 'D-Star', YSF: 'YSF/C4FM', P25: 'P25',
+  DMR: 'DMR', DSTAR: 'D-Star', YSF: 'C4FM / YSF', P25: 'P25',
   NXDN: 'NXDN', POCSAG: 'POCSAG', M17: 'M17', FM: 'FM',
 };
+const TOT_LIMIT_SEC = 180;
+
+function fmtDur(sec?: number): string {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
 
 function SMeter({ rssi }: { rssi?: number }) {
   const val = rssi ?? -130;
   const bars = Math.max(0, Math.min(10, Math.round((val + 125) / 7)));
   return (
-    <span class="smeter" title={rssi ? `${rssi} dBm` : '—'}>
+    <span class="smeter" title={rssi ? `${rssi} dBm` : 'Sem leitura RF'}>
       {Array.from({ length: 10 }, (_, i) => {
         const cls = i < bars ? (i >= 8 ? 'on pk' : i >= 6 ? 'on hi' : 'on') : '';
         return <i key={i} class={cls} style={{ blockSize: `${4 + i}px` }} />;
       })}
     </span>
+  );
+}
+
+function NetQualityGraph({ netQ, conn }: { netQ: any; conn: any }) {
+  const hist: any[] = Array.isArray(netQ?.history) ? netQ.history : [];
+  const cur = netQ?.current || hist[hist.length - 1] || null;
+  const lat = cur?.latency_ms != null ? Number(cur.latency_ms) : null;
+  const loss = cur?.loss_pct != null ? Number(cur.loss_pct) : null;
+  const jit = cur?.jitter_ms != null ? Number(cur.jitter_ms) : null;
+  const wifiPct = conn?.wifi_signal ?? cur?.wifi_signal ?? null;
+  const wifiDbm = conn?.wifi_rssi_dbm ?? cur?.wifi_rssi_dbm ?? null;
+
+  // Map latency + loss to 0..100 position along the green -> yellow -> red bar
+  let pinPct = 14;
+  if (!conn?.internet || (loss != null && loss >= 30)) {
+    pinPct = 94;
+  } else if (lat != null) {
+    pinPct = Math.max(6, Math.min(92, (lat / 160) * 85 + (loss || 0) * 1.5));
+  }
+
+  const pts = hist.length >= 2 ? hist : (cur ? [cur, cur] : []);
+  const W = 280;
+  const H = 44;
+  const maxLat = Math.max(80, ...pts.map((p) => Number(p.latency_ms || 0)));
+  const latPath = pts.map((p, i) => {
+    const x = pts.length > 1 ? (i / (pts.length - 1)) * W : W / 2;
+    const y = H - 4 - (Math.min(maxLat, Number(p.latency_ms || 0)) / maxLat) * (H - 10);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const wifiPath = pts.map((p, i) => {
+    const x = pts.length > 1 ? (i / (pts.length - 1)) * W : W / 2;
+    const y = H - 4 - (Math.min(100, Math.max(0, Number(p.wifi_signal || wifiPct || 0))) / 100) * (H - 10);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+
+  const healthColor = netQ?.health === 'best' ? 'ok' : netQ?.health === 'good' ? 'ok' : netQ?.health === 'poor' ? 'warn' : conn?.internet ? 'ok' : 'err';
+
+  return (
+    <div class="net-graph-box">
+      <div class="net-graph-metrics">
+        <span style="font-weight:800;font-size:11.5px">
+          Qualidade Internet & Wi-Fi ·{' '}
+          <span class={healthColor}>{netQ?.quality_label || (conn?.internet ? 'Conectada' : 'Offline')}</span>
+        </span>
+        <span class="mono dim" style="font-size:11px">
+          LAT <b style="color:var(--text)">{lat != null ? `${lat.toFixed(1)} ms` : '—'}</b> ·
+          PERDA <b style="color:var(--text)">{loss != null ? `${loss}%` : '—'}</b> ·
+          JIT <b style="color:var(--text)">{jit != null ? `${jit.toFixed(1)} ms` : '—'}</b>
+        </span>
+      </div>
+      <div class="net-grad-bar" title="Verde = ótima rota · Amarelo = atenção · Vermelho = instável">
+        <span class="net-grad-pin" style={{ left: `${pinPct}%` }} />
+      </div>
+      <svg class="spark-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-label="Gráfico Internet e Wi-Fi">
+        <line x1="0" y1={H / 2} x2={W} y2={H / 2} stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 3" />
+        {wifiPath && (
+          <polyline fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-opacity="0.7" points={wifiPath} />
+        )}
+        {latPath && (
+          <polyline fill="none" stroke="#10b981" stroke-width="2" points={latPath} />
+        )}
+      </svg>
+      <div style="display:flex;justify-content:space-between;gap:8px;font-size:10.5px;margin-top:3px" class="dim mono">
+        <span><i style="display:inline-block;width:8px;height:2px;background:#10b981;vertical-align:middle;margin-right:4px" />Latência Internet</span>
+        <span>
+          <i style="display:inline-block;width:8px;height:2px;background:#38bdf8;vertical-align:middle;margin-right:4px" />
+          Wi-Fi: {conn?.wifi_ssid ? `${conn.wifi_ssid} (${wifiPct ?? '—'}%${wifiDbm ? ` · ${wifiDbm} dBm` : ''})` : conn?.ethernet ? 'Cabo Ethernet' : 'Modo AP'}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -34,6 +113,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const [ownOp, setOwnOp] = useState<any>(null);
   const [activeOp, setActiveOp] = useState<any>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [imgErrUrl, setImgErrUrl] = useState('');
 
   const cfg = dash?.config || {};
   const conn = dash?.connectivity || {};
@@ -79,7 +159,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
     tick();
     const iv = window.setInterval(tick, 1000);
     return () => clearInterval(iv);
-  }, [active?.callsign, active?.timestamp]);
+  }, [active?.callsign, active?.timestamp, active?.photo_url]);
 
   async function switchProfile(proto: string) {
     const prof = profiles[proto];
@@ -90,12 +170,12 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
     if (String(cfg.protocol || '').toUpperCase() === proto) return;
     const srvLabel = [prof.server_name, prof.module].filter(Boolean).join(' ');
     const op = startOp(
-      `Conectando ao ${LABELS[proto]}`,
-      `Conectando ao protocolo ${LABELS[proto]}${srvLabel ? ` (${srvLabel})` : ''}... Aguardando áudio de conexão no rádio.`
+      `Conectando em ${LABELS[proto]}`,
+      `Trocando para ${LABELS[proto]}${srvLabel ? ` (${srvLabel})` : ''}... Aguarde o aviso de voz no rádio.`
     );
     try {
       const r = await postJSON('/api/protocol/profiles', { action: 'activate', protocol: proto }, 30000);
-      op.step(`Iniciando gateway ${LABELS[proto]} e conectando em ${srvLabel || LABELS[proto]}...`, 60);
+      op.step(`Ligando servidor ${srvLabel || LABELS[proto]} e confirmando conexão...`, 60);
       for (let i = 0; i < 15; i++) {
         await new Promise((res) => setTimeout(res, 1000));
         const st = await api('/api/protocol/status').catch(() => null);
@@ -117,20 +197,47 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const shownOp = active ? (activeOp || { callsign: active.callsign, name: active.name || active.talker_alias, photo_url: active.photo_url }) : ownOp;
   const shownCall = active?.callsign || cfg.callsign || 'PU2PNY';
   const shownPhoto = active?.photo_url || shownOp?.photo_url || '';
+  const photoVisible = Boolean(shownPhoto) && shownPhoto !== imgErrUrl;
   const shownName = active?.name || shownOp?.name || active?.talker_alias || cfg.operator_name || '';
-  const shownQth = [active?.city || shownOp?.city, active?.state_region || shownOp?.state, active?.country || shownOp?.country].filter(Boolean).join(', ');
-  const shownFlag = flagEmoji(active?.country_code || shownOp?.country_code);
+  const shownCityState = [active?.city || shownOp?.city, active?.state_region || shownOp?.state].filter(Boolean).join(', ');
+  const shownCC = active?.country_code || shownOp?.country_code || '';
+  const shownCountry = countryName(shownCC, active?.country || shownOp?.country);
   const activeProto = String(cfg.protocol || '').toUpperCase();
-  const isRF = active && String(active.direction || '').toUpperCase() === 'RF';
+  const isRF = Boolean(active && String(active.direction || '').toUpperCase() === 'RF');
+  const ownerCall = String(cfg.callsign || '').toUpperCase().trim();
+  const isOwnerTX = Boolean(isRF && ownerCall && String(active?.callsign || '').toUpperCase().trim() === ownerCall);
+
+  // TOT 180s neon escalation strictly for hotspot owner's RF TX:
+  // 150-169s: amarelo neon | 170-174s: vermelho neon aceso | 175-180s: piscando vermelho neon
+  const totRemaining = Math.max(0, TOT_LIMIT_SEC - elapsed);
+  const totPct = Math.min(100, (elapsed / TOT_LIMIT_SEC) * 100);
+  let totClass = '';
+  let totBanner = '';
+  if (isOwnerTX) {
+    if (elapsed >= 175) {
+      totClass = 'tot-flash';
+      totBanner = `TOT CRÍTICO: desconectando em ${totRemaining}s!`;
+    } else if (elapsed >= 170) {
+      totClass = 'tot-crit';
+      totBanner = `ATENÇÃO TOT: faltam ${totRemaining}s para o limite de 3 min!`;
+    } else if (elapsed >= 150) {
+      totClass = 'tot-warn';
+      totBanner = `Aviso de tempo (TOT): faltam ${totRemaining}s para completar 3 min`;
+    }
+  }
+
+  const heroClass = `panel live-hero ${active ? (isRF ? 'state-rf' : 'state-net') : ''} ${totClass}`;
+  const gwDisplay = active?.gateway || (cfg.callsign ? `${cfg.callsign} ${cfg.dstar_local_module || 'B'}` : '—');
+  const modDisplay = active?.module || active?.target || (cfg.module ? `Módulo ${cfg.module}` : cfg.server_name || '—');
 
   return (
     <>
-      {/* Quick Profile Switcher directly on Ao Vivo (replaces history filter buttons) */}
-      <section class="panel">
-        <div class="panel-head">
+      {/* Quick Mode Switcher */}
+      <section class="panel" style="padding:10px 14px">
+        <div class="panel-head" style="margin-bottom:8px;padding-bottom:6px">
           <h2>{tr(lang, 'profilesQuick')}</h2>
           <span class="mono dim" style="font-size:11.5px">
-            {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz · ${cfg.use_mode === 'repeater' ? 'Duplex' : 'Simplex'}` : 'Sem perfil ativo'}
+            {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz · ${cfg.use_mode === 'repeater' ? 'Repetidora (Duplex)' : 'Hotspot (Simplex)'}` : 'Nenhum modo configurado'}
           </span>
         </div>
         <div class="profile-strip">
@@ -156,194 +263,203 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
       </section>
 
       <div class="grid-live">
-        {/* Live Operator Card with REAL PHOTO & ALL DATA */}
-        <section class="panel">
+        {/* Live Operator Broadcast Console Card (with circular glowing QRZ photo & TOT 180s neon) */}
+        <section class={heroClass}>
           <div class="panel-head">
-            <h2>{active ? (isRF ? 'Recepção RF em andamento' : 'Transmissão de Rede em andamento') : 'Estação em Standby'}</h2>
-            <span class={`chip mono ${active ? (isRF ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
-              <span class={`led ${active ? (isRF ? 'g' : 'r') : 'm'}`} />
-              {active ? `${active.direction || 'NET'} · ${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}` : tr(lang, 'standby')}
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class={`chip mono ${active ? (isRF ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
+                <span class={`led ${active ? (isRF ? 'g' : 'r') : 'm'}`} />
+                {active ? (isRF ? 'NO AR · SEU RÁDIO (RF)' : 'NO AR · RECEBENDO DA REDE') : tr(lang, 'standby')}
+              </span>
+              <span class="proto-pill">{active?.mode || LABELS[activeProto] || '—'}</span>
+              {active?.slot ? <span class="chip mono">Slot {active.slot}</span> : null}
+            </div>
+            <span class="mono" style={`font-size:13px;font-weight:800;color:${totClass === 'tot-warn' ? 'var(--neon-yellow)' : totClass ? 'var(--neon-red)' : 'var(--text)'}`}>
+              {active ? fmtDur(elapsed) : '00:00'}
             </span>
           </div>
 
-          <div class="op-card">
-            <div class="op-avatar">
-              {shownPhoto ? (
-                <img src={shownPhoto} alt={shownCall} onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />
-              ) : (
-                <span>{shownCall.slice(0, 6)}</span>
-              )}
+          <div class="op-hero-grid">
+            <div class="op-avatar-ring">
+              <div class="op-avatar-inner">
+                {photoVisible ? (
+                  <img
+                    key={shownPhoto}
+                    src={shownPhoto}
+                    alt={shownCall}
+                    onError={() => setImgErrUrl(shownPhoto)}
+                  />
+                ) : (
+                  <span>{shownCall.slice(0, 6)}</span>
+                )}
+              </div>
             </div>
             <div style="min-inline-size:0">
-              <div class="op-call">
-                {shownCall}{' '}
-                {shownFlag && <span style="font-size:18px;vertical-align:middle">{shownFlag}</span>}
-              </div>
-              {shownName && <div style="font-weight:700;margin-top:2px">{shownName}</div>}
-              {shownQth && <div class="dim" style="font-size:12px">{shownQth}</div>}
+              <div class="op-call">{shownCall}</div>
+              {shownName && <div class="op-name">{shownName}</div>}
+              {(shownCityState || shownCountry) && (
+                <div class="op-qth">
+                  {shownCC && <Flag code={shownCC} size={20} />}
+                  <span>{[shownCityState, shownCountry].filter(Boolean).join(' · ')}</span>
+                </div>
+              )}
               <div class="op-meta">
-                <span class="chip mono">ID: {active?.dmr_id || shownOp?.id || cfg.dmr_id || '—'}</span>
-                <span class="chip mono">{active?.mode || LABELS[activeProto] || '—'}</span>
-                {active?.slot ? <span class="chip mono">TS{active.slot}</span> : null}
-                {active?.target ? <span class="chip mono">TG/Dst: {active.target}</span> : null}
-                {active?.talker_alias ? <span class="chip">Alias: {active.talker_alias}</span> : null}
+                <span class="chip mono">ID {active?.dmr_id || shownOp?.id || cfg.dmr_id || '—'}</span>
+                {active?.target ? <span class="chip mono">{active.target}</span> : null}
+                {active?.talker_alias && active.talker_alias !== shownName ? <span class="chip">{active.talker_alias}</span> : null}
               </div>
             </div>
           </div>
 
+          {/* TOT 180s live bar when owner transmits on RF */}
+          {isOwnerTX && (
+            <div class="tot-bar-wrap">
+              <div class="tot-bar-head">
+                <span style={totClass === 'tot-warn' ? 'color:var(--neon-yellow)' : totClass ? 'color:var(--neon-red)' : 'color:var(--green)'}>
+                  {totBanner || `Tempo limite de transmissão (TOT 3 min) · restam ${fmtDur(totRemaining)}`}
+                </span>
+                <span class="mono">{fmtDur(elapsed)} / 03:00</span>
+              </div>
+              <div class="tot-track">
+                <div class="tot-fill" style={{ inlineSize: `${totPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* Dense 3-box console strip (XLX-Modern-Dashboard style) + RF stats */}
           <div class="grid-4" style="margin-top:12px">
             <div class="stat-box">
-              <small>Frequência RX</small>
-              <strong>{cfg.rx_hz ? `${(cfg.rx_hz / 1e6).toFixed(4)}` : '—'}</strong>
+              <small>Gateway / Repetidora</small>
+              <strong style="font-size:13.5px">{gwDisplay}</strong>
             </div>
             <div class="stat-box">
-              <small>BER</small>
-              <strong class={active?.ber > 5 ? 'err' : active?.ber > 2 ? 'warn' : 'ok'}>
-                {active?.ber != null ? `${Number(active.ber).toFixed(1)}%` : '—'}
+              <small>Módulo / Destino</small>
+              <strong style="font-size:13.5px">{modDisplay}</strong>
+            </div>
+            <div class="stat-box">
+              <small>Qualidade (BER)</small>
+              <strong class={active?.ber > 5 ? 'err' : active?.ber > 1.5 ? 'warn' : 'ok'}>
+                {active?.ber != null ? `${Number(active.ber).toFixed(1)}%` : '0.0%'}
               </strong>
             </div>
             <div class="stat-box">
-              <small>RSSI / Sinal</small>
-              <div style="display:flex;align-items:center;gap:6px;margin-top:3px">
-                <strong style="font-size:14px;margin:0">{active?.rssi ? `${active.rssi}` : '—'}</strong>
+              <small>{tr(lang, 'signal')}</small>
+              <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
+                <strong style="font-size:13.5px;margin:0">{active?.rssi ? `${active.rssi} dBm` : '—'}</strong>
                 <SMeter rssi={active?.rssi} />
               </div>
             </div>
-            <div class="stat-box">
-              <small>Perda</small>
-              <strong>{active?.loss != null ? `${Number(active.loss).toFixed(1)}%` : '—'}</strong>
-            </div>
           </div>
         </section>
 
-        {/* Compact RF / Gateway / System Telemetry + Auto-BER */}
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Telemetria RF & Sistema</h2>
-            <span class={`chip ${dash?.radio_active ? 'live-rx' : 'live-stby'}`}>
-              <span class={`led ${dash?.radio_active ? 'g' : 'y'}`} />
-              {dash?.radio_active ? 'MMDVM Ativo' : 'MMDVM Parado'}
-            </span>
-          </div>
-          <div class="kv-list">
-            <div class="kv">
-              <span>Servidor / Módulo</span>
-              <b class="mono">
-                {dash?.network_runtime?.linked_to || cfg.server_name || '—'}
-                {cfg.module && (activeProto === 'DSTAR' || activeProto === 'M17' || cfg.network_kind === 'XLX') ? ` · Mod ${cfg.module}` : ''}
-              </b>
-            </div>
-            <div class="kv">
-              <span>Rede / Acesso</span>
-              <b>
-                {cfg.network_kind || activeProto || '—'} · {cfg.public === false ? 'Privado' : 'Público'}
-                {activeProto === 'DMR' ? ` · CC${cfg.color_code ?? 1} · TS${cfg.dmr_slot || '2'}` : ''}
-                {activeProto === 'YSF' && cfg.dgid ? ` · DG-ID ${cfg.dgid}` : ''}
-              </b>
-            </div>
-            <div class="kv"><span>Modem / Offset</span><b class="mono">{cfg.modem_port || '/dev/serial0'} · RX/TX {cfg.rx_offset ?? 0} Hz</b></div>
-            <div class="kv"><span>Wi-Fi / IP</span><b class="mono">{conn.wifi_ssid ? `${conn.wifi_ssid} (${conn.wifi_signal ?? '—'}%)` : conn.ethernet ? 'Ethernet' : 'AP'} · {(conn.ipv4 || [])[0] || '—'}</b></div>
-            <div class="kv">
-              <span>CPU / Temp / RAM</span>
-              <b class="mono">
-                {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'} ·{' '}
-                {tel.memory_percent != null
-                  ? `${Number(tel.memory_percent).toFixed(1)}%`
-                  : (tel.memory_total_mb ? `${((tel.memory_used_mb / tel.memory_total_mb) * 100).toFixed(1)}%` : '—')}
-              </b>
-            </div>
-            <div class="kv">
-              <span>Serviços & Áudio</span>
-              <b class="mono">
-                GW:{(dash?.dmrgateway_active || dash?.ysfgateway_active || dash?.dstargateway_active || dash?.p25gateway_active || dash?.nxdngateway_active || dash?.m17gateway_active || dash?.dapnetgateway_active || dash?.fmgateway_active) ? 'ON' : 'OFF'} ·
-                DISP:{dash?.display_core_active ? 'ON' : 'OFF'} ·
-                VOZ:{dash?.audio_enabled !== false ? 'ON' : 'OFF'} ·
-                HORA:{dash?.hourly_time_enabled !== false ? 'ON' : 'OFF'}
-              </b>
-            </div>
-            {dash?.hosts_last_sync && (
-              <div class="kv"><span>Listas & Contatos (12h)</span><b class="mono">{fmtTime(dash.hosts_last_sync)}</b></div>
-            )}
-          </div>
-
-          {/* Automatic BER detection & calibration bar */}
-          <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px">
-              <span style="font-size:11.5px;font-weight:700">
-                Auto-BER RF{' '}
-                <span class={`chip mono ${dash?.ber_auto?.status === 'optimal' ? 'live-rx' : dash?.ber_auto?.status === 'tuning' ? 'live-tx' : ''}`}>
-                  {dash?.ber_auto?.enabled === false ? 'OFF' : dash?.ber_auto?.avg_ber ? `${dash.ber_auto.avg_ber}%` : 'ATIVO'}
-                </span>
+        {/* Right column: Station Status + Live Internet & Wi-Fi Quality Graph */}
+        <section class="panel" style="display:flex;flex-direction:column;justify-content:space-between">
+          <div>
+            <div class="panel-head">
+              <h2>Status do Hotspot</h2>
+              <span class={`chip ${dash?.radio_active ? 'live-rx' : 'live-stby'}`}>
+                <span class={`led ${dash?.radio_active ? 'g' : 'y'}`} />
+                {dash?.radio_active ? 'Rádio Online' : 'Rádio Parado'}
               </span>
-              <div class="btn-row">
-                <button
-                  type="button"
-                  class="btn sm"
-                  onClick={async () => {
-                    await postJSON('/api/rf/ber-auto', { action: 'toggle', enabled: !(dash?.ber_auto?.enabled !== false) }).catch(() => {});
-                    onRefreshDash();
-                  }}
-                >
-                  {dash?.ber_auto?.enabled === false ? 'Ativar' : 'Pausar'}
-                </button>
-                <button
-                  type="button"
-                  class="btn sm primary"
-                  onClick={async () => {
-                    const op = startOp('Auto-BER', 'Aplicando próximo passo de calibração de offset RX/TX...');
-                    try {
-                      const r = await postJSON('/api/rf/ber-auto', { action: 'step_now' });
-                      op.done(r.message || 'Offset ajustado.');
-                      onRefreshDash();
-                    } catch (e: any) { op.error(e.message); }
-                  }}
-                >
-                  Auto-ajustar BER
-                </button>
+            </div>
+            <div class="kv-list">
+              <div class="kv">
+                <span>Servidor conectado</span>
+                <b class="mono">
+                  {dash?.network_runtime?.linked_to || cfg.server_name || '—'}
+                  {cfg.module && (activeProto === 'DSTAR' || activeProto === 'M17' || cfg.network_kind === 'XLX') ? ` · Mod ${cfg.module}` : ''}
+                </b>
+              </div>
+              <div class="kv">
+                <span>Frequência / Acesso</span>
+                <b class="mono">
+                  {cfg.rx_hz ? `${(cfg.rx_hz / 1e6).toFixed(4)} MHz` : '—'} · {cfg.public === false ? 'Privado' : 'Público'}
+                </b>
+              </div>
+              <div class="kv">
+                <span>Sintonia (BER)</span>
+                <b class={dash?.ber_auto?.status === 'tuning' ? 'warn' : 'ok'}>
+                  {dash?.ber_auto?.status === 'tuning' ? `Ajustando (${cfg.rx_offset ?? 0} Hz)` : `Alinhado (${cfg.rx_offset ?? 0} Hz)`}
+                  {dash?.ber_auto?.avg_ber ? ` · ${dash.ber_auto.avg_ber}%` : ''}
+                </b>
+              </div>
+              <div class="kv">
+                <span>Processador / Temp / RAM</span>
+                <b class="mono">
+                  {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'} ·{' '}
+                  {tel.memory_percent != null ? `${Number(tel.memory_percent).toFixed(1)}%` : '—'}
+                </b>
+              </div>
+              <div class="kv">
+                <span>Endereço IP / Listas</span>
+                <b class="mono">{(conn.ipv4 || [])[0] || '—'}{dash?.hosts_last_sync ? ` · Sync ${fmtTime(dash.hosts_last_sync)}` : ''}</b>
               </div>
             </div>
-            <div class="dim" style="font-size:11.5px">
-              {dash?.ber_auto?.message || 'Monitorando BER de RF automaticamente (limite 1.2%).'}
-            </div>
           </div>
+
+          <NetQualityGraph netQ={dash?.net_quality} conn={conn} />
         </section>
       </div>
 
-      {/* Dense Recent Activity Table */}
+      {/* Recent Activity Table (XLX-Modern-Dashboard full columns) */}
       <section class="panel">
         <div class="panel-head">
           <h2>{tr(lang, 'recentQso')}</h2>
           <button type="button" class="btn sm" onClick={() => onNavigate('/history')}>Ver histórico completo →</button>
         </div>
         {history.length === 0 ? (
-          <div class="dim" style="padding:8px 0">{tr(lang, 'noActivity')}</div>
+          <div class="dim" style="padding:10px 0">{tr(lang, 'noActivity')}</div>
         ) : (
           <div class="table-wrap">
             <table class="data">
               <thead>
                 <tr>
-                  <th>Hora</th><th>Operador</th><th>Modo</th><th>Dir</th><th>Destino / TG</th><th>Slot</th><th>BER</th><th>RSSI</th><th>Dur.</th>
+                  <th>Nº</th>
+                  <th>País</th>
+                  <th>Status</th>
+                  <th>Indicativo</th>
+                  <th>Sufixo</th>
+                  <th>Nome</th>
+                  <th>Gateway / Repetidora</th>
+                  <th>Cidade</th>
+                  <th>Protocolo</th>
+                  <th>Módulo</th>
+                  <th>Horário TX</th>
+                  <th>Tempo TX</th>
                 </tr>
               </thead>
               <tbody>
-                {history.slice(0, 12).map((ev, i) => (
-                  <tr key={i}>
-                    <td class="mono dim">{fmtTime(ev.timestamp)}</td>
-                    <td>
-                      {ev.photo_url && <img class="mini-av" src={ev.photo_url} alt="" />}
-                      <b class="mono">{ev.callsign}</b>
-                      {ev.name ? <span class="dim"> · {ev.name}</span> : null}
-                      {ev.country_code ? ` ${flagEmoji(ev.country_code)}` : ''}
-                    </td>
-                    <td class="mono">{ev.mode}</td>
-                    <td><span class={`chip mono ${ev.direction === 'RF' ? 'live-rx' : ''}`}>{ev.direction || 'NET'}</span></td>
-                    <td class="mono">{ev.target || '—'}</td>
-                    <td class="mono">{ev.slot ? `TS${ev.slot}` : '—'}</td>
-                    <td class="mono">{ev.ber != null ? `${Number(ev.ber).toFixed(1)}%` : '—'}</td>
-                    <td class="mono">{ev.rssi ? `${ev.rssi} dBm` : '—'}</td>
-                    <td class="mono">{ev.duration ? `${Number(ev.duration).toFixed(1)}s` : '—'}</td>
-                  </tr>
-                ))}
+                {history.slice(0, 12).map((ev, i) => {
+                  const gwBase = String(ev.gateway || '').split(' ')[0].toUpperCase();
+                  const callBase = String(ev.callsign || '').split('/')[0].toUpperCase();
+                  const gwDiff = Boolean(gwBase && callBase && gwBase !== callBase);
+                  const cityStr = [ev.city, ev.state_region].filter(Boolean).join(', ');
+                  return (
+                    <tr key={`${ev.timestamp}-${i}`}>
+                      <td><span class="row-num">{i + 1}</span></td>
+                      <td>{ev.country_code ? <Flag code={ev.country_code} size={20} /> : '—'}</td>
+                      <td>
+                        <span class={`st-pill ${ev.direction === 'RF' ? 'rf' : 'net'}`}>
+                          {ev.direction === 'RF' ? 'RF Local' : 'Rede'}
+                        </span>
+                      </td>
+                      <td>
+                        {ev.photo_url && <img class="mini-av" src={ev.photo_url} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
+                        <b class="mono">{ev.callsign}</b>
+                      </td>
+                      <td class="mono dim">{ev.suffix || ev.mode || '—'}</td>
+                      <td>{ev.name || ev.talker_alias || '—'}</td>
+                      <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Transmitido via repetidora ou gateway diferente do indicativo' : ''}>
+                        {ev.gateway || '—'}
+                      </td>
+                      <td class="dim">{cityStr || '—'}</td>
+                      <td><span class="proto-pill">{LABELS[String(ev.mode || '').toUpperCase().replace('-', '')] || ev.mode || '—'}</span></td>
+                      <td class="mono">{ev.module || ev.target || '—'}</td>
+                      <td class="mono dim">{fmtTime(ev.timestamp)}</td>
+                      <td class="mono">{fmtDur(ev.duration)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

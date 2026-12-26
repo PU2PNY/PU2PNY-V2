@@ -604,6 +604,11 @@ func refreshHostfiles() (okCount, failCount int) {
 	// Always regenerate upstream-compliant YSFHosts.json and sync D-Star audio files
 	_ = writeYSFHostsJSONLocked(nil)
 	syncDStarAudioIntoHosts()
+	if okCount > 0 {
+		invalidateLocalDMRCache()
+		// Reload DMRIds.dat in-memory without dropping active radio sessions
+		_, _ = run(2*time.Second, "killall", "-HUP", "MMDVM-Host")
+	}
 	return okCount, failCount
 }
 

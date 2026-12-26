@@ -71,6 +71,7 @@ type Config struct {
 	RFLevel        int                        `json:"rf_level"`
 	RXLevel        int                        `json:"rx_level"`
 	TXLevel        int                        `json:"tx_level"`
+	DMRJitter      int                        `json:"dmr_jitter,omitempty"` // Network buffer ms (180..600, default 360)
 	TXInvert       int                        `json:"tx_invert"`
 	RXInvert       int                        `json:"rx_invert"`
 	PTTInvert      int                        `json:"ptt_invert"`
@@ -113,6 +114,7 @@ func defaultConfig() Config {
 		RFLevel:       100,
 		RXLevel:       50,
 		TXLevel:       50,
+		DMRJitter:     360,
 		TXInvert:      1,
 		TalkerAlias:   true,
 		Profiles:      map[string]ProtocolProfile{},
@@ -149,6 +151,9 @@ func loadConfig() Config {
 	}
 	if c.TXLevel <= 0 || c.TXLevel > 100 {
 		c.TXLevel = 50
+	}
+	if c.DMRJitter < 180 || c.DMRJitter > 600 {
+		c.DMRJitter = 360
 	}
 	if c.Profiles == nil {
 		c.Profiles = map[string]ProtocolProfile{}
@@ -205,6 +210,7 @@ func configAsMap() map[string]any {
 		"rf_level":           c.RFLevel,
 		"rx_level":           c.RXLevel,
 		"tx_level":           c.TXLevel,
+		"dmr_jitter":         c.DMRJitter,
 		"modem_port":         effectiveModemPort(c),
 		"talker_alias":       c.TalkerAlias,
 	}
@@ -419,7 +425,7 @@ LocalAddress=127.0.0.1
 LocalPort=62032
 GatewayAddress=127.0.0.1
 GatewayPort=62031
-Jitter=360
+Jitter=%d
 Slot1=%d
 Slot2=%d
 Debug=0
@@ -501,7 +507,7 @@ Port=7642
 		protoOn(c.Protocol, "FM"), cs,
 		protoOn(c.Protocol, "M17"), selfOnly,
 		protoOn(c.Protocol, "DSTAR"),
-		protoOn(c.Protocol, "DMR"), slot1, slot2,
+		protoOn(c.Protocol, "DMR"), nonZeroInt(c.DMRJitter, 360), slot1, slot2,
 		protoOn(c.Protocol, "YSF"),
 		protoOn(c.Protocol, "P25"),
 		protoOn(c.Protocol, "NXDN"),
@@ -762,15 +768,25 @@ func writeYSFGatewayINI(c Config) error {
 	hostsJSON := filepath.Join(hostsDataDir(), "YSFHosts.json")
 	fcsFile := filepath.Join(hostsDataDir(), "FCSHosts.txt")
 	startup := canonicalYSFStartup(nonEmpty(c.ServerName, "BR-XLX026"))
+	suffix := "ND"
+	if strings.EqualFold(c.UseMode, "repeater") {
+		suffix = "RPT"
+	}
+	// XLX reflectors (such as BR-XLX026) require WiresXCommandPassthrough=1 so YSFGateway
+	// forwards Wires-X/XLX frames instead of excluding data/control frames locally.
+	wiresxPass := 0
+	if strings.Contains(strings.ToUpper(startup), "XLX") {
+		wiresxPass = 1
+	}
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
-Suffix=RPT
+Suffix=%s
 Id=%s
 RptAddress=127.0.0.1
 RptPort=3200
 LocalAddress=127.0.0.1
 LocalPort=4200
-WiresXCommandPassthrough=0
+WiresXCommandPassthrough=%d
 Debug=0
 Daemon=0
 
@@ -802,9 +818,9 @@ Name=ysf-gateway
 
 [Network]
 Startup=%s
-InactivityTimeout=0
+InactivityTimeout=10
 Reconnect=1
-Revert=0
+Revert=1
 Debug=0
 
 [YSF Network]
@@ -833,7 +849,7 @@ Port=2947
 
 [Remote Commands]
 Enable=0
-`, c.Callsign, c.DMRID, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
+`, c.Callsign, suffix, c.DMRID, wiresxPass, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
 		startup, hostsJSON, fcsFile)
 	return os.WriteFile(filepath.Join(mmdvmDir, "YSFGateway.ini"), []byte(ini), 0o644)
 }
@@ -1329,6 +1345,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		RXOffset       *int   `json:"rx_offset"`
 		TXOffset       *int   `json:"tx_offset"`
 		RFLevel        *int   `json:"rf_level"`
+		DMRJitter      *int   `json:"dmr_jitter"`
 		Public         *bool  `json:"public"`
 		TalkerAlias    *bool  `json:"talker_alias"`
 		Activate       *bool  `json:"activate"`
@@ -1495,6 +1512,9 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.RFLevel != nil && *in.RFLevel >= 1 && *in.RFLevel <= 100 {
 		c.RFLevel = *in.RFLevel
+	}
+	if in.DMRJitter != nil && *in.DMRJitter >= 180 && *in.DMRJitter <= 600 {
+		c.DMRJitter = *in.DMRJitter
 	}
 	prof := ProtocolProfile{
 		Protocol: proto, RXHz: rxHz, TXHz: txHz, UseMode: mode,

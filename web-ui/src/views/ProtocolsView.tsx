@@ -59,6 +59,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [rxOffset, setRxOffset] = useState(0);
   const [txOffset, setTxOffset] = useState(0);
   const [rfLevel, setRfLevel] = useState(100);
+  const [dmrJitter, setDmrJitter] = useState(360);
   const [berOffset, setBerOffset] = useState(0);
 
   async function loadAll(initial = false) {
@@ -77,6 +78,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         setRxOffset(c.rx_offset || 0);
         setTxOffset(c.tx_offset || 0);
         setRfLevel(c.rf_level || 100);
+        setDmrJitter(c.dmr_jitter || 360);
         setBerOffset(c.rx_offset || 0);
         const req = new URLSearchParams(location.search).get('protocol')?.toUpperCase();
         const first = req && DEFS[req] ? req : (DEFS[String(c.protocol || '').toUpperCase()] ? String(c.protocol).toUpperCase() : 'DMR');
@@ -223,6 +225,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         rx_offset: Number(rxOffset),
         tx_offset: Number(txOffset),
         rf_level: Number(rfLevel),
+        dmr_jitter: Number(dmrJitter),
       }, 40000);
       setPassword('');
       if (activate) {
@@ -411,6 +414,12 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
             </div>
           )}
 
+          {selected === 'YSF' && (
+            <div class="banner info" style="margin-bottom:10px">
+              <b>Dica C4FM / XLX:</b> em refletores XLX (como <b>BR-XLX026</b>), escolha o módulo diretamente no <b>DG-ID</b> do seu rádio Yaesu: <code class="mono">10=A · 11=B · 12=C · 13=D · 14=E (Eco)</code>. O encaminhamento Wires-X é ativado automaticamente.
+            </div>
+          )}
+
           {selected === 'YSF' && family === 'DG-ID' && (
             <div class="field" style="margin-bottom:10px">
               <label>DG-ID (0–99)</label>
@@ -434,7 +443,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
           {showPassField && (
             <div class="field" style="margin-bottom:10px">
-              <label>{selected === 'POCSAG' ? 'DAPNET AuthKey' : family === 'BrandMeister' ? 'BrandMeister Hotspot Security' : 'Senha do servidor'}</label>
+              <label>{selected === 'POCSAG' ? 'DAPNET AuthKey' : family === 'BrandMeister' ? 'Senha Hotspot Security (BrandMeister)' : 'Senha do servidor'}</label>
               <div class="inline-input">
                 <input
                   type={showPass ? 'text' : 'password'}
@@ -450,20 +459,30 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           {/* RF Frequency & Mode */}
           <div class="grid-3" style="margin-bottom:10px">
             <div class="field">
-              <label>Modo RF</label>
+              <label>Tipo de Operação</label>
               <select value={useMode} onChange={(e: any) => setUseMode(e.currentTarget.value)}>
                 <option value="hotspot">Hotspot (Simplex)</option>
                 <option value="repeater">Repetidora (Duplex)</option>
               </select>
             </div>
             <div class="field">
-              <label>RX (MHz)</label>
+              <label>Frequência RX (MHz)</label>
               <input value={rxMHz} onInput={(e: any) => { setRxMHz(e.currentTarget.value); if (useMode === 'hotspot') setTxMHz(e.currentTarget.value); }} inputMode="decimal" />
             </div>
-            {useMode === 'repeater' && (
+            {useMode === 'repeater' ? (
               <div class="field">
-                <label>TX (MHz)</label>
+                <label>Frequência TX (MHz)</label>
                 <input value={txMHz} onInput={(e: any) => setTxMHz(e.currentTarget.value)} inputMode="decimal" />
+              </div>
+            ) : (
+              <div class="field">
+                <label>Buffer de Rede (Anti-falhas)</label>
+                <select value={dmrJitter} onChange={(e: any) => setDmrJitter(Number(e.currentTarget.value))}>
+                  <option value={180}>180 ms — Ultra rápido (fibra estável)</option>
+                  <option value={360}>360 ms — Recomendado (equilibrado)</option>
+                  <option value={480}>480 ms — Proteção reforçada (Wi-Fi)</option>
+                  <option value={600}>600 ms — Máxima correção (4G/móvel)</option>
+                </select>
               </div>
             )}
           </div>
@@ -471,19 +490,19 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           {selected === 'DMR' && (
             <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">
               <input type="checkbox" checked={talkerAlias} onChange={(e: any) => setTalkerAlias(e.currentTarget.checked)} />
-              Talker Alias DMR (DumpTAData)
+              Mostrar nome do operador no rádio (Talker Alias DMR)
             </label>
           )}
 
           <details class="fold" style="margin-bottom:12px">
-            <summary>Avançado — host manual, porta e offsets RF</summary>
+            <summary>Ajustes avançados — host manual, porta, buffer e offsets RF</summary>
             <div class="grid-3" style="margin-top:8px">
               <div class="field"><label>Nome</label><input value={serverName} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
               <div class="field"><label>Host / IP</label><input value={address} onInput={(e: any) => setAddress(e.currentTarget.value)} /></div>
               <div class="field"><label>Porta</label><input type="number" value={port} onInput={(e: any) => setPort(e.currentTarget.value)} placeholder={selected === 'DSTAR' ? 'Auto' : '62031'} /></div>
-              <div class="field"><label>RXOffset (Hz)</label><input type="number" value={rxOffset} onInput={(e: any) => setRxOffset(Number(e.currentTarget.value))} /></div>
-              <div class="field"><label>TXOffset (Hz)</label><input type="number" value={txOffset} onInput={(e: any) => setTxOffset(Number(e.currentTarget.value))} /></div>
-              <div class="field"><label>RF Level (%)</label><input type="number" min={1} max={100} value={rfLevel} onInput={(e: any) => setRfLevel(Number(e.currentTarget.value))} /></div>
+              <div class="field"><label>Ajuste RX (Hz)</label><input type="number" value={rxOffset} onInput={(e: any) => setRxOffset(Number(e.currentTarget.value))} /></div>
+              <div class="field"><label>Ajuste TX (Hz)</label><input type="number" value={txOffset} onInput={(e: any) => setTxOffset(Number(e.currentTarget.value))} /></div>
+              <div class="field"><label>Potência RF (%)</label><input type="number" min={1} max={100} value={rfLevel} onInput={(e: any) => setRfLevel(Number(e.currentTarget.value))} /></div>
             </div>
           </details>
 
@@ -493,37 +512,79 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           </div>
         </section>
 
-        {/* Right column: Active radio status + BER RXOffset calibration */}
+        {/* Right column: Active radio status + Automatic BER alignment & Buffer */}
         <div style="display:flex;flex-direction:column;gap:12px">
           <section class="panel">
             <div class="panel-head">
-              <h2>Estado atual</h2>
+              <h2>Situação do Rádio</h2>
               <span class={`chip ${protoStatus.connected ? 'live-rx' : 'live-stby'}`}>
                 <span class={`led ${protoStatus.connected ? 'g' : protoStatus.active ? 'y' : 'm'}`} />
                 {protoStatus.connected ? 'Conectado' : protoStatus.active ? 'Ativo' : 'Aguardando'}
               </span>
             </div>
             <div class="kv-list">
-              <div class="kv"><span>Protocolo</span><b class="mono">{LABELS_SHORT(activeProto)}</b></div>
+              <div class="kv"><span>Modo ativo</span><b class="mono">{LABELS_SHORT(activeProto)}</b></div>
               <div class="kv"><span>Servidor</span><b class="mono">{cfg.server_name || '—'}</b></div>
               <div class="kv"><span>Endereço</span><b class="mono">{cfg.server_address ? `${cfg.server_address}${cfg.server_port ? ':' + cfg.server_port : ''}` : '—'}</b></div>
               <div class="kv"><span>Frequência</span><b class="mono">{cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : '—'}</b></div>
-              <div class="kv"><span>Gateway</span><b class="mono">{protoStatus.gateway || '—'} ({protoStatus.gateway_active ? 'ON' : 'OFF'})</b></div>
-              <div class="kv"><span>Visibilidade</span><b>{cfg.public === false ? 'Privado (SelfOnly)' : 'Público'}</b></div>
+              <div class="kv"><span>Buffer Anti-Falhas</span><b class="mono">{cfg.dmr_jitter || 360} ms</b></div>
+              <div class="kv"><span>Acesso</span><b>{cfg.public === false ? 'Privado (só seu rádio)' : 'Público (todos)'}</b></div>
             </div>
           </section>
 
           <section class="panel">
-            <div class="panel-head"><h2>Calibração RF / BER (RXOffset)</h2></div>
-            <div class="field" style="margin-bottom:8px">
-              <label>RXOffset (Hz)</label>
+            <div class="panel-head">
+              <h2>Sintonia Automática (Auto-BER)</h2>
+              <span class={`chip mono ${dash?.ber_auto?.status === 'tuning' ? 'warn-chip' : dash?.ber_auto?.status === 'optimal' ? 'live-rx' : ''}`}>
+                {dash?.ber_auto?.status === 'tuning'
+                  ? `Fora de ajuste (${dash?.ber_auto?.avg_ber || '—'}%)`
+                  : dash?.ber_auto?.status === 'optimal'
+                    ? `Alinhado (${dash?.ber_auto?.avg_ber || '0.0'}%)`
+                    : dash?.ber_auto?.enabled === false
+                      ? 'Pausado'
+                      : 'Monitorando'}
+              </span>
+            </div>
+            <p class="dim" style="margin:0 0 10px;font-size:12px">
+              {dash?.ber_auto?.message || 'O hotspot analisa a qualidade da sua voz (BER) e ajusta automaticamente a sintonia (RX/TX Offset) se ficar fora do ideal (> 1.2%).'}
+            </p>
+            <div class="btn-row" style="margin-bottom:12px">
+              <button
+                type="button"
+                class="btn sm primary"
+                onClick={async () => {
+                  const op = startOp('Ajuste Automático de Sintonia', 'Testando próximo passo de sintonia RX/TX para reduzir BER...');
+                  try {
+                    const r = await postJSON('/api/rf/ber-auto', { action: 'step_now' });
+                    op.done(r.message || 'Sintonia ajustada.');
+                    loadAll(false);
+                    onRefreshDash();
+                  } catch (e: any) { op.error(e.message); }
+                }}
+              >
+                Auto-ajustar agora
+              </button>
+              <button
+                type="button"
+                class="btn sm"
+                onClick={async () => {
+                  await postJSON('/api/rf/ber-auto', { action: 'toggle', enabled: !(dash?.ber_auto?.enabled !== false) }).catch(() => {});
+                  onRefreshDash();
+                }}
+              >
+                {dash?.ber_auto?.enabled === false ? 'Ativar Auto-BER' : 'Pausar Auto-BER'}
+              </button>
+            </div>
+
+            <div class="field" style="margin-bottom:8px;padding-top:8px;border-top:1px solid var(--border)">
+              <label>Ajuste Manual de Sintonia — RXOffset (Hz)</label>
               <div class="inline-input">
                 <button type="button" class="btn sm" onClick={() => setBerOffset((v) => Math.max(-10000, v - 100))}>−100</button>
                 <input type="number" step={100} value={berOffset} onInput={(e: any) => setBerOffset(Number(e.currentTarget.value))} />
                 <button type="button" class="btn sm" onClick={() => setBerOffset((v) => Math.min(10000, v + 100))}>+100</button>
               </div>
             </div>
-            <button type="button" class="btn primary sm" onClick={applyBer}>Aplicar RXOffset</button>
+            <button type="button" class="btn sm" onClick={applyBer}>Aplicar ajuste manual</button>
           </section>
         </div>
       </div>

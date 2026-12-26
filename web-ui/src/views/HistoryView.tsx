@@ -1,13 +1,22 @@
 import { useState } from 'preact/hooks';
-import { flagEmoji, fmtDateTime } from '../api';
+import { fmtTime } from '../api';
+import { Flag } from '../components/Flag';
+import { Lang, tr } from '../i18n';
 
 const FILTERS = ['ALL', 'DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const FLABELS: Record<string, string> = {
-  ALL: 'Todos', DMR: 'DMR', DSTAR: 'D-Star', YSF: 'YSF/C4FM',
+  ALL: 'Todos', DMR: 'DMR', DSTAR: 'D-STAR', YSF: 'C4FM/YSF',
   P25: 'P25', NXDN: 'NXDN', POCSAG: 'POCSAG', M17: 'M17', FM: 'FM',
 };
 
-export function HistoryView({ live }: { live: { active: any; history: any[] } }) {
+function fmtDur(sec?: number): string {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live: { active: any; history: any[] } }) {
   const [proto, setProto] = useState('ALL');
   const [query, setQuery] = useState('');
 
@@ -23,23 +32,29 @@ export function HistoryView({ live }: { live: { active: any; history: any[] } })
     if (proto !== 'ALL' && m !== proto) return false;
     if (query.trim()) {
       const q = query.trim().toLowerCase();
-      const hay = `${ev.callsign || ''} ${ev.name || ''} ${ev.target || ''} ${ev.talker_alias || ''} ${ev.mode || ''}`.toLowerCase();
+      const hay = `${ev.callsign || ''} ${ev.name || ''} ${ev.city || ''} ${ev.gateway || ''} ${ev.module || ''} ${ev.target || ''} ${ev.talker_alias || ''} ${ev.mode || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
   const uniqueCalls = new Set(rows.map((r) => r.callsign).filter(Boolean)).size;
+  const activeCall = String(live?.active?.callsign || '').toUpperCase();
 
   return (
     <section class="panel">
       <div class="panel-head">
-        <h2>Histórico de Transmissões ({rows.length} · {uniqueCalls} indicativos)</h2>
+        <div>
+          <h2 style="font-size:15px">{tr(lang, 'recentQso')}</h2>
+          <div class="dim" style="font-size:11.5px;margin-top:2px">
+            {rows.length} transmissões · {uniqueCalls} indicativos · dados enriquecidos via RadioID.net e foto pública QRZ (cache 7 dias)
+          </div>
+        </div>
         <input
-          style="padding:4px 9px;border-radius:5px;border:1px solid var(--border-strong);background:var(--surface-2);font-size:12px;inline-size:210px"
+          style="padding:6px 10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--surface-2);font-size:12px;inline-size:230px"
           value={query}
           onInput={(e: any) => setQuery(e.currentTarget.value)}
-          placeholder="Buscar indicativo, nome ou TG..."
+          placeholder="Buscar indicativo, nome, cidade ou gateway..."
         />
       </div>
 
@@ -59,34 +74,69 @@ export function HistoryView({ live }: { live: { active: any; history: any[] } })
       </div>
 
       {rows.length === 0 ? (
-        <div class="dim" style="padding:12px 0">Nenhum registro encontrado para este filtro.</div>
+        <div class="dim" style="padding:14px 0">Nenhum registro encontrado para este filtro.</div>
       ) : (
         <div class="table-wrap">
           <table class="data">
             <thead>
               <tr>
-                <th>Data / Hora</th><th>Operador</th><th>Protocolo</th><th>Dir</th><th>Destino / TG</th><th>Slot</th><th>BER</th><th>RSSI</th><th>Duração</th>
+                <th>Nº</th>
+                <th>País</th>
+                <th>Status</th>
+                <th>Indicativo</th>
+                <th>Sufixo</th>
+                <th>Nome</th>
+                <th>Gateway / Repetidora</th>
+                <th>Cidade</th>
+                <th>Protocolo</th>
+                <th>Módulo</th>
+                <th>Horário TX</th>
+                <th>Tempo de TX</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((ev, i) => (
-                <tr key={i}>
-                  <td class="mono dim">{fmtDateTime(ev.timestamp)}</td>
-                  <td>
-                    {ev.photo_url && <img class="mini-av" src={ev.photo_url} alt="" />}
-                    <b class="mono">{ev.callsign}</b>
-                    {ev.name ? <span class="dim"> · {ev.name}</span> : null}
-                    {ev.country_code ? ` ${flagEmoji(ev.country_code)}` : ''}
-                  </td>
-                  <td class="mono">{ev.mode}</td>
-                  <td><span class={`chip mono ${ev.direction === 'RF' ? 'live-rx' : ''}`}>{ev.direction || 'NET'}</span></td>
-                  <td class="mono">{ev.target || '—'}</td>
-                  <td class="mono">{ev.slot ? `TS${ev.slot}` : '—'}</td>
-                  <td class="mono">{ev.ber != null ? `${Number(ev.ber).toFixed(1)}%` : '—'}</td>
-                  <td class="mono">{ev.rssi ? `${ev.rssi} dBm` : '—'}</td>
-                  <td class="mono">{ev.duration ? `${Number(ev.duration).toFixed(1)}s` : '—'}</td>
-                </tr>
-              ))}
+              {rows.map((ev, i) => {
+                const modeKey = String(ev.mode || '').toUpperCase().replace('-', '');
+                const gwBase = String(ev.gateway || '').split(' ')[0].toUpperCase();
+                const callBase = String(ev.callsign || '').split('/')[0].toUpperCase();
+                const gwDiff = Boolean(gwBase && callBase && gwBase !== callBase);
+                const isLiveNow = activeCall && activeCall === String(ev.callsign || '').toUpperCase() && i === 0;
+                const cityStr = [ev.city, ev.state_region].filter(Boolean).join(', ');
+                return (
+                  <tr key={`${ev.timestamp}-${i}`}>
+                    <td><span class="row-num">{i + 1}</span></td>
+                    <td>{ev.country_code ? <Flag code={ev.country_code} size={22} /> : '—'}</td>
+                    <td>
+                      <span class={`st-pill ${isLiveNow ? 'tx' : ev.direction === 'RF' ? 'rf' : 'net'}`}>
+                        {isLiveNow ? '● TX' : ev.direction === 'RF' ? 'Online · RF' : 'Online'}
+                      </span>
+                    </td>
+                    <td>
+                      {ev.photo_url && (
+                        <img
+                          class="mini-av"
+                          src={ev.photo_url}
+                          alt=""
+                          onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      )}
+                      <b class="mono" style="text-decoration:underline;text-underline-offset:3px">{ev.callsign}</b>
+                      {ev.dmr_id ? <span class="mono dim" style="font-size:10.5px;margin-left:5px">{ev.dmr_id}</span> : null}
+                    </td>
+                    <td class="mono dim">{ev.suffix || modeKey || '—'}</td>
+                    <td style="white-space:normal;max-inline-size:210px">{ev.name || ev.talker_alias || '—'}</td>
+                    <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Gateway / Repetidora diferente do indicativo que transmitiu' : ''}>
+                      {ev.gateway || (dash?.config?.callsign ? `${dash.config.callsign} ${dash.config.dstar_local_module || 'B'}` : '—')}
+                      {gwDiff && <span class="chip warn-chip" style="margin-left:6px;padding:1px 6px;font-size:9.5px">RPT/GW</span>}
+                    </td>
+                    <td class="dim">{cityStr || '—'}</td>
+                    <td><span class="proto-pill">{FLABELS[modeKey] || ev.mode || '—'}</span></td>
+                    <td class="mono">{ev.module || ev.target || '—'}</td>
+                    <td class="mono dim">{fmtTime(ev.timestamp)}</td>
+                    <td class="mono">{fmtDur(ev.duration)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
