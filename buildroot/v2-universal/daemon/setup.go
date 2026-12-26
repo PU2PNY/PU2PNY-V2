@@ -182,13 +182,17 @@ func rootOrStaticHandler() http.Handler {
 				return
 			}
 		}
-		if spaRoutes[p] {
-			w.Header().Set("Cache-Control", "no-store")
+		if p == "/" || p == "/index.html" || spaRoutes[p] {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Set("Expires", "0")
 			http.ServeFile(w, r, filepath.Join(wwwDir, "index.html"))
 			return
 		}
 		if strings.HasPrefix(p, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else if strings.HasSuffix(p, ".html") {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		}
 		files.ServeHTTP(w, r)
 	})

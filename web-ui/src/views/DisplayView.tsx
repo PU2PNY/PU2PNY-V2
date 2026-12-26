@@ -13,8 +13,9 @@ const DISPLAY_TYPES = [
 
 export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash: () => void }) {
   const [det, setDet] = useState<any>({});
+  const [testRes, setTestRes] = useState<any>(null);
   const [cfg, setCfg] = useState<any>({
-    type: 'oled', connection: 'modem', port: 'modem', speed: 9600, layout: 2,
+    type: 'none', connection: 'modem', port: 'modem', speed: 9600, layout: 2,
     use_nextion_drv: false, brightness: 80, idle_brightness: 20, rotation: 0,
     invert: false, oled_type: 3, scroll: true, logo_saver: true, mmdvm_info: true, show_cpu_info: true,
     hd44780_rows: 2, hd44780_cols: 16, hd44780_addr: '0x27', lcdproc_host: 'localhost', lcdproc_port: 13666, tft_layout: 0,
@@ -52,6 +53,16 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
       op.done(r.message || 'Display aplicado.');
       load();
       onRefreshDash();
+    } catch (e: any) { op.error(e.message); }
+  }
+
+  async function testDisplay() {
+    const op = startOp('Testando Display', 'Enviando wakeup/flush para Nextion e coletando log do MMDVM-Display...');
+    try {
+      const r = await postJSON('/api/display/test', {}, 15000);
+      setTestRes(r);
+      op.done(r.message || 'Teste concluído.');
+      load();
     } catch (e: any) { op.error(e.message); }
   }
 
@@ -207,7 +218,22 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
 
           <div class="btn-row" style="margin-top:8px">
             <button type="button" class="btn primary" onClick={saveDisplay}>Salvar e Aplicar Display</button>
+            <button type="button" class="btn" onClick={testDisplay}>Testar Display / Ver Log</button>
           </div>
+          {testRes && (
+            <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
+              <div class="btn-row" style="margin-bottom:6px">
+                <span class={`chip mono ${testRes.mmdvm_host_active ? 'live-rx' : 'live-tx'}`}>MMDVM-Host: {testRes.mmdvm_host_active ? 'ON' : 'OFF'}</span>
+                <span class={`chip mono ${testRes.mmdvm_display_active ? 'live-rx' : 'live-tx'}`}>MMDVM-Display: {testRes.mmdvm_display_active ? 'ON' : 'OFF'}</span>
+                {testRes.nextion_drv_active && <span class="chip mono live-rx">NextionDriver: ON</span>}
+              </div>
+              <div class="dim" style="font-size:12px;margin-bottom:6px">{testRes.message}</div>
+              <pre class="term-box term-out" style="margin:0;block-size:160px">{[
+                testRes.display_log ? `--- /var/log/mmdvm-display.log ---\n${testRes.display_log}` : '--- /var/log/mmdvm-display.log (vazio) ---',
+                testRes.host_log ? `--- /var/log/mmdvmhost.log ---\n${testRes.host_log}` : '',
+              ].filter(Boolean).join('\n\n')}</pre>
+            </div>
+          )}
         </section>
 
         {/* Right column: Hardware Detection + Telemetry sent to Display */}

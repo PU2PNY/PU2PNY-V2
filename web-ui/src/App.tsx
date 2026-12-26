@@ -109,6 +109,7 @@ export function App() {
   const [clock, setClock] = useState('--:--:--');
   const [updBanner, setUpdBanner] = useState<{ version: string; notes: string; url: string; sha256: string } | null>(null);
   const [updDismissed, setUpdDismissed] = useState(false);
+  const initialVersionRef = useRef<string>('');
 
   function navigate(target: string) {
     const url = new URL(target, location.origin);
@@ -134,7 +135,17 @@ export function App() {
   }, [lang]);
 
   const refreshDash = () => {
-    api('/api/dashboard').then(setDash).catch(() => {});
+    api('/api/dashboard').then((d) => {
+      if (d?.version) {
+        if (!initialVersionRef.current) {
+          initialVersionRef.current = d.version;
+        } else if (initialVersionRef.current !== d.version) {
+          location.replace(`${location.pathname}?v=${encodeURIComponent(d.version)}`);
+          return;
+        }
+      }
+      setDash(d);
+    }).catch(() => {});
   };
 
   const checkUpdatesSilently = () => {
@@ -220,9 +231,18 @@ export function App() {
         const up = st.updater || {};
         op.step(up.message || 'Instalando...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
         if (up.state === 'done') {
-          op.done('Atualização aplicada! Recarregando painel...', 2500);
+          op.step('Hotspot reiniciando com a nova versão... Aguardando reconexão automática.', 95);
           setUpdBanner(null);
-          setTimeout(() => location.reload(), 2600);
+          await new Promise((res) => setTimeout(res, 6000));
+          for (let j = 0; j < 45; j++) {
+            const ok = await api('/healthz', { timeoutMs: 2500 }).then((h) => !!h?.ok).catch(() => false);
+            if (ok) {
+              location.replace(`${location.pathname}?v=${encodeURIComponent(updBanner.version)}`);
+              return;
+            }
+            await new Promise((res) => setTimeout(res, 2000));
+          }
+          location.replace(`${location.pathname}?v=${Date.now()}`);
           return;
         }
         if (up.state === 'error' || up.state === 'rolled_back') throw new Error(up.message || 'Falha na instalação');

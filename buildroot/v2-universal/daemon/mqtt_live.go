@@ -538,17 +538,19 @@ func buildAddressesInfoJSON() []byte {
 func buildCPUInfoJSON() []byte {
 	cpu := cpuPct.get()
 	temp := temperatureC()
-	freqMHz := 1000
+	// Upstream MMDVM-Display Nextion.cpp divides frequency by 1000.0F (expects kHz)
+	// and multiplies load by 100.0F (expects 0.0-1.0 fraction).
+	freqKHz := 1000000
 	if raw := strings.TrimSpace(readFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")); raw != "" {
 		if khz, err := strconv.Atoi(raw); err == nil && khz > 0 {
-			freqMHz = khz / 1000
+			freqKHz = khz
 		}
 	}
 	b, _ := json.Marshal(map[string]any{
 		"CPU": map[string]any{
 			"temperature": temp,
-			"frequency":   freqMHz,
-			"load":        cpu,
+			"frequency":   freqKHz,
+			"load":        roundTo(cpu/100.0, 3),
 		},
 	})
 	return b
@@ -701,6 +703,7 @@ func runMQTTSession(conn net.Conn) error {
 				}
 				mqttWriteMu.Unlock()
 			case <-infoT.C:
+				mqttPublish("info/json", buildHostConfigInfoJSON())
 				mqttPublish("info/json", buildCPUInfoJSON())
 				mqttPublish("info/json", buildAddressesInfoJSON())
 			}

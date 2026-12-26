@@ -70,6 +70,18 @@ start_all() {
 	[ -x "$MMDVM_BIN" ] || { echo "pu2pny-radio: MMDVM-Host missing"; return 1; }
 	start_bg MMDVM-Host "$MMDVM_BIN" "$MMDVM_INI" /var/log/mmdvmhost.log
 
+	# Wait until MMDVM-Host has opened the modem & subscribed to host/display-in (prevents
+	# lost Nextion init frames or assert(m_modem != nullptr) when Display starts too early)
+	if [ -f /etc/mmdvmhost/enable.display ] || [ -f /etc/mmdvmhost/enable.display-oled ] || [ -f /etc/mmdvmhost/enable.nextiondriver ]; then
+		_w=0
+		while [ "$_w" -lt 12 ]; do
+			grep -q "MMDVM protocol version:" /var/log/mmdvmhost.log 2>/dev/null && break
+			sleep 0.5 2>/dev/null || sleep 1
+			_w=$((_w + 1))
+		done
+		sleep 0.5 2>/dev/null || sleep 1
+	fi
+
 	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
 	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
 	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then

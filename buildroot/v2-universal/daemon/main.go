@@ -474,6 +474,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/hardware/scan", hardwareScanHandler)
 	mux.HandleFunc("/api/display/detection", displayDetectionHandler)
 	mux.HandleFunc("/api/display/override", displayOverrideHandler)
+	mux.HandleFunc("/api/display/test", displayTestHandler)
 	mux.HandleFunc("/api/aprs", aprsHandler)
 	mux.HandleFunc("/api/aprs/message", aprsMessageHandler)
 	mux.HandleFunc("/api/direct", directHandler)
@@ -515,6 +516,11 @@ func main() {
 		if c.Callsign != "" {
 			_ = writeAllRadioConfigs(c)
 			restartRadio()
+			time.Sleep(2 * time.Second)
+			publishDisplayInfoMQTT()
+			if d := loadDisplayConfig(); d.Type == "nextion" && d.Connection == "modem" {
+				sendNextionModemFlush(c, d)
+			}
 		}
 	}()
 

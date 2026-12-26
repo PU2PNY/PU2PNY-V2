@@ -570,4 +570,87 @@ func TestR7MQTTParserXLXAndAutoBER(t *testing.T) {
 	}
 }
 
+func TestR8NextionDisplayAndOTACache(t *testing.T) {
+	// 1. Default display config must stay "none" (never coerced to "oled")
+	d := defaultDisplayConfig()
+	normalizeDisplayConfig(&d)
+	if d.Type != "none" || d.ScreenType != "none" {
+		t.Fatalf("expected default display type/screen_type 'none', got %q / %q", d.Type, d.ScreenType)
+	}
+
+	// 2. buildCPUInfoJSON must emit frequency in kHz (>=100000) and load in 0..1 fraction
+	cpuPct.set(25.0)
+	var cpuPayload struct {
+		CPU struct {
+			Frequency float64 `json:"frequency"`
+			Load      float64 `json:"load"`
+		} `json:"CPU"`
+	}
+	if err := json.Unmarshal(buildCPUInfoJSON(), &cpuPayload); err != nil {
+		t.Fatalf("invalid CPU JSON: %v", err)
+	}
+	if cpuPayload.CPU.Frequency < 100000 {
+		t.Fatalf("expected CPU frequency in kHz for Nextion.cpp (/1000.0F), got %v", cpuPayload.CPU.Frequency)
+	}
+	if cpuPayload.CPU.Load < 0.2 || cpuPayload.CPU.Load > 0.3 {
+		t.Fatalf("expected CPU load fraction ~0.25 for Nextion.cpp (*100.0F), got %v", cpuPayload.CPU.Load)
+	}
+
+	// 3. OTA backupAndApply must prune stale /www/assets/* and restoreBackupAt must restore them
+	tmpRoot := t.TempDir()
+	origBackup := otaBackupDir
+	origVer := otaVersionFile
+	otaBackupDir = filepath.Join(tmpRoot, "backups")
+	otaVersionFile = "/etc/pu2pny/version"
+	t.Cleanup(func() { otaBackupDir = origBackup; otaVersionFile = origVer })
+
+	oldAsset := filepath.Join(tmpRoot, "www", "assets", "app-OLD123.js")
+	if err := os.MkdirAll(filepath.Dir(oldAsset), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldAsset, []byte("old-js"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := []otaFile{
+		{target: "/www/index.html", data: []byte("<html>new</html>"), mode: 0o644},
+		{target: "/www/assets/app-NEW456.js", data: []byte("new-js"), mode: 0o644},
+	}
+	bdir, err := backupAndApply(files, "v2-universal-r8test", tmpRoot)
+	if err != nil {
+		t.Fatalf("backupAndApply failed: %v", err)
+	}
+	if _, err := os.Stat(oldAsset); !os.IsNotExist(err) {
+		t.Fatalf("expected stale asset %s to be pruned after OTA", oldAsset)
+	}
+	if err := restoreBackupAt(filepath.Base(bdir), tmpRoot); err != nil {
+		t.Fatalf("restoreBackupAt failed: %v", err)
+	}
+	if got, err := os.ReadFile(oldAsset); err != nil || string(got) != "old-js" {
+		t.Fatalf("expected rollback to restore %s, got %q err=%v", oldAsset, string(got), err)
+	}
+
+	// 4. HTML routes (/, /index.html, /expert) must send Cache-Control: no-store
+	tmpWww := t.TempDir()
+	_ = os.WriteFile(filepath.Join(tmpWww, "index.html"), []byte("<!doctype html>"), 0o644)
+	origWww := wwwDir
+	origData := setupDataDir
+	wwwDir = tmpWww
+	setupDataDir = t.TempDir()
+	t.Cleanup(func() { wwwDir = origWww; setupDataDir = origData })
+	_ = writeSetupState("setup-complete", []byte("complete\n"))
+	_ = saveConfig(Config{Callsign: "PU2PNY", Protocol: "DMR", RXHz: 439125000})
+
+	h := rootOrStaticHandler()
+	for _, route := range []string{"/index.html", "/expert"} {
+		req := httptest.NewRequest(http.MethodGet, route, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		cc := rec.Header().Get("Cache-Control")
+		if !strings.Contains(cc, "no-store") {
+			t.Fatalf("expected Cache-Control no-store on %s, got %q", route, cc)
+		}
+	}
+}
+
+
 

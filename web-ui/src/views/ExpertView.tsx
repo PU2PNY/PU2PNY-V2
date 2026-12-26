@@ -8,6 +8,7 @@ const QUICK_CMDS = [
   { label: 'I2C / OLED', cmd: 'i2cdetect -y 1' },
   { label: 'Processos', cmd: 'ps' },
   { label: 'Log MMDVM', cmd: 'tail -n 35 /var/log/mmdvmhost.log 2>/dev/null || echo "Sem log"' },
+  { label: 'Log Display/GW', cmd: 'tail -n 25 /var/log/mmdvm-display.log /var/log/dmrgateway.log 2>/dev/null || echo "Sem log"' },
   { label: 'dmesg', cmd: 'dmesg | tail -n 30' },
   { label: 'Sync NTP', cmd: 'ntpd -nq -p 216.239.35.0 -p 162.159.200.1 && date -u' },
 ];
@@ -86,15 +87,29 @@ export function ExpertView() {
     setTermBusy(false);
   }
 
+  async function waitRebootAndReload(op: ReturnType<typeof startOp>, verTag: string) {
+    op.step('Hotspot reiniciando com a nova versão... Aguardando voltar online para recarregar o painel.', 95);
+    await new Promise((res) => setTimeout(res, 6000));
+    for (let j = 0; j < 45; j++) {
+      const ok = await api('/healthz', { timeoutMs: 2500 }).then((h) => !!h?.ok).catch(() => false);
+      if (ok) {
+        location.replace(`/expert?v=${encodeURIComponent(verTag || String(Date.now()))}`);
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+    location.replace(`/expert?v=${Date.now()}`);
+  }
+
   async function runOtaAction(action: 'download' | 'install-staged') {
     const rel = (ota.releases || [])[0] || {};
-    const title = action === 'download' ? `Baixando OTA ${rel.version || ''}` : `Instalando OTA ${rel.version || ''}`;
+    const title = action === 'download' ? `Baixando atualização ${rel.version || ''}` : `Instalando atualização ${rel.version || ''}`;
     const op = startOp(title, action === 'download' ? 'Baixando pacote e validando SHA-256...' : 'Criando backup de rollback e aplicando atualização...');
     try {
       const r = await postJSON('/api/update', {
         action, url: rel.bundle_url, sha256: rel.bundle_sha256, version: rel.version,
       }, 10000);
-      if (r.ok === false) throw new Error(r.error || 'Falha OTA');
+      if (r.ok === false) throw new Error(r.error || 'Falha na atualização');
       const targetStates = action === 'download' ? ['downloaded'] : ['done'];
       for (let i = 0; i < 180; i++) {
         await new Promise((res) => setTimeout(res, 1000));
@@ -103,17 +118,21 @@ export function ExpertView() {
         const up = st.updater || {};
         op.step(up.message || up.state || 'Processando...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
         if (targetStates.includes(up.state)) {
-          op.done(up.message || 'Concluído!', 2200);
           setOta(st);
+          if (action === 'install-staged') {
+            await waitRebootAndReload(op, rel.version || '');
+            return;
+          }
+          op.done(up.message || 'Concluído!', 2200);
           return;
         }
         if (up.state === 'error' || up.state === 'rolled_back') {
-          op.error(up.message || 'Falha na atualização OTA.');
+          op.error(up.message || 'Falha na atualização.');
           setOta(st);
           return;
         }
       }
-      op.error('Tempo limite excedido aguardando OTA.');
+      op.error('Tempo limite excedido aguardando atualização.');
     } catch (e: any) { op.error(e.message); }
   }
 
@@ -123,7 +142,7 @@ export function ExpertView() {
     try {
       const r = await postJSON('/api/update', { action: 'rollback', backup });
       if (r.ok === false) throw new Error(r.error);
-      op.done('Rollback aplicado. Reiniciando hotspot...', 3000);
+      await waitRebootAndReload(op, backup);
     } catch (e: any) { op.error(e.message); }
   }
 

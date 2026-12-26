@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Display manager for PU2PNY-V2 Universal:
@@ -51,7 +52,7 @@ func displayConfigPath() string { return setupStatePath("display.json") }
 func defaultDisplayConfig() DisplayConfig {
 	return DisplayConfig{
 		Type:           "none",
-		ScreenType:     "oled",
+		ScreenType:     "none",
 		Renderer:       "mmdvmhost-native",
 		Connection:     "modem",
 		Port:           "modem",
@@ -76,15 +77,16 @@ func defaultDisplayConfig() DisplayConfig {
 func normalizeDisplayConfig(d *DisplayConfig) {
 	// Always use standard MMDVM renderer (pu2pny-modern-v2 removed per operator decision)
 	d.Renderer = "mmdvmhost-native"
-	if strings.TrimSpace(d.ScreenType) != "" && (strings.TrimSpace(d.Type) == "" || strings.EqualFold(d.Type, "none")) {
-		d.Type = strings.ToLower(strings.TrimSpace(d.ScreenType))
+	t := strings.ToLower(strings.TrimSpace(d.Type))
+	st := strings.ToLower(strings.TrimSpace(d.ScreenType))
+	if t == "" && st != "" {
+		t = st
 	}
-	if strings.TrimSpace(d.Type) != "" {
-		d.Type = strings.ToLower(strings.TrimSpace(d.Type))
-		if d.ScreenType == "" && d.Type != "none" {
-			d.ScreenType = d.Type
-		}
+	if t == "" {
+		t = "none"
 	}
+	d.Type = t
+	d.ScreenType = t
 	if d.Rotation == 180 || d.Rotation == 270 {
 		d.Rotate = true
 	} else if d.Rotate && d.Rotation == 0 {
@@ -468,11 +470,117 @@ func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar configuração de display"})
 		return
 	}
-	go restartRadio()
+	go func(cfg DisplayConfig) {
+		restartRadio()
+		time.Sleep(2 * time.Second)
+		publishDisplayInfoMQTT()
+		if cfg.Type == "nextion" && cfg.Connection == "modem" {
+			sendNextionModemFlush(loadConfig(), cfg)
+		}
+	}(in)
 	writeJSON(w, 200, map[string]any{
 		"ok":      true,
 		"config":  in,
 		"runtime": displayRuntimeMap(in),
 		"message": "Display configurado no padrão MMDVM sem disputa de porta serial.",
+	})
+}
+
+func nextionFrame(cmd string) []byte {
+	b := make([]byte, 0, len(cmd)+3)
+	b = append(b, cmd...)
+	b = append(b, 0xFF, 0xFF, 0xFF)
+	return b
+}
+
+// sendNextionModemFlush sends a clean Nextion UART parser flush (\xff\xff\xff) plus
+// immediate brightness/page/callsign/IP commands via MMDVM-Host's MQTT host/display-in bridge.
+// Safe even when MMDVM-Display is running (serialized by MMDVM-Host's m_txSerialData queue).
+func sendNextionModemFlush(c Config, d DisplayConfig) {
+	dim := d.Brightness
+	if dim < 20 || dim > 100 {
+		dim = 80
+	}
+	ip := "10.43.0.1"
+	for _, ifc := range []string{"eth0", apIface} {
+		if ips := ipv4Of(ifc); len(ips) > 0 {
+			ip = strings.Split(ips[0], "/")[0]
+			break
+		}
+	}
+	call := nonEmpty(c.Callsign, "PU2PNY")
+	dmrID := nonEmpty(c.DMRID, "0")
+	cmds := [][]byte{
+		{0xFF, 0xFF, 0xFF},
+		nextionFrame("bkcmd=0"),
+		nextionFrame("page MMDVM"),
+		nextionFrame(fmt.Sprintf("dim=%d", dim)),
+		nextionFrame(fmt.Sprintf(`t0.txt="%s/%s"`, call, dmrID)),
+		nextionFrame(fmt.Sprintf(`t3.txt="%s"`, ip)),
+	}
+	for _, frame := range cmds {
+		mqttPublish("host/display-in", frame)
+		time.Sleep(90 * time.Millisecond)
+	}
+}
+
+func tailLines(path string, n int) string {
+	raw := strings.TrimSpace(readFile(path))
+	if raw == "" {
+		return ""
+	}
+	lines := strings.Split(raw, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func displayTestHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireOrigin(w, r) {
+		return
+	}
+	d := loadDisplayConfig()
+	c := loadConfig()
+	hostAlive := procAlive("MMDVM-Host")
+	dispAlive := procAlive("MMDVM-Display")
+	nxAlive := procAlive("NextionDriver-pu2pny")
+
+	publishDisplayInfoMQTTWithConfig(c)
+	sent := false
+	msg := ""
+	if d.Type == "nextion" && d.Connection == "modem" {
+		if !hostAlive {
+			msg = "MMDVM-Host está parado — ative o rádio primeiro em Protocolos ou Sistema."
+		} else {
+			sendNextionModemFlush(c, d)
+			sent = true
+			if dispAlive {
+				msg = "Comandos Nextion (flush + page MMDVM + dim + indicativo/IP) enviados via MMDVM-Host -> modem UART (9600 bps)."
+			} else {
+				msg = "Comandos Nextion enviados via modem, mas MMDVM-Display não está rodando. Verifique o log abaixo e clique em Salvar e Aplicar Display."
+			}
+		}
+	} else if d.Type == "nextion" {
+		msg = fmt.Sprintf("Nextion em porta USB (%s): verifique o cabo TX/RX e o log do MMDVM-Display / NextionDriver abaixo.", nonEmpty(d.Port, "/dev/ttyUSB0"))
+	} else {
+		msg = fmt.Sprintf("Display configurado como %s (MMDVM-Display %s).", d.Type, map[bool]string{true: "ativo", false: "parado"}[dispAlive])
+	}
+
+	writeJSON(w, 200, map[string]any{
+		"ok":                   true,
+		"sent":                 sent,
+		"message":              msg,
+		"mmdvm_host_active":    hostAlive,
+		"mmdvm_display_active": dispAlive,
+		"nextion_drv_active":   nxAlive,
+		"config":               d,
+		"display_log":          tailLines("/var/log/mmdvm-display.log", 20),
+		"host_log":             tailLines("/var/log/mmdvmhost.log", 15),
+		"nextion_drv_log":      tailLines("/var/log/nextiondriver.log", 15),
 	})
 }

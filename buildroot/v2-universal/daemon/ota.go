@@ -71,6 +71,7 @@ func stampedReport() string {
 	for _, s := range []struct {
 		argv []string
 	}{
+		{[]string{"ps"}},
 		{[]string{"i2cdetect", "-y", "1"}},
 		{[]string{"ls", "-l", "/dev/ttyAMA0", "/dev/serial0", "/dev/ttyUSB0", "/dev/i2c-1"}},
 		{[]string{"lsmod"}},
@@ -84,6 +85,19 @@ func stampedReport() string {
 			}
 		}
 		fmt.Fprintf(&b, "[$ %s]\n%s\n\n", strings.Join(s.argv, " "), out)
+	}
+	fmt.Fprintf(&b, "[display.json]\n%s\n\n", strings.TrimSpace(readFile(displayConfigPath())))
+	fmt.Fprintf(&b, "[MMDVM-Display.ini]\n%s\n\n", strings.TrimSpace(readFile(filepath.Join(mmdvmDir, "MMDVM-Display.ini"))))
+	for _, lf := range []string{
+		"/var/log/mmdvmhost.log",
+		"/var/log/dmrgateway.log",
+		"/var/log/mmdvm-display.log",
+		"/var/log/nextiondriver.log",
+		"/var/log/pu2pnyd.log",
+	} {
+		if t := tailLines(lf, 25); t != "" {
+			fmt.Fprintf(&b, "[%s]\n%s\n\n", lf, t)
+		}
 	}
 	return sanitize(b.String())
 }
@@ -292,7 +306,13 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 		return "", err
 	}
 	modes := map[string]uint32{}
+	newTargets := map[string]bool{}
+	hasNewAssets := false
 	for _, f := range files {
+		newTargets[f.target] = true
+		if strings.HasPrefix(f.target, "/www/assets/") {
+			hasNewAssets = true
+		}
 		fullTarget := filepath.Join(rootPrefix, f.target)
 		if info, err := os.Stat(fullTarget); err == nil && info.Mode().IsRegular() {
 			if cur, rerr := os.ReadFile(fullTarget); rerr == nil {
@@ -303,6 +323,30 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 					return "", fmt.Errorf("backup falhou em %s: %w", f.target, err)
 				}
 				modes[f.target] = uint32(perm)
+			}
+		}
+	}
+	// Also back up existing /www/assets/* before replacing with new Vite hashed bundles
+	var staleAssets []string
+	if hasNewAssets {
+		assetsDir := filepath.Join(rootPrefix, "www", "assets")
+		if entries, err := os.ReadDir(assetsDir); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				relTarget := "/www/assets/" + e.Name()
+				if newTargets[relTarget] {
+					continue
+				}
+				full := filepath.Join(assetsDir, e.Name())
+				if cur, rerr := os.ReadFile(full); rerr == nil {
+					dst := filepath.Join(bdir, "www", "assets", e.Name())
+					_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+					_ = os.WriteFile(dst, cur, 0o644)
+					modes[relTarget] = 0o644
+				}
+				staleAssets = append(staleAssets, full)
 			}
 		}
 	}
@@ -329,6 +373,9 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 				_ = os.Remove(tmp)
 				return err
 			}
+		}
+		for _, old := range staleAssets {
+			_ = os.Remove(old)
 		}
 		return nil
 	}
