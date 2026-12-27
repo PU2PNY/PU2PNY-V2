@@ -32,29 +32,39 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   useEffect(() => { load(); }, []);
 
   async function detectHardware() {
-    const op = startOp('Detectando display', 'Procurando telas ligadas ao hotspot...');
+    const op = startOp('Procurando a tela', 'Perguntando para as telas ligadas ao hotspot. Leva alguns segundos...');
     try {
-      const d = await postJSON('/api/display/detection', { action: 'detect' }, 15000);
+      const d = await postJSON('/api/display/detection', { action: 'detect' }, 25000);
       setDet(d);
-      op.done('Detecção concluída.');
+      const nx = d.nextion_modem || {};
+      let next: any = null;
+      if (nx.found && nx.has_page) next = { type: 'nextion', connection: 'modem', port: 'modem', speed: 9600, layout: nx.layout };
+      else if (!nx.found && d.oled?.detected) next = { type: 'oled', connection: 'i2c' };
+      if (!next) { op.error(nx.message || 'Nenhuma tela encontrada.'); return; }
+      const name = next.type === 'oled' ? `Achei uma tela OLED (${d.oled.address}).` : nx.message;
+      op.step(`${name} Aplicando...`);
+      await apply({ ...cfg, ...next }, op, name);
     } catch (e: any) { op.error(e.message); }
   }
 
+  async function apply(c: any, op: any, prefix = '') {
+    setCfg(c);
+    await postJSON('/api/display/override', {
+      ...c,
+      screen_type: c.type,
+      renderer: 'mmdvmhost-native',
+      enabled: c.type !== 'none',
+      use_nextion_drv: c.type === 'nextion' && (c.layout === 3 || c.connection === 'usb'),
+      rotate: c.rotation === 180 || c.rotation === 270,
+    }, 30000);
+    op.done(`${prefix} Tela aplicada.`.trim(), prefix ? 3000 : 1000);
+    load();
+    onRefreshDash();
+  }
+
   async function saveDisplay() {
-    const op = startOp('Aplicando Display', 'Salvando e reiniciando a tela...');
-    try {
-      const r = await postJSON('/api/display/override', {
-        ...cfg,
-        screen_type: cfg.type,
-        renderer: 'mmdvmhost-native',
-        enabled: cfg.type !== 'none',
-        use_nextion_drv: cfg.type === 'nextion' && (cfg.layout === 3 || cfg.connection === 'usb'),
-        rotate: cfg.rotation === 180 || cfg.rotation === 270,
-      }, 20000);
-      op.done(r.message || 'Display aplicado.');
-      load();
-      onRefreshDash();
-    } catch (e: any) { op.error(e.message); }
+    const op = startOp('Aplicando a tela', 'Salvando...');
+    try { await apply(cfg, op); } catch (e: any) { op.error(e.message); }
   }
 
   async function testDisplay() {
@@ -84,7 +94,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
               <span class={`led ${det?.runtime?.active ? 'g' : 'm'}`} />
               {det?.runtime?.active ? 'Ligada' : 'Desligada'}
             </span>
-            <button type="button" class="btn sm" onClick={detectHardware}>Detectar telas</button>
+            <button type="button" class="btn sm" onClick={detectHardware}>Detectar e aplicar</button>
           </div>
         </div>
 
@@ -124,9 +134,9 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
               <div class="field">
                 <label>Modelo de Tela (Layout)</label>
                 <select value={cfg.layout} onChange={(e: any) => setCfg({ ...cfg, layout: Number(e.currentTarget.value) })}>
-                  <option value={3}>ON7LDS L3 / PD0DIB (Recomendado — com Temp e Nomes)</option>
-                  <option value={2}>ON7LDS L2 (Simples — sem temperatura)</option>
-                  <option value={0}>G4KLX Padrão (L0)</option>
+                  <option value={3}>ON7LDS L3 (com temperatura e nomes)</option>
+                  <option value={2}>ON7LDS L2 (simples)</option>
+                  <option value={0}>G4KLX (padrão antigo)</option>
                 </select>
               </div>
               <div class="field">
@@ -135,11 +145,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
               </div>
             </div>
 
-            {cfg.layout !== 3 && (
-              <div class="banner info" style="margin-bottom:12px">
-                <b>Dica:</b> para exibir a <b>temperatura da CPU</b>, nomes completos de operadores DMR e dados extras no Nextion, selecione <b>ON7LDS L3 / PD0DIB (Recomendado)</b> e clique em <b>Salvar e Aplicar</b>.
-              </div>
-            )}
+            <p class="dim" style="margin:0 0 12px;font-size:12px">O layout precisa ser o mesmo desenho gravado na Nextion. Na dúvida, toque em <b>Detectar e aplicar</b>.</p>
 
             {cfg.connection === 'usb' && (
               <div class="grid-2" style="margin-bottom:12px">
@@ -263,7 +269,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
           <div class="kv-list">
             <div class="kv">
               <span>Nextion na placa MMDVM</span>
-              <b class="ok">Suportado (9600 bps)</b>
+              <b class={det?.nextion_modem?.found ? 'ok' : 'dim'}>{det?.nextion_modem?.found ? `${det.nextion_modem.size || det.nextion_modem.model}` : det?.nextion_modem ? 'Não respondeu' : 'Toque em Detectar'}</b>
             </div>
             <div class="kv">
               <span>Nextion por USB</span>

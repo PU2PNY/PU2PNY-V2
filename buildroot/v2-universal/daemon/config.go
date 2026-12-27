@@ -86,6 +86,8 @@ type Config struct {
 	TXHz           int64                      `json:"tx_hz"`
 	UseMode        string                     `json:"use_mode"`
 	Public         bool                       `json:"public"` // false => SelfOnly=1 (private)
+	SemiPublic     bool                       `json:"semi_public,omitempty"`
+	AllowedCalls   []string                   `json:"allowed_calls,omitempty"`
 	RXOffset       int                        `json:"rx_offset"`
 	TXOffset       int                        `json:"tx_offset"`
 	RFLevel        int                        `json:"rf_level"`
@@ -228,6 +230,8 @@ func configAsMap() map[string]any {
 		"tx_hz":               c.TXHz,
 		"use_mode":            c.UseMode,
 		"public":              c.Public,
+		"access":              accessMode(c),
+		"allowed_calls":       strings.Join(c.AllowedCalls, " "),
 		"rx_offset":           c.RXOffset,
 		"tx_offset":           c.TXOffset,
 		"rf_level":            c.RFLevel,
@@ -354,6 +358,7 @@ func renderMMDVMHostINI(c Config) string {
 	}
 	duplex := boolInt(effectiveDuplex(c))
 	selfOnly := boolInt(!c.Public)
+	dmrSelfOnly, dmrList := dmrAccess(c)
 	rxHz := c.RXHz
 	if rxHz == 0 {
 		rxHz = 433500000
@@ -474,7 +479,7 @@ SendFrameType=1
 Enable=%d
 Module=%s
 SelfOnly=%d
-AckReply=1
+%sAckReply=1
 AckTime=750
 ErrorReply=1
 RemoteGateway=0
@@ -484,7 +489,7 @@ Enable=%d
 Beacons=0
 ColorCode=%d
 SelfOnly=%d
-EmbeddedLCOnly=0
+%sEmbeddedLCOnly=0
 DumpTAData=%d
 CallHang=3
 TXHang=4
@@ -619,8 +624,8 @@ Port=7642
 		c.RXOffset, c.TXOffset,
 		c.RXLevel, c.TXLevel, c.RFLevel,
 		boolInt(nextionNeedsTransparentData(loadDisplayConfig())),
-		protoOn(c.Protocol, "DSTAR"), mod, selfOnly,
-		protoOn(c.Protocol, "DMR"), ccVal, selfOnly, boolInt(c.TalkerAlias),
+		protoOn(c.Protocol, "DSTAR"), mod, selfOnly, dstarWhiteList(c),
+		protoOn(c.Protocol, "DMR"), ccVal, dmrSelfOnly, dmrList, boolInt(c.TalkerAlias),
 		dmrTGWhitelist,
 		protoOn(c.Protocol, "YSF"), selfOnly,
 		protoOn(c.Protocol, "P25"), nacVal, selfOnly,
@@ -643,7 +648,13 @@ Port=7642
 func writeAllRadioConfigs(c Config) error {
 	ensureHostsSeeded()
 	migrateLegacyIDList()
-	_, _ = buildDisplayIDs(c)
+	// 300 thousand lines take several seconds on a Pi Zero. Once a usable list exists,
+	// refresh it aside instead of keeping the panel waiting.
+	if st, err := os.Stat(displayIDsPath()); err == nil && st.Size() > 0 {
+		go func() { _, _ = buildDisplayIDs(c) }()
+	} else {
+		_, _ = buildDisplayIDs(c)
+	}
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
 	}
@@ -1457,6 +1468,8 @@ func configHandler(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action      string `json:"action"`
 		Public      *bool  `json:"public"`
+		Access      string  `json:"access"`
+		Allowed     *string `json:"allowed_calls"`
 		RXOffset    *int   `json:"rx_offset"`
 		TXOffset    *int   `json:"tx_offset"`
 		RFLevel     *int   `json:"rf_level"`
@@ -1471,7 +1484,33 @@ func configHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	c := loadConfig()
 	if in.Public != nil {
-		c.Public = *in.Public
+		c.Public, c.SemiPublic = *in.Public, false
+	}
+	resp := map[string]any{"ok": true}
+	if in.Allowed != nil {
+		calls, invalid := parseAllowedCalls(*in.Allowed)
+		if len(invalid) > 0 {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Confira estes indicativos: " + strings.Join(invalid, ", ")})
+			return
+		}
+		c.AllowedCalls = calls
+	}
+	switch in.Access {
+	case "":
+	case "public", "private", "semi":
+		c.Public, c.SemiPublic = in.Access == "public", in.Access == "semi"
+		if c.SemiPublic && len(c.AllowedCalls) == 0 {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Digite pelo menos um indicativo autorizado."})
+			return
+		}
+	default:
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "modo de acesso inválido"})
+		return
+	}
+	if accessMode(c) == "semi" {
+		if _, unresolved := dmrIDsForCalls(c.AllowedCalls); len(unresolved) > 0 {
+			resp["unresolved"] = unresolved
+		}
 	}
 	if in.RXOffset != nil {
 		c.RXOffset = *in.RXOffset
@@ -1499,7 +1538,8 @@ func configHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go restartRadio()
-	writeJSON(w, 200, map[string]any{"ok": true, "config": configAsMap()})
+	resp["config"] = configAsMap()
+	writeJSON(w, 200, resp)
 }
 
 func identityHandler(w http.ResponseWriter, r *http.Request) {
@@ -1845,7 +1885,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		ta = *in.TalkerAlias
 	}
 	if in.Public != nil {
-		c.Public = *in.Public
+		c.Public, c.SemiPublic = *in.Public, false
 	}
 	if in.RXOffset != nil && *in.RXOffset >= -10000 && *in.RXOffset <= 10000 {
 		c.RXOffset = *in.RXOffset

@@ -22,16 +22,20 @@ func pendingRestart() string {
 // them time to show the notice before the connection drops.
 func announceRestart(reason string) {
 	restartReason.Store(reason)
-	b, _ := json.Marshal(map[string]any{"reason": reason, "run_id": runID})
+	broadcastEvent(map[string]any{"reason": reason, "run_id": runID})
+	time.Sleep(restartNotice)
+}
+
+func broadcastEvent(v map[string]any) {
+	b, _ := json.Marshal(v)
 	sseMu.Lock()
+	defer sseMu.Unlock()
 	for cl := range sseClients {
 		select {
 		case cl.restart <- b:
 		default:
 		}
 	}
-	sseMu.Unlock()
-	time.Sleep(restartNotice)
 }
 
 var restartNotice = 3 * time.Second

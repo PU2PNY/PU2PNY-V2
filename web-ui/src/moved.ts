@@ -1,16 +1,33 @@
-// O roteador pode dar outro endereço ao hotspot. O nome pu2pny.local continua valendo,
-// e o id garante que quem respondeu é este mesmo hotspot, não outro da mesma rede.
-export const LOCAL_URL = 'http://pu2pny.local';
+// O navegador pode perder o hotspot de dois jeitos: o roteador deu outro endereço, ou o nome
+// pu2pny.local parou de ser encontrado. Aqui ele é procurado pelo nome e pelo último IP
+// conhecido. O id garante que quem respondeu é este hotspot, não outro da mesma rede.
+const NAME_URL = 'http://pu2pny.local';
 let id = '';
-export const rememberDevice = (v?: string) => { if (v) id = v; };
+let ip = '';
+let found = NAME_URL;
+export function rememberDevice(v?: string, addr?: string) {
+  if (v) id = v;
+  if (addr && /^\d+\.\d+\.\d+\.\d+$/.test(addr)) ip = addr;
+}
+export const movedUrl = () => found;
 
-export async function findMoved(): Promise<{ run: string } | null> {
-  if (!id || location.hostname === 'pu2pny.local') return null;
+async function ask(url: string): Promise<{ run: string; url: string }> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 4000);
   try {
-    const d = await (await fetch(`${LOCAL_URL}/healthz`, { cache: 'no-store', signal: ctl.signal })).json();
-    return d.id === id ? { run: d.run_id || '' } : null;
-  } catch { return null; } finally { clearTimeout(t); }
+    const d = await (await fetch(`${url}/healthz`, { cache: 'no-store', signal: ctl.signal })).json();
+    if (d.id !== id) throw new Error('outro hotspot');
+    return { run: d.run_id || '', url };
+  } finally { clearTimeout(t); }
 }
-export const openMoved = () => location.replace(LOCAL_URL + location.pathname);
+
+export async function findMoved(): Promise<{ run: string } | null> {
+  if (!id) return null;
+  const urls = [NAME_URL, ip && `http://${ip}`].filter((u) => u && u !== location.origin) as string[];
+  try {
+    const m = await Promise.any(urls.map(ask));
+    found = m.url;
+    return { run: m.run };
+  } catch { return null; }
+}
+export const openMoved = () => location.replace(found + location.pathname);

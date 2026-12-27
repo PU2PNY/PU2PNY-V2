@@ -141,6 +141,30 @@ func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
 	return replies
 }
 
+// announceMDNS repeats the name while the 120 s that computers remember it have not run
+// out, so one lost question on the Wi-Fi does not make the panel vanish. When the address
+// changes it closes the socket: the new one joins the group on the current network.
+func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, done <-chan struct{}) {
+	first := activePrimaryIPv4()
+	for i := 0; ; i++ {
+		ip4 := activePrimaryIPv4()
+		if !ip4.Equal(first) {
+			_ = conn.Close()
+			return
+		}
+		if ip4 != nil && (i < 2 || i%9 == 0) {
+			for _, host := range mdnsHosts {
+				_, _ = conn.WriteToUDP(buildMDNSResponse(0, host, ip4), mcast)
+			}
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
 func startMDNS() {
 	mcast := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 	for {
@@ -151,6 +175,8 @@ func startMDNS() {
 			continue
 		}
 		mdnsRunning.Store(true)
+		done := make(chan struct{})
+		go announceMDNS(conn, mcast, done)
 		buf := make([]byte, 1500)
 		for {
 			n, src, err := conn.ReadFromUDP(buf)
@@ -168,8 +194,9 @@ func startMDNS() {
 				}
 			}
 		}
+		close(done)
 		_ = conn.Close()
 		mdnsRunning.Store(false)
-		time.Sleep(3 * time.Second)
+		time.Sleep(time.Second)
 	}
 }

@@ -33,7 +33,7 @@ SCHEMA = 1
 # Top-level entries under the data dir that are never backed up or restored:
 # transactional/runtime state that must stay local to the device.
 EXCLUDE_TOP = {"update-transactions", "staged", "backups", "mmdvm", "ota-backup", "qrz-photos", "hosts",
-               "auth.json", "update-log.txt", "update-pending.json", "operators.json"}
+               "auth.json", "update-log.txt", "net-log.txt", "update-pending.json", "operators.json"}
 # Secrets (Wi-Fi / QRZ passwords) are excluded unless explicitly requested.
 SECRETS_TOP = "secrets"
 # Volatile files regenerated at boot.

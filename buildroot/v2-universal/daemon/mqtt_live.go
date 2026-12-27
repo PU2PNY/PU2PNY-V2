@@ -982,6 +982,10 @@ func runMQTTSession(conn net.Conn) error {
 				off += 2
 			}
 			if off <= len(buf) {
+				if topic == "host/display-out" {
+					noteNextionReply(buf[off:])
+					continue
+				}
 				recordMQTTMessage(topic, buf[off:])
 			}
 		}

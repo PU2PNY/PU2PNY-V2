@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Panel protection that the user never notices: no password (owner's decision), but
@@ -63,6 +64,7 @@ func securePanel(next http.Handler) http.Handler {
 			http.Error(w, "Acesso permitido somente pela rede local do hotspot.", http.StatusForbidden)
 			return
 		}
+		lastPanelUse.Store(time.Now().Unix())
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")

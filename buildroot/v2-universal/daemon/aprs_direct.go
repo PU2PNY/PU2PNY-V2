@@ -342,37 +342,9 @@ func directCallHandler(w http.ResponseWriter, r *http.Request) {
 	if !requireOrigin(w, r) {
 		return
 	}
-	var in struct {
-		Peer  string `json:"peer"`
-		Group string `json:"group"`
-	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido Direct inválido"})
-		return
-	}
-	peer := strings.ToUpper(strings.TrimSpace(in.Peer))
-	group := strings.TrimSpace(in.Group)
-	if peer == "" && group == "" {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o indicativo/par ou grupo"})
-		return
-	}
-	directMu.Lock()
-	defer directMu.Unlock()
-	d := loadDirectStore()
-	if d.State == "idle" {
-		c := loadConfig()
-		d.SavedProtocol = c.Protocol
-		d.SavedServer = c.ServerName
-	}
-	d.State = "calling"
-	d.ActivePeer = peer
-	d.ActiveGroup = group
-	_ = saveDirectStore(d)
-	target := peer
-	if target == "" {
-		target = group
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "state": d.State, "message": "Sessão Direct iniciada para " + target + " (vínculo anterior salvo para restauração)."})
+	// Nothing reaches the other hotspot yet: the Direct engine is not part of the system.
+	// Say so instead of showing a call that does not exist.
+	writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "error": "A chamada privada ainda não está pronta. Nenhuma chamada foi feita."})
 }
 
 func directHangupHandler(w http.ResponseWriter, r *http.Request) {

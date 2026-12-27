@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { findMoved, openMoved } from '../moved';
+import { findMoved, movedUrl, openMoved } from '../moved';
 
 // Janela de conexão: aparece quando o hotspot acabou de ligar, reiniciou ou perdeu a
 // internet, e fecha sozinha assim que tudo volta.
@@ -58,8 +58,8 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
   let title = 'Conectado';
   let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');
   if (moved) {
-    title = 'O endereço do hotspot mudou';
-    text = 'Seu hotspot está funcionando. O roteador só deu outro endereço para ele. Para não errar, use sempre pu2pny.local.';
+    title = 'Achei seu hotspot em outro endereço';
+    text = `Ele está funcionando, só não responde mais no endereço desta página. Abra por ${movedUrl()}`;
   } else if (unreachable) {
     title = 'Hotspot desconectado';
     text = 'Aguardando ele voltar. Pode estar reiniciando ou sem Wi-Fi. Este aviso some sozinho.';

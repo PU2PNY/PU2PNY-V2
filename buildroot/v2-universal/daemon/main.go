@@ -258,6 +258,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"version":              currentVersion(),
 		"device_id":            deviceID(),
+		"hosts_sync":           hostsSyncStatus(),
 		"run_id":               runID,
 		"restarting":           pendingRestart(),
 		"telemetry":            telemetry(),
@@ -555,6 +556,7 @@ func main() {
 	go startOperatorSaver()
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
+	go autoDetectDisplay()
 	go func() {
 		// Start radio stack once boot settles if already configured.
 		// Probe modem hardware FIRST (before MMDVM-Host holds UART) so Simplex vs Dual is known.

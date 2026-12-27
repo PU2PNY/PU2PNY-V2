@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
+import { api, clearLostContact, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
 import { Lang, tr } from './i18n';
 import { LiveView } from './views/LiveView';
 import { InternetView } from './views/InternetView';
@@ -10,6 +10,8 @@ import { HistoryView } from './views/HistoryView';
 import { DisplayView } from './views/DisplayView';
 import { SystemView } from './views/SystemView';
 import { ExpertView } from './views/ExpertView';
+import { HOSTS_EVENT, HostsDialog } from './components/HostsDialog';
+import { RadioDialog } from './components/RadioDialog';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
 import { rememberDevice } from './moved';
@@ -112,6 +114,7 @@ export function App() {
   const [dash, setDash] = useState<any>({});
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [down, setDown] = useState(false);
+  const [radioWait, setRadioWait] = useState(false);
   const netRef = useRef<boolean | null>(null);
   const [clock, setClock] = useState('--:--:--');
   const upd = useUpdate();
@@ -151,7 +154,7 @@ export function App() {
         }
       }
       setDash(d);
-      rememberDevice(d.device_id);
+      rememberDevice(d.device_id, d.connectivity?.ipv4?.[0]);
       rememberRun(d.run_id);
       onRestart(d.restarting, d.run_id);
       netRef.current = d.connectivity?.internet ?? null;
@@ -175,7 +178,7 @@ export function App() {
 
     // Real-time SSE stream for instant TX/RX updates across all tabs
     const stopWatch = watchHotspot({
-      onChange: (d) => { setDown(d); if (!d) refreshDash(); },
+      onChange: (d) => { setDown(d); if (!d) { clearLostContact(); refreshDash(); window.dispatchEvent(new Event(HOSTS_EVENT)); } },
       onInternet: (up) => { if (netRef.current !== null && netRef.current !== up) { netRef.current = up; refreshDash(); } },
       listen: (es) => {
         es.addEventListener('live', (e: any) => {
@@ -185,7 +188,7 @@ export function App() {
           } catch {}
         });
         es.addEventListener('restart', (e: any) => {
-          try { const d = JSON.parse(e.data); onRestart(d.reason, d.run_id); } catch {}
+          try { const d = JSON.parse(e.data); if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
         });
         es.addEventListener('meter', (e: any) => {
           try {
@@ -313,6 +316,8 @@ export function App() {
       </main>
 
       <UpdateDialog />
+      <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
+      <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} refresh={refreshDash} />
       <OperationDialog lang={lang} />
     </div>

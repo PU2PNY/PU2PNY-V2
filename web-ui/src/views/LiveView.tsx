@@ -3,6 +3,7 @@ import { api, hzToMHz, postJSON, startOp } from '../api';
 import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
 import { useQrzPhoto } from '../qrzPhoto';
+import { accessName } from '../components/AccessPanel';
 import { LinkBar } from '../components/LinkBar';
 import { ActivityByOperator } from '../components/ActivityByOperator';
 
@@ -391,7 +392,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <div class="kv">
                 <span>Frequência / Acesso</span>
                 <b class="mono">
-                  {cfg.rx_hz ? `${(cfg.rx_hz / 1e6).toFixed(4)} MHz` : '—'} · {cfg.public === false ? 'Privado' : 'Público'}
+                  {cfg.rx_hz ? `${(cfg.rx_hz / 1e6).toFixed(4)} MHz` : '—'} · {accessName(cfg)}
                 </b>
               </div>
               <div class="kv">

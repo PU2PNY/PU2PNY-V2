@@ -524,6 +524,17 @@ func displayDetectionHandler(w http.ResponseWriter, r *http.Request) {
 	d := loadDisplayConfig()
 	det := detectDisplays()
 	det["ok"] = true
+	if r.Method == http.MethodPost {
+		nx := probeModemNextion()
+		det["nextion_modem"] = nx
+		if nx.Found {
+			for _, x := range det["displays"].([]map[string]any) {
+				if x["class"] == "nextion" {
+					x["detected"], x["model"], x["resolution"] = true, nonEmpty(nx.Model, "Nextion"), nonEmpty(nx.Size, "auto")
+				}
+			}
+		}
+	}
 	det["config"] = d
 	det["runtime"] = displayRuntimeMap(d)
 	det["state"] = displayRuntimeMap(d)["state"]
@@ -575,24 +586,27 @@ func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar configuração de display"})
 		return
 	}
-	// Regenerate MMDVM-Host.ini so [Transparent Data] stays synced with NextionDriver modem mode
-	if c := loadConfig(); c.Callsign != "" {
-		_ = os.WriteFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"), []byte(renderMMDVMHostINI(c)), 0o644)
-	}
-	go func(cfg DisplayConfig) {
-		restartRadio()
-		time.Sleep(2 * time.Second)
-		publishDisplayInfoMQTT()
-		if cfg.Type == "nextion" && cfg.Connection == "modem" {
-			sendNextionModemFlush(loadConfig(), cfg)
-		}
-	}(in)
+	go applyDisplay(in)
 	writeJSON(w, 200, map[string]any{
 		"ok":      true,
 		"config":  in,
 		"runtime": displayRuntimeMap(in),
 		"message": "Display configurado.",
 	})
+}
+
+// applyDisplay restarts the radio with the saved screen. MMDVM-Host.ini is regenerated so
+// [Transparent Data] stays synced with NextionDriver modem mode.
+func applyDisplay(cfg DisplayConfig) {
+	if c := loadConfig(); c.Callsign != "" {
+		_ = os.WriteFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"), []byte(renderMMDVMHostINI(c)), 0o644)
+	}
+	restartRadio()
+	time.Sleep(2 * time.Second)
+	publishDisplayInfoMQTT()
+	if cfg.Type == "nextion" && cfg.Connection == "modem" {
+		sendNextionModemFlush(loadConfig(), cfg)
+	}
 }
 
 func nextionFrame(cmd string) []byte {

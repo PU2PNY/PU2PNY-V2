@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { LOCAL_URL } from '../moved';
+import { movedUrl } from '../moved';
 import { Change, checkUpdate, closeUpdate, install, Phase, shortVer, startDownload, subscribeUpdate, UpdateState } from '../update';
 
 export function useUpdate(): UpdateState {
@@ -98,7 +98,7 @@ export function UpdateDialog() {
       {phase === 'done' && (
         <>
           <p>{u.kind === 'rollback' ? 'A versão anterior foi reinstalada.' : u.kind === 'reboot' ? 'O hotspot voltou.' : 'O hotspot foi atualizado.'} Pode continuar usando normalmente.</p>
-          {u.moved && <p>O roteador deu outro endereço para ele. O painel vai abrir em <b>{LOCAL_URL}</b></p>}
+          {u.moved && <p>O roteador deu outro endereço para ele. O painel vai abrir em <b>{movedUrl()}</b></p>}
         </>
       )}
       {phase === 'setup' && (

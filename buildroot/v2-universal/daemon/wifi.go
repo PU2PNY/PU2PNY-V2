@@ -77,6 +77,12 @@ func saveWifiProfiles(st WifiProfilesStore) error {
 }
 
 func setWifi(state, msg string, extra map[string]any) {
+	switch {
+	case state == "recovery_ap" && !procAlive("hostapd"):
+		netLog("sem Wi-Fi, e a rede própria PU2PNY-V2 não abriu")
+	case state != "connecting":
+		netLog("%s", msg)
+	}
 	wifiMu.Lock()
 	defer wifiMu.Unlock()
 	wifiState = map[string]any{"state": state, "message": msg, "updated": time.Now().UTC().Format(time.RFC3339)}
@@ -184,8 +190,10 @@ func bootNetworkManager() {
 		setWifi("recovery_ap", "AP de recuperação PU2PNY-V2 ativo em http://10.43.0.1 (ou http://pu2pny.local).", nil)
 	}
 
+	netLog("ligado, versão %s", currentVersion())
 	trySavedOrAP(true)
 
+	var gw gatewayWatch
 	// Watchdog: ALWAYS guarantee either STA+IP or recovery AP hostapd is running!
 	lostCount := 0
 	for {
@@ -209,6 +217,10 @@ func bootNetworkManager() {
 		}
 		if staUp && len(ipv4Of(apIface)) > 0 {
 			lostCount = 0
+			if gw.dead() {
+				netLog("Wi-Fi associado, mas sem tráfego com o roteador: reconectando")
+				trySavedOrAP(false)
+			}
 			continue
 		}
 		if apActive {
@@ -416,7 +428,7 @@ func joinNetworkTransactional(newProf WifiProfile) {
 		go func() {
 			if _, statErr := os.Stat(filepath.Join(hostsDataDir(), ".updated")); statErr != nil {
 				time.Sleep(2 * time.Second)
-				refreshHostfiles()
+				syncHostsOnce(false)
 			}
 		}()
 		return

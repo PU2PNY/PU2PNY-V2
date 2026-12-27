@@ -18,18 +18,6 @@ export function DirectView() {
     return () => clearInterval(iv);
   }, []);
 
-  async function callDirect(targetPeer?: string, targetGroup?: string) {
-    const p = (targetPeer ?? peer).trim().toUpperCase();
-    const g = (targetGroup ?? '').trim();
-    if (!p && !g) return;
-    const op = startOp('Iniciando Direct P2P', `Conectando a ${p || g} (vínculo anterior salvo para retorno automático)...`);
-    try {
-      const r = await postJSON('/api/direct/call', { peer: p, group: g });
-      op.done(r.message || 'Sessão Direct iniciada.');
-      load();
-    } catch (e: any) { op.error(e.message); }
-  }
-
   async function hangup() {
     const op = startOp('Encerrando Direct', 'Restaurando protocolo e servidor anteriores...');
     try {
@@ -69,6 +57,9 @@ export function DirectView() {
 
   return (
     <>
+      <div class="banner warn">
+        <b>Chamada privada em construção.</b> Ainda não é possível chamar outro hotspot por aqui. Você já pode deixar seus grupos salvos para quando ela ficar pronta.
+      </div>
       {/* Live Active Speaker + Connected Peers Presence */}
       <div class="grid-2">
         <section class="panel">
@@ -130,7 +121,7 @@ export function DirectView() {
                       </td>
                       <td>
                         {p.role !== 'local' && (
-                          <button type="button" class="btn sm" onClick={() => callDirect(p.callsign)}>Chamar</button>
+                          <button type="button" class="btn sm" disabled>Chamar</button>
                         )}
                       </td>
                     </tr>
@@ -153,7 +144,7 @@ export function DirectView() {
             <label>Indicativo ou endereço do par</label>
             <div class="inline-input">
               <input value={peer} onInput={(e: any) => setPeer(e.currentTarget.value.toUpperCase())} placeholder="Ex.: PU2XYZ ou 192.168.1.50" />
-              <button type="button" class="btn primary" onClick={() => callDirect()}>Chamar</button>
+              <button type="button" class="btn primary" disabled>Chamar</button>
               {inSession && <button type="button" class="btn danger" onClick={hangup}>Desligar</button>}
             </div>
           </div>
@@ -183,7 +174,7 @@ export function DirectView() {
                       <td class="mono dim">{(g.members || []).join(', ') || '—'}</td>
                       <td>
                         <div class="btn-row">
-                          <button type="button" class="btn sm good" onClick={() => callDirect('', g.name)}>Entrar</button>
+                          <button type="button" class="btn sm good" disabled>Entrar</button>
                           <button type="button" class="btn sm danger" onClick={() => deleteGroup(g.name)}>Excluir</button>
                         </div>
                       </td>

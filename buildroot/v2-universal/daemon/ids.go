@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -153,7 +154,11 @@ func migrateLegacyIDList() {
 
 // buildDisplayIDs writes DMRIds.dat. usable reports whether MMDVM-Host could already
 // read the previous file (if not, it needs one reload to pick the names up).
+var displayIDsMu sync.Mutex
+
 func buildDisplayIDs(c Config) (changed, usable bool) {
+	displayIDsMu.Lock()
+	defer displayIDsMu.Unlock()
 	src, err := os.Open(radioIDPath())
 	if err != nil {
 		return false, false

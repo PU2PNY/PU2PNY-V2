@@ -6,6 +6,7 @@ export interface OpState {
   progress: number | null;
 }
 
+const LOST = 'Sem contato com o hotspot.';
 type OpListener = (s: OpState) => void;
 const listeners = new Set<OpListener>();
 let currentOp: OpState = { open: false, title: '', message: '', status: 'running', progress: null };
@@ -25,6 +26,11 @@ export function subscribeOp(fn: OpListener): () => void {
 export function closeOp() {
   if (autoCloseTimer) { clearTimeout(autoCloseTimer); autoCloseTimer = null; }
   emitOp({ ...currentOp, open: false });
+}
+
+/** O hotspot voltou: o erro de falta de contato já não vale. */
+export function clearLostContact() {
+  if (currentOp.open && currentOp.status === 'error' && currentOp.message.startsWith(LOST)) closeOp();
 }
 
 export function startOp(title: string, message: string) {
@@ -58,7 +64,11 @@ export async function api<T = any>(path: string, opts?: RequestInit & { timeoutM
     return data as T;
   } catch (e: any) {
     if (e?.name === 'AbortError') {
-      throw new Error('Tempo limite excedido aguardando resposta do hotspot.');
+      throw new Error('O hotspot demorou para responder. Espere um pouco e confira se a mudança foi aplicada.');
+    }
+    if (e instanceof TypeError) {
+      window.dispatchEvent(new Event('pny-unreachable'));
+      throw new Error(LOST + ' Ele pode estar reiniciando ou fora do Wi-Fi. Espere ele voltar e tente de novo.');
     }
     throw e;
   } finally {

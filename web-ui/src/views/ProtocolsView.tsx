@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
+import { accessName, AccessPanel } from '../components/AccessPanel';
+import { HOSTS_EVENT } from '../components/HostsDialog';
+import { Info } from '../components/Info';
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const DEFS: Record<string, { label: string; help: string; families: [string, string][] }> = {
@@ -132,26 +135,21 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     setSearch('');
   }
 
-  async function fetchCatalog(proto: string, refresh = false) {
-    const op = refresh ? startOp('Atualizando listas públicas', `Baixando servidores oficiais (${DEFS[proto].label})...`) : null;
+  async function fetchCatalog(proto: string) {
     try {
-      const d = await api(`/api/servers?protocol=${encodeURIComponent(proto)}`, {
-        method: refresh ? 'POST' : 'GET',
-        timeoutMs: 45000,
-      });
+      const d = await api(`/api/servers?protocol=${encodeURIComponent(proto)}`, { timeoutMs: 45000 });
       const list = Array.isArray(d.servers) ? d.servers : [];
       setCatalog(list);
       // If form has no server filled yet, select top server cleanly
-      if (list.length > 0) {
-        const prof = profiles[proto];
-        if (!prof?.server_address) {
-          applyServerItem(list[0], proto);
-        }
-      }
-      if (op) op.done(d.message || `${list.length} servidores carregados.`);
-    } catch (e: any) {
-      if (op) op.error(e.message);
-    }
+      if (list.length > 0 && !profiles[proto]?.server_address && !serverName) applyServerItem(list[0], proto);
+    } catch {}
+  }
+
+  async function updateLists() {
+    try {
+      const d = await api('/api/servers?async=1', { method: 'POST', timeoutMs: 15000 });
+      window.dispatchEvent(new CustomEvent('pny-hosts-start', { detail: d.hosts_sync }));
+    } catch (e: any) { startOp('Atualizar listas', '').error(e.message); }
   }
 
   function applyServerItem(x: any, proto = selected) {
@@ -165,7 +163,13 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   }
 
   useEffect(() => { loadAll(true); }, []);
-  useEffect(() => { fetchCatalog(selected, false); }, [selected]);
+  useEffect(() => { fetchCatalog(selected); }, [selected]);
+  // lista nova chegou, ou o hotspot voltou: recarrega sem apagar o que foi digitado
+  useEffect(() => {
+    const again = () => { fetchCatalog(selected); if (!cfg.version && !cfg.use_mode) loadAll(true); };
+    window.addEventListener(HOSTS_EVENT, again);
+    return () => window.removeEventListener(HOSTS_EVENT, again);
+  }, [selected, cfg, serverName, profiles]);
 
   const filtered = catalog.filter((x) => {
     if (family && x.kind !== family) return false;
@@ -185,18 +189,6 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       const r = await postJSON('/api/identity/apply', { callsign: cs, dmr_id: id }, 25000);
       op.done(r.message || 'Identidade salva.');
       loadAll(false);
-      onRefreshDash();
-    } catch (e: any) {
-      op.error(e.message);
-    }
-  }
-
-  async function toggleVisibility(pub: boolean) {
-    const op = startOp('Alterando visibilidade', pub ? 'Aplicando modo Público (SelfOnly=0)...' : 'Aplicando modo Privado (SelfOnly=1)...');
-    try {
-      await postJSON('/api/config', { action: 'visibility', public: pub });
-      setCfg({ ...cfg, public: pub });
-      op.done(pub ? 'Modo Público aplicado.' : 'Modo Privado aplicado.');
       onRefreshDash();
     } catch (e: any) {
       op.error(e.message);
@@ -317,12 +309,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           </div>
           <div class="btn-row" style="justify-content:space-between">
             <button type="button" class="btn primary" onClick={saveIdentity}>Salvar identidade</button>
-            <div class="seg" role="group" aria-label="Visibilidade">
-              <button type="button" class={cfg.public !== false ? 'active' : ''} onClick={() => toggleVisibility(true)}>Público</button>
-              <button type="button" class={cfg.public === false ? 'active' : ''} onClick={() => toggleVisibility(false)}>Privado</button>
-            </div>
           </div>
         </div>
+        <AccessPanel cfg={cfg} onSaved={() => { loadAll(false); onRefreshDash(); }} />
       </section>
 
       {/* Protocol selector strip */}
@@ -364,7 +353,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         <section class="panel">
           <div class="panel-head">
             <h2>Configurar {DEFS[selected].label}</h2>
-            <button type="button" class="btn sm" onClick={() => fetchCatalog(selected, true)}>↻ Atualizar listas públicas</button>
+            <button type="button" class="btn sm" onClick={updateLists}>↻ Atualizar listas</button>
           </div>
           <p class="dim" style="margin:0 0 10px;font-size:12px">{DEFS[selected].help}</p>
 
@@ -653,9 +642,15 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                   )}
                 </div>
               </div>
-            ) : (
+            ) : selected === 'DMR' && (
               <div class="field">
-                <label>Proteção contra falhas da internet</label>
+                <label>Proteção contra falhas da internet
+                  <Info label="Proteção contra falhas da internet">
+                    O hotspot guarda um pedacinho da voz antes de tocar no rádio. Se a internet falhar por um instante, a voz não corta.<br />
+                    Quanto maior a proteção, menos cortes, mas a voz chega um pouco mais tarde (menos de 1 segundo).<br />
+                    Use <b>Normal</b>. Se a voz picotar, aumente. Vale só para o DMR.
+                  </Info>
+                </label>
                 <select value={dmrJitter} onChange={(e: any) => setDmrJitter(Number(e.currentTarget.value))}>
                   <option value={180}>Mínima (fibra)</option>
                   <option value={360}>Normal (recomendado)</option>
@@ -705,7 +700,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               <div class="kv"><span>Modo ativo</span><b class="mono">{LABELS_SHORT(activeProto)}</b></div>
               <div class="kv"><span>Servidor</span><b class="mono">{cfg.server_name || '—'}</b></div>
               <div class="kv"><span>Frequência</span><b class="mono">{cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : '—'}</b></div>
-              <div class="kv"><span>Acesso</span><b>{cfg.public === false ? 'Privado (só seu rádio)' : 'Público (todos)'}</b></div>
+              <div class="kv"><span>Acesso</span><b>{accessName(cfg)}</b></div>
             </div>
           </section>
 

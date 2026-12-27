@@ -551,7 +551,9 @@ func refreshHostfiles() (okCount, failCount int) {
 	dst := hostsDataDir()
 	_ = os.MkdirAll(dst, 0o755)
 	client := &http.Client{Timeout: 25 * time.Second}
-	for _, src := range upstreamHostSources {
+	newIDs := false
+	for i, src := range upstreamHostSources {
+		setHostsSync(func(s *hostsSyncState) { s.Done = i })
 		// RadioID serves this file with a one-day cache: do not download it more often.
 		if src.Name == "RadioID.dat" && !radioIDNeedsUpdate() {
 			continue
@@ -600,6 +602,7 @@ func refreshHostfiles() (okCount, failCount int) {
 		tmp := target + ".tmp"
 		if os.WriteFile(tmp, body, 0o644) == nil && os.Rename(tmp, target) == nil {
 			okCount++
+			newIDs = newIDs || src.Name == "RadioID.dat"
 		} else {
 			_ = os.Remove(tmp)
 			failCount++
@@ -617,6 +620,9 @@ func refreshHostfiles() (okCount, failCount int) {
 		if changed, usable := buildDisplayIDs(loadConfig()); changed && !usable {
 			go reloadRadioWhenIdle()
 		}
+	}
+	if newIDs {
+		go refreshAccessList()
 	}
 	return okCount, failCount
 }
@@ -769,13 +775,13 @@ func startAutoHostSync() {
 		time.Sleep(5 * time.Second)
 	}
 	if internetUp() {
-		_, _ = refreshHostfiles()
+		syncHostsAndWait()
 	}
 	t := time.NewTicker(12 * time.Hour)
 	defer t.Stop()
 	for range t.C {
 		if internetUp() {
-			_, _ = refreshHostfiles()
+			syncHostsAndWait()
 		}
 	}
 }
@@ -800,6 +806,11 @@ func serversHandler(w http.ResponseWriter, r *http.Request) {
 		if !requireOrigin(w, r) {
 			return
 		}
+		if r.URL.Query().Get("async") != "" {
+			syncHostsOnce(true)
+			writeJSON(w, 202, map[string]any{"ok": true, "hosts_sync": hostsSyncStatus()})
+			return
+		}
 		okCount, failCount = refreshHostfiles()
 		refreshed = true
 	} else if r.Method != http.MethodGet {
@@ -816,6 +827,7 @@ func serversHandler(w http.ResponseWriter, r *http.Request) {
 		"matched":       len(items),
 		"families":      families,
 		"cache_updated": updatedErr == nil,
+		"hosts_sync":    hostsSyncStatus(),
 	}
 	if refreshed {
 		resp["refreshed"] = true

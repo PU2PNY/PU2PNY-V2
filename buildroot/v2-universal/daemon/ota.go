@@ -98,6 +98,10 @@ func stampedReport() string {
 		"/var/log/mmdvm-display.log",
 		"/var/log/nextiondriver.log",
 		"/var/log/pu2pnyd.log",
+		"/var/log/wpa_supplicant.log",
+		"/var/log/udhcpc-wlan0.log",
+		"/var/log/pu2pny-ap.log",
+		netLogPath(),
 	} {
 		if t := tailLines(lf, 25); t != "" {
 			fmt.Fprintf(&b, "[%s]\n%s\n\n", lf, t)

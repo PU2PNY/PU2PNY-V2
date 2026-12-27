@@ -56,6 +56,7 @@ export function watchHotspot(h: Handlers) {
   document.addEventListener('visibilitychange', now);
   window.addEventListener('offline', recheck);
   window.addEventListener('online', recheck);
+  window.addEventListener('pny-unreachable', recheck);
   return () => {
     stopped = true;
     es?.close();
@@ -63,5 +64,6 @@ export function watchHotspot(h: Handlers) {
     document.removeEventListener('visibilitychange', now);
     window.removeEventListener('offline', recheck);
     window.removeEventListener('online', recheck);
+    window.removeEventListener('pny-unreachable', recheck);
   };
 }

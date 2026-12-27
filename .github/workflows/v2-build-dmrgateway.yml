@@ -1,0 +1,61 @@
+name: PU2PNY-V2 — Compilar programas de rádio corrigidos
+# Só compila e guarda o arquivo neste ramo, para conferência. Não publica nada para os hotspots.
+on:
+  push:
+    branches: ['fix/dmr-aviso']
+    paths: ['buildroot/v2-universal/patches/**', '.github/workflows/v2-build-dmrgateway.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar com a mesma base da imagem (ARMv6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BR="$(sed -n 's/^ *BR_VERSION: *//p' .github/workflows/v2-universal-release.yml | tr -d "'\"" | head -1)"
+          test -n "$BR"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils
+          git clone -q --depth 1 --branch "$BR" https://github.com/buildroot/buildroot br
+          # As correções ficam fora de external-v2 para não disparar a imagem completa (2 h).
+          for f in buildroot/v2-universal/patches/*.patch; do
+            n="$(basename "$f")"; pkg="${n%%-0*}"
+            cp "$f" "buildroot/external-v2/package/$pkg/${n#"$pkg"-}"
+          done
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-v2" raspberrypi0w_defconfig
+          cat "$GITHUB_WORKSPACE/buildroot/v2-universal/universal.fragment" >> .config
+          make olddefconfig
+          grep -qx BR2_PACKAGE_PU2PNY_DMRGATEWAY=y .config
+          make -j"$(nproc)" pu2pny-dmrgateway pu2pny-nextiondriver > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
+          grep -n "0001-xlx-voice-no-mix" ../build.log
+          grep -n "0001-modem-display-no-abort" ../build.log
+          mkdir -p ../out
+          for b in DMRGateway NextionDriver-pu2pny; do
+            cp "output/target/usr/local/bin/$b" ../out/
+            output/host/bin/arm-buildroot-linux-gnueabihf-strip "../out/$b" || output/host/bin/arm-*-strip "../out/$b"
+          done
+          cd ../out && file DMRGateway NextionDriver-pu2pny && sha256sum DMRGateway NextionDriver-pu2pny | tee SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmrgateway-armv6
+          path: out/
+      - name: Guardar o programa no ramo de trabalho
+        if: github.ref == 'refs/heads/fix/dmr-aviso'
+        shell: bash
+        run: |
+          set -euo pipefail
+          D=buildroot/v2-universal/rootfs-overlay/usr/local/bin
+          mkdir -p "$D"
+          install -m 0755 out/DMRGateway out/NextionDriver-pu2pny "$D/"
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add "$D"
+          git commit -m "build: DMRGateway e NextionDriver corrigidos (ARMv6)"
+          git pull -q --rebase origin fix/dmr-aviso
+          git push origin HEAD:fix/dmr-aviso
