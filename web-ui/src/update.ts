@@ -77,8 +77,8 @@ async function waitBack(target = '') {
   set({ phase: 'restarting' });
   let wentDown = false;
   for (const t0 = Date.now(); Date.now() - t0 < 7 * 60 * 1000;) {
-    await wait(2000);
-    const d = await api('/api/dashboard', { timeoutMs: 5000 }).catch(() => null);
+    await wait(1000);
+    const d = await api('/api/dashboard', { timeoutMs: 2500 }).catch(() => null);
     if (!d?.version) {
       wentDown = true;
       const m = await findMoved();
@@ -95,7 +95,7 @@ async function waitBack(target = '') {
 async function finish(moved: boolean) {
   const reload = st.kind !== 'reboot';
   set({ phase: 'done', moved });
-  await wait(4000);
+  await wait(2000);
   if (moved) openMoved();
   else if (reload) location.replace(`${location.pathname}?v=${Date.now()}`);
   else closeUpdate();

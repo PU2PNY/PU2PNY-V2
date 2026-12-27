@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { findMoved, openMoved } from '../moved';
-import { LINK_REASON } from './LinkBar';
-
-const BOOT_SEC = 180;
 
 // Janela de conexão: aparece quando o hotspot acabou de ligar, reiniciou ou perdeu a
 // internet, e fecha sozinha assim que tudo volta.
-export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean; dash: any; fails: number; refresh: () => void }) {
+export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean; dash: any; down: boolean; refresh: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -15,14 +12,10 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
 
   const conn = dash?.connectivity || {};
   const loaded = Boolean(dash?.version);
-  const booting = Number(dash?.uptime_sec ?? 1e9) < BOOT_SEC;
   const setup = loaded && !dash?.wifi_configured && !conn.ethernet; // primeira configuração, sem rede ainda
-  const unreachable = fails >= 2;
+  const unreachable = down;
   const offline = loaded && !setup && conn.internet === false;
-  const linking = loaded && booting && conn.internet && ['connecting', 'disconnected'].includes(dash?.link?.state)
-    && !['radio_off', 'not_configured'].includes(dash?.link?.reason);
-  const bad = !busy && (unreachable || offline || linking);
-  const serverUp = ['connected', 'running'].includes(dash?.link?.state);
+  const bad = !busy && (unreachable || offline);
 
   useEffect(() => {
     if (bad) {
@@ -33,8 +26,7 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
     setDismissed(false);
     if (!wasBad.current) return;
     wasBad.current = false;
-    // só mostra "Conectado" antes de fechar se o servidor realmente respondeu
-    const t = window.setTimeout(() => setOpen(false), serverUp ? 1800 : 0);
+    const t = window.setTimeout(() => setOpen(false), 1200);
     return () => clearTimeout(t);
   }, [bad, dismissed]);
 
@@ -52,7 +44,7 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
   // enquanto a janela está aberta, confere mais rápido
   useEffect(() => {
     if (!open) return;
-    const iv = window.setInterval(refresh, 2500);
+    const iv = window.setInterval(refresh, 1500);
     return () => clearInterval(iv);
   }, [open]);
 
@@ -63,20 +55,17 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
     if ((!open || busy) && el.open) el.close();
   }, [open, busy]);
 
-  let title = serverUp ? 'Conectado' : 'Internet conectada';
+  let title = 'Conectado';
   let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');
   if (moved) {
     title = 'O endereço do hotspot mudou';
     text = 'Seu hotspot está funcionando. O roteador só deu outro endereço para ele. Para não errar, use sempre pu2pny.local.';
   } else if (unreachable) {
-    title = 'Aguardando o hotspot';
-    text = 'O hotspot está ligando ou reiniciando. Esta janela fecha sozinha quando ele voltar.';
+    title = 'Hotspot desconectado';
+    text = 'Aguardando ele voltar. Pode estar reiniciando ou sem Wi-Fi. Este aviso some sozinho.';
   } else if (offline) {
     title = 'Conectando à internet';
     text = conn.wifi_ssid ? `Rede ${conn.wifi_ssid} encontrada. Aguardando a internet responder.` : 'Procurando a rede do hotspot.';
-  } else if (linking) {
-    title = `Conectando ao servidor ${dash.link.server || ''}`;
-    text = LINK_REASON[dash.link.reason] ? `Internet funcionando. Servidor: ${LINK_REASON[dash.link.reason]}.` : 'Internet funcionando. Aguardando o servidor responder.';
   }
 
   const hide = () => { setDismissed(true); setOpen(false); };

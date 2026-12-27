@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -298,7 +299,20 @@ var (
 	netUpMu sync.Mutex
 	netUpAt time.Time
 	netUpV  bool
+	netHint atomic.Bool
 )
+
+// internetHint never waits: it returns the last known answer and refreshes it aside.
+func internetHint() bool {
+	if netUpMu.TryLock() {
+		stale := time.Since(netUpAt) > 5*time.Second
+		netUpMu.Unlock()
+		if stale {
+			go internetUp()
+		}
+	}
+	return netHint.Load()
+}
 
 // internetUp remembers the answer for a few seconds: while offline each probe can take
 // 4 s, and the panel, the supervisors and the sync all ask.
@@ -307,6 +321,7 @@ func internetUp() bool {
 	defer netUpMu.Unlock()
 	if time.Since(netUpAt) > 5*time.Second {
 		netUpV = probeInternet()
+		netHint.Store(netUpV)
 		netUpAt = time.Now()
 	}
 	return netUpV

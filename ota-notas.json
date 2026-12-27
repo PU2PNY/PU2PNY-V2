@@ -1,13 +1,9 @@
 {
-  "titulo": "Aviso de reinício e foto do operador",
+  "titulo": "Aviso de conexão mais rápido",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "O painel agora avisa quando o hotspot vai reiniciar, e o aviso some sozinho quando ele volta."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "A foto do operador aparecia esticada. Agora fica sempre redonda."
+      "tipo": "Melhorado",
+      "texto": "O aviso aparece assim que o hotspot desconecta e some assim que ele volta para a rede."
     }
   ]
 }

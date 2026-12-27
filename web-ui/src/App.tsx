@@ -13,6 +13,7 @@ import { ExpertView } from './views/ExpertView';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
 import { rememberDevice } from './moved';
+import { watchHotspot } from './watch';
 import { checkUpdate, onRestart, rememberRun, updateBusy } from './update';
 
 type RouteId = 'live' | 'internet' | 'protocols' | 'direct' | 'aprs' | 'history' | 'display' | 'system' | 'expert';
@@ -110,7 +111,8 @@ export function App() {
   });
   const [dash, setDash] = useState<any>({});
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
-  const [dashFails, setDashFails] = useState(0);
+  const [down, setDown] = useState(false);
+  const netRef = useRef<boolean | null>(null);
   const [clock, setClock] = useState('--:--:--');
   const upd = useUpdate();
   const initialVersionRef = useRef<string>('');
@@ -152,8 +154,8 @@ export function App() {
       rememberDevice(d.device_id);
       rememberRun(d.run_id);
       onRestart(d.restarting, d.run_id);
-      setDashFails(0);
-    }).catch(() => setDashFails((n) => n + 1));
+      netRef.current = d.connectivity?.internet ?? null;
+    }).catch(() => {});
   };
 
   const checkUpdatesSilently = () => { if (!updateBusy()) checkUpdate(); };
@@ -172,32 +174,34 @@ export function App() {
     document.addEventListener('visibilitychange', onShow);
 
     // Real-time SSE stream for instant TX/RX updates across all tabs
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource('/api/live/events');
-      es.addEventListener('live', (e: any) => {
-        try {
-          const d = JSON.parse(e.data);
-          setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] });
-        } catch {}
-      });
-      es.addEventListener('restart', (e: any) => {
-        try { const d = JSON.parse(e.data); onRestart(d.reason, d.run_id); } catch {}
-      });
-      es.addEventListener('meter', (e: any) => {
-        try {
-          const m = JSON.parse(e.data);
-          setLive((l) => (l.active ? { ...l, active: { ...l.active, ...m } } : l));
-        } catch {}
-      });
-    } catch {}
+    const stopWatch = watchHotspot({
+      onChange: (d) => { setDown(d); if (!d) refreshDash(); },
+      onInternet: (up) => { if (netRef.current !== null && netRef.current !== up) { netRef.current = up; refreshDash(); } },
+      listen: (es) => {
+        es.addEventListener('live', (e: any) => {
+          try {
+            const d = JSON.parse(e.data);
+            setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] });
+          } catch {}
+        });
+        es.addEventListener('restart', (e: any) => {
+          try { const d = JSON.parse(e.data); onRestart(d.reason, d.run_id); } catch {}
+        });
+        es.addEventListener('meter', (e: any) => {
+          try {
+            const m = JSON.parse(e.data);
+            setLive((l) => (l.active ? { ...l, active: { ...l.active, ...m } } : l));
+          } catch {}
+        });
+      },
+    });
 
     const dashIv = window.setInterval(() => { if (!document.hidden) refreshDash(); }, 8000);
     const clkIv = window.setInterval(() => {
       setClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
     }, 1000);
     return () => {
-      es?.close();
+      stopWatch();
       clearTimeout(updTimer);
       clearInterval(updIv);
       document.removeEventListener('visibilitychange', onShow);
@@ -309,7 +313,7 @@ export function App() {
       </main>
 
       <UpdateDialog />
-      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} fails={dashFails} refresh={refreshDash} />
+      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} refresh={refreshDash} />
       <OperationDialog lang={lang} />
     </div>
   );

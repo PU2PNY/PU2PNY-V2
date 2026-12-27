@@ -630,7 +630,13 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("\n\n"))
 		flusher.Flush()
 	}
-	ticker := time.NewTicker(15 * time.Second)
+	// The beat lets the page notice a lost Wi-Fi within seconds.
+	beat := func() {
+		_, _ = fmt.Fprintf(w, "event: beat\ndata: {\"internet\":%t}\n\n", internetHint())
+		flusher.Flush()
+	}
+	beat()
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -652,8 +658,7 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte("\n\n"))
 			flusher.Flush()
 		case <-ticker.C:
-			_, _ = w.Write([]byte(": ping\n\n"))
-			flusher.Flush()
+			beat()
 		}
 	}
 }
