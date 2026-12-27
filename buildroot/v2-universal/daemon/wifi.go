@@ -22,6 +22,7 @@ import (
 
 type WifiProfile struct {
 	SSID     string `json:"ssid"`
+	Label    string `json:"label,omitempty"` // name given by the operator: Casa, Móvel...
 	Password string `json:"password,omitempty"`
 	BSSID    string `json:"bssid,omitempty"`
 	Country  string `json:"country,omitempty"`
@@ -39,6 +40,14 @@ var (
 	wifiState      = map[string]any{"state": "idle", "message": ""}
 	wifiConnecting bool
 )
+
+func cleanWifiLabel(s string) string {
+	r := []rune(strings.Join(strings.Fields(s), " "))
+	if len(r) > 24 {
+		r = r[:24]
+	}
+	return string(r)
+}
 
 func wifiProfilesPath() string { return setupStatePath("wifi-profiles.json") }
 
@@ -338,6 +347,7 @@ func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		BSSID    string `json:"bssid"`
 		Country  string `json:"country"`
+		Label    string `json:"label"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || strings.TrimSpace(in.SSID) == "" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o nome da rede (SSID)"})
@@ -353,7 +363,10 @@ func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
 	wifiMu.Unlock()
 
 	ssid := strings.TrimSpace(in.SSID)
-	prof := WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Country: strings.TrimSpace(in.Country)}
+	prof := WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Country: strings.TrimSpace(in.Country), Label: cleanWifiLabel(in.Label)}
+	if old := loadWifiProfiles().Primary; prof.Label == "" && old != nil && old.SSID == ssid {
+		prof.Label = old.Label
+	}
 	setWifi("connecting", "Conectando a "+ssid+"... Se falhar, o AP PU2PNY-V2 retorna automaticamente.", nil)
 	go joinNetworkTransactional(prof)
 
@@ -458,10 +471,10 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			"ap_active":   procAlive("hostapd"),
 		}
 		if st.Primary != nil && st.Primary.SSID != "" {
-			resp["primary"] = map[string]any{"ssid": st.Primary.SSID, "bssid": st.Primary.BSSID, "saved": true}
+			resp["primary"] = map[string]any{"ssid": st.Primary.SSID, "label": st.Primary.Label, "bssid": st.Primary.BSSID, "saved": true}
 		}
 		if st.Secondary != nil && st.Secondary.SSID != "" {
-			resp["secondary"] = map[string]any{"ssid": st.Secondary.SSID, "bssid": st.Secondary.BSSID, "saved": true}
+			resp["secondary"] = map[string]any{"ssid": st.Secondary.SSID, "label": st.Secondary.Label, "bssid": st.Secondary.BSSID, "saved": true}
 		}
 		writeJSON(w, 200, resp)
 		return
@@ -478,6 +491,8 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		SSID     string `json:"ssid"`
 		Password string `json:"password"`
 		BSSID    string `json:"bssid"`
+		Label    string `json:"label"`
+		Slot     int    `json:"slot"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
@@ -485,30 +500,43 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	st := loadWifiProfiles()
 	switch in.Action {
+	case "set-label":
+		p := map[int]*WifiProfile{1: st.Primary, 2: st.Secondary}[in.Slot]
+		if p == nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "configure a rede antes de dar um nome"})
+			return
+		}
+		p.Label = cleanWifiLabel(in.Label)
+		if err := saveWifiProfiles(st); err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar o nome da rede"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "label": p.Label, "message": "Nome da rede salvo."})
+
 	case "save-secondary":
 		ssid := strings.TrimSpace(in.SSID)
 		if ssid == "" {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o SSID da rede de backup"})
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o nome da rede Wi-Fi 2"})
 			return
 		}
-		st.Secondary = &WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID)}
+		st.Secondary = &WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Label: cleanWifiLabel(in.Label)}
 		if err := saveWifiProfiles(st); err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar rede de backup"})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar a rede Wi-Fi 2"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede de backup " + ssid + " salva."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi 2 salva: " + ssid + "."})
 
 	case "remove-secondary":
 		st.Secondary = nil
 		if err := saveWifiProfiles(st); err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao remover rede de backup"})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao remover a rede Wi-Fi 2"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede de backup removida."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi 2 removida."})
 
 	case "switch":
 		if st.Secondary == nil || strings.TrimSpace(st.Secondary.SSID) == "" {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "nenhuma rede de backup configurada"})
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "rede Wi-Fi 2 não configurada"})
 			return
 		}
 		oldPrimary := st.Primary
@@ -520,7 +548,7 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		go joinNetworkTransactional(newPrimary)
-		writeJSON(w, 202, map[string]any{"ok": true, "message": "Promovendo " + newPrimary.SSID + " para rede principal..."})
+		writeJSON(w, 202, map[string]any{"ok": true, "message": "Conectando em " + newPrimary.SSID + "..."})
 
 	case "auto-select":
 		// Verify current link or failover to backup if primary is offline

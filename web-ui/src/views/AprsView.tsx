@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, fmtTime, postJSON, startOp } from '../api';
 
+const MSG_STATUS: Record<string, string> = { ack: 'entregue', no_ack: 'sem confirmação', waiting_ack: 'aguardando confirmação', rejected: 'recusada' };
+
 export function AprsView({ dash }: { dash: any }) {
-  const [settings, setSettings] = useState<any>({});
+  const [settings, setForm] = useState<any>({});
+  // enquanto houver algo digitado e não salvo, a atualização automática não mexe no formulário
+  const dirty = useRef(false);
+  const setSettings = (next: any) => { dirty.current = true; setForm(next); };
   const [status, setStatus] = useState<any>({});
   const [servers, setServers] = useState<any[]>([]);
   const [mapCall, setMapCall] = useState('PU2PNY-10');
@@ -17,7 +22,7 @@ export function AprsView({ dash }: { dash: any }) {
         api('/api/aprs'),
         api('/api/servers?protocol=APRS').catch(() => ({ servers: [] })),
       ]);
-      setSettings(d.settings || {});
+      if (!dirty.current) setForm(d.settings || {});
       setStatus(d.status || {});
       setServers(Array.isArray(s.servers) ? s.servers : []);
       if (d.map_call && !mapInput) setMapCall(d.map_call);
@@ -31,15 +36,15 @@ export function AprsView({ dash }: { dash: any }) {
   }, []);
 
   async function saveAprs() {
-    const op = startOp('Salvando APRS/DPRS', 'Gravando configuração APRS-IS e reiniciando serviço...');
+    const op = startOp('Salvando APRS', 'Gravando...');
     try {
       const r = await postJSON('/api/aprs', {
         ...settings,
-        port: Number(settings.port || 14580),
-        beacon_interval_min: Number(settings.beacon_interval_min || 30),
-        latitude: settings.latitude !== '' && settings.latitude != null ? Number(settings.latitude) : undefined,
-        longitude: settings.longitude !== '' && settings.longitude != null ? Number(settings.longitude) : undefined,
+        latitude: String(settings.latitude ?? '').trim(),
+        longitude: String(settings.longitude ?? '').trim(),
       });
+      dirty.current = false;
+      if (r.settings) setForm(r.settings);
       op.done(r.message || 'APRS salvo.');
       load();
     } catch (e: any) { op.error(e.message); }
@@ -57,8 +62,8 @@ export function AprsView({ dash }: { dash: any }) {
   }
 
   const targetTrack = (mapInput.trim().toUpperCase() || mapCall || dash?.config?.callsign || 'PU2PNY').replace(/[^A-Z0-9-]/g, '');
-  const rawLat = Number(settings.latitude);
-  const rawLon = Number(settings.longitude);
+  const rawLat = Number(String(settings.latitude ?? '').replace(',', '.') || NaN);
+  const rawLon = Number(String(settings.longitude ?? '').replace(',', '.') || NaN);
   const hasCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon) && (rawLat !== 0 || rawLon !== 0);
   // Default to São Paulo, Brasil (-23.5505, -46.6333) when coordinates have not been filled yet
   const lat = hasCoords ? rawLat : -23.5505;
@@ -100,7 +105,7 @@ export function AprsView({ dash }: { dash: any }) {
         />
         <div class="dim" style="font-size:11.5px;margin-top:6px">
           Posição no mapa: <b class="mono">{lat.toFixed(4)}, {lon.toFixed(4)}</b>
-          {!hasCoords && ' (padrão São Paulo — informe sua Latitude e Longitude abaixo e salve para marcar sua estação exata)'}.
+          {!hasCoords && ' (exemplo; informe sua latitude e longitude abaixo)'}.
           {' '}Para rastrear estações móveis ao redor, clique em <b>Ver tráfego no aprs.fi ↗</b>.
         </div>
       </section>
@@ -109,16 +114,16 @@ export function AprsView({ dash }: { dash: any }) {
         {/* APRS-IS Configuration */}
         <section class="panel">
           <div class="panel-head">
-            <h2>Configuração APRS / DPRS</h2>
+            <h2>Configuração APRS</h2>
             <span class={`chip ${status.connected ? 'live-rx' : 'live-stby'}`}>
               <span class={`led ${status.connected ? 'g' : 'm'}`} />
-              {status.connected ? 'APRS-IS Conectado' : settings.enabled ? 'Ativo / Aguardando' : 'Desativado'}
+              {status.connected ? 'Conectado' : settings.enabled ? 'Conectando...' : 'Desligado'}
             </span>
           </div>
 
           <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-weight:700;cursor:pointer">
             <input type="checkbox" checked={!!settings.enabled} onChange={(e: any) => setSettings({ ...settings, enabled: e.currentTarget.checked })} />
-            Ativar serviço APRS / DPRS
+            Ligar APRS
           </label>
 
           <div class="grid-2" style="margin-bottom:8px">
@@ -130,10 +135,10 @@ export function AprsView({ dash }: { dash: any }) {
               </select>
             </div>
             <div class="field">
-              <label>SSID / Porta</label>
+              <label>Final do indicativo / Porta</label>
               <div class="inline-input">
                 <input value={settings.ssid ?? '10'} onInput={(e: any) => setSettings({ ...settings, ssid: e.currentTarget.value })} placeholder="10" style="max-inline-size:70px" />
-                <input type="number" value={settings.port ?? 14580} onInput={(e: any) => setSettings({ ...settings, port: Number(e.currentTarget.value) })} />
+                <input type="number" value={settings.port ?? 14580} onInput={(e: any) => setSettings({ ...settings, port: e.currentTarget.value })} />
               </div>
             </div>
           </div>
@@ -141,17 +146,16 @@ export function AprsView({ dash }: { dash: any }) {
           <div class="grid-3" style="margin-bottom:8px">
             <div class="field"><label>Latitude</label><input value={settings.latitude ?? ''} onInput={(e: any) => setSettings({ ...settings, latitude: e.currentTarget.value })} placeholder="-23.5505" /></div>
             <div class="field"><label>Longitude</label><input value={settings.longitude ?? ''} onInput={(e: any) => setSettings({ ...settings, longitude: e.currentTarget.value })} placeholder="-46.6333" /></div>
-            <div class="field"><label>Intervalo (min)</label><input type="number" min={5} max={240} value={settings.beacon_interval_min ?? 30} onInput={(e: any) => setSettings({ ...settings, beacon_interval_min: Number(e.currentTarget.value) })} /></div>
+            <div class="field"><label>Intervalo (min)</label><input type="number" min={10} max={240} value={settings.beacon_interval_min ?? 30} onInput={(e: any) => setSettings({ ...settings, beacon_interval_min: e.currentTarget.value })} /></div>
           </div>
 
           <div class="grid-2" style="margin-bottom:10px">
-            <div class="field"><label>Passcode APRS-IS</label><input type="password" value={settings.passcode ?? ''} onInput={(e: any) => setSettings({ ...settings, passcode: e.currentTarget.value })} placeholder="Código numérico do indicativo" /></div>
-            <div class="field"><label>Comentário da Estação</label><input value={settings.comment ?? 'PU2PNY-V2 Hotspot'} onInput={(e: any) => setSettings({ ...settings, comment: e.currentTarget.value })} maxLength={45} /></div>
+            <div class="field"><label>Comentário da Estação</label><input value={settings.comment ?? 'PU2PNY-V2 Hotspot'} onInput={(e: any) => setSettings({ ...settings, comment: e.currentTarget.value })} maxLength={43} /></div>
           </div>
 
           <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">
             <input type="checkbox" checked={!!settings.position_enabled} onChange={(e: any) => setSettings({ ...settings, position_enabled: e.currentTarget.checked })} />
-            Enviar posição GPS automaticamente no mapa APRS
+            Mostrar minha posição no mapa APRS
           </label>
 
           <div class="btn-row">
@@ -176,13 +180,13 @@ export function AprsView({ dash }: { dash: any }) {
           ) : (
             <div class="table-wrap">
               <table class="data">
-                <thead><tr><th>Hora</th><th>De / Para</th><th>Texto</th></tr></thead>
+                <thead><tr><th>Hora</th><th>Estação</th><th>Texto</th></tr></thead>
                 <tbody>
-                  {messages.slice(0, 20).map((m, i) => (
+                  {[...messages].reverse().slice(0, 20).map((m, i) => (
                     <tr key={i}>
                       <td class="mono dim">{fmtTime(m.timestamp || m.at)}</td>
-                      <td class="mono"><b>{m.from || m.to || '—'}</b></td>
-                      <td style="white-space:normal">{m.text || m.message || ''}</td>
+                      <td class="mono">{m.direction === 'out' ? 'Para ' : 'De '}<b>{m.station || '—'}</b></td>
+                      <td style="white-space:normal">{m.text || ''}{m.direction === 'out' && <span class="dim"> · {MSG_STATUS[m.status] || ''}</span>}</td>
                     </tr>
                   ))}
                 </tbody>

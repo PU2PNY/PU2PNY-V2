@@ -50,9 +50,13 @@ jobs:
           python3 ci/test-aprs-position.py
           python3 ci/test-config-tool.py
       - name: Build static ARMv6hf daemon and package OTA bundle
+        env:
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
         run: |
           set -euo pipefail
           VER="v2-universal-$(git rev-parse --short HEAD)"
+          # Texto mostrado no aviso do painel: o que mudou, tirado do próprio commit
+          NOTES="${INPUT_NOTES:-$(git log -1 --format=%s | sed 's/^[a-z]*([^)]*): *//')}"
           export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
           (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
           file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
@@ -61,7 +65,7 @@ jobs:
             --overlay "$RUNNER_TEMP/v2-overlay" \
             --version "$VER" \
             --out out-ota \
-            --notes "${{ github.event.inputs.notes || 'Atualização OTA PU2PNY-V2 Universal.' }}"
+            --notes "$NOTES"
           cat out-ota/manifest.json
       - name: Publish rolling OTA release v2-universal-ota
         env:

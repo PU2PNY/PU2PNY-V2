@@ -1,6 +1,28 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, postJSON, startOp } from '../api';
 
+function NetName({ slot, value, onSaved }: { slot: number; value: string; onSaved: () => void }) {
+  const [name, setName] = useState(value);
+  const [msg, setMsg] = useState('');
+  async function save(e: Event) {
+    e.preventDefault();
+    try {
+      await postJSON('/api/network/wifi/profiles', { action: 'set-label', slot, label: name });
+      setMsg('Salvo');
+      window.setTimeout(onSaved, 900);
+    } catch (err: any) { setMsg(err.message); }
+  }
+  return (
+    <form class="field" onSubmit={save}>
+      <label for={`net-name-${slot}`}>Identificação {msg && <span class="ok">· {msg}</span>}</label>
+      <div class="inline-input">
+        <input id={`net-name-${slot}`} value={name} maxLength={24} onInput={(e: any) => { setName(e.currentTarget.value); setMsg(''); }} placeholder="Ex.: Casa, Móvel" />
+        <button type="submit" class="btn sm" disabled={name.trim() === value}>Salvar</button>
+      </div>
+    </form>
+  );
+}
+
 export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash: () => void }) {
   const [diag, setDiag] = useState<any>({});
   const [profiles, setProfiles] = useState<any>({});
@@ -9,6 +31,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
   const [formMode, setFormMode] = useState<'none' | 'primary' | 'backup'>('none');
   const [ssidSel, setSsidSel] = useState('');
   const [ssidManual, setSsidManual] = useState('');
+  const [label, setLabel] = useState('');
   const [pass, setPass] = useState('');
   const [showPass, setShowPass] = useState(false);
 
@@ -43,7 +66,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
       if (!confirm(`O hotspot vai desconectar da rede atual (ou AP PU2PNY-V2) e conectar em "${ssid}". Conecte seu aparelho na mesma rede e aguarde o retorno em http://pu2pny.local. Continuar?`)) return;
       const op = startOp(`Conectando em ${ssid}`, 'Trocando rede Wi-Fi. Se falhar, a rede anterior ou o AP PU2PNY-V2 retorna automaticamente...');
       try {
-        await postJSON('/api/network/connect', { ssid, password: pass }, 10000).catch(() => ({}));
+        await postJSON('/api/network/connect', { ssid, password: pass, label }, 10000).catch(() => ({}));
         for (let i = 0; i < 45; i++) {
           await new Promise((r) => setTimeout(r, 1000));
           try {
@@ -71,10 +94,10 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
         op.error(e.message);
       }
     } else if (formMode === 'backup') {
-      const op = startOp('Salvando Wi-Fi backup', `Gravando perfil secundário ${ssid}...`);
+      const op = startOp('Salvando rede Wi-Fi 2', `Gravando ${ssid}...`);
       try {
-        await postJSON('/api/network/wifi/profiles', { action: 'save-secondary', ssid, password: pass });
-        op.done(`Rede backup ${ssid} salva.`);
+        await postJSON('/api/network/wifi/profiles', { action: 'save-secondary', ssid, password: pass, label });
+        op.done(`Rede Wi-Fi 2 salva: ${ssid}.`);
         setFormMode('none'); setPass(''); setSsidManual('');
         loadNet();
       } catch (e: any) {
@@ -84,8 +107,8 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
   }
 
   async function promoteBackup() {
-    if (!confirm('Promover a rede backup para rede principal?')) return;
-    const op = startOp('Trocando para backup', 'Conectando na rede secundária...');
+    if (!confirm('Usar a rede Wi-Fi 2 agora? Ela passa a ser a rede 1.')) return;
+    const op = startOp('Trocando de rede', 'Conectando...');
     try {
       const r = await postJSON('/api/network/wifi/profiles', { action: 'switch' });
       op.done(r.message || 'Troca iniciada.');
@@ -94,11 +117,11 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
   }
 
   async function removeBackup() {
-    if (!confirm('Remover a rede Wi-Fi de backup?')) return;
-    const op = startOp('Removendo backup', 'Apagando rede secundária...');
+    if (!confirm('Remover a rede Wi-Fi 2?')) return;
+    const op = startOp('Removendo rede Wi-Fi 2', 'Apagando...');
     try {
       await postJSON('/api/network/wifi/profiles', { action: 'remove-secondary' });
-      op.done('Rede backup removida.');
+      op.done('Rede Wi-Fi 2 removida.');
       loadNet();
     } catch (e: any) { op.error(e.message); }
   }
@@ -155,34 +178,37 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Redes Wi-Fi salvas (principal e reserva)</h2>
+          <h2>Redes Wi-Fi</h2>
           <div class="btn-row">
             <button type="button" class="btn sm" disabled={scanning} onClick={scanWifi}>{scanning ? 'Buscando...' : '↻ Buscar redes'}</button>
-            <button type="button" class="btn sm primary" onClick={() => { setFormMode('backup'); if (!scanRows.length) scanWifi(); }}>+ Backup Wi-Fi</button>
           </div>
         </div>
 
         <div class="grid-2">
-          <div class="stat-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div>
-              <small>Principal</small>
-              <strong style="font-size:14px">{profiles.primary?.ssid || 'Não configurada'}</strong>
-            </div>
-            <button type="button" class="btn sm" onClick={() => { setFormMode('primary'); if (!scanRows.length) scanWifi(); }}>Substituir</button>
-          </div>
-
-          <div class="stat-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div>
-              <small>Reserva (entra sozinha se a principal cair)</small>
-              <strong style="font-size:14px">{profiles.secondary?.ssid || 'Não configurada'}</strong>
-            </div>
-            <div class="btn-row">
-              {profiles.secondary?.ssid && <button type="button" class="btn sm" onClick={promoteBackup}>Usar</button>}
-              {profiles.secondary?.ssid && <button type="button" class="btn sm danger" onClick={removeBackup}>Remover</button>}
-              {!profiles.secondary?.ssid && <button type="button" class="btn sm" onClick={() => { setFormMode('backup'); if (!scanRows.length) scanWifi(); }}>Adicionar</button>}
-            </div>
-          </div>
+          {[1, 2].map((slot) => {
+            const net = slot === 1 ? profiles.primary : profiles.secondary;
+            const open = () => { setLabel(net?.label || ''); setFormMode(slot === 1 ? 'primary' : 'backup'); if (!scanRows.length) scanWifi(); };
+            const inUse = Boolean(net?.ssid) && net.ssid === profiles.active_ssid;
+            return (
+              <div key={slot} class="stat-box wifi-card">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                  <div style="min-inline-size:0">
+                    <small>Rede Wi-Fi {slot}{net?.label ? ` · ${net.label}` : ''}</small>
+                    <strong style="font-size:14px">{net?.ssid || 'Não configurada'}</strong>
+                  </div>
+                  {inUse && <span class="chip live-rx">Em uso</span>}
+                </div>
+                {net?.ssid && <NetName key={`${slot}-${net.ssid}-${net.label || ''}`} slot={slot} value={net.label || ''} onSaved={loadNet} />}
+                <div class="btn-row">
+                  <button type="button" class="btn sm" onClick={open}>{net?.ssid ? 'Trocar rede' : 'Adicionar'}</button>
+                  {slot === 2 && net?.ssid && <button type="button" class="btn sm" onClick={promoteBackup}>Usar agora</button>}
+                  {slot === 2 && net?.ssid && <button type="button" class="btn sm danger" onClick={removeBackup}>Remover</button>}
+                </div>
+              </div>
+            );
+          })}
         </div>
+        <p class="dim" style="margin:8px 0 0;font-size:12px">Se a rede 1 cair, o hotspot entra sozinho na rede 2.</p>
 
         {formMode !== 'none' && (
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
@@ -206,9 +232,13 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
                 </div>
               </div>
             </div>
+            <div class="field" style="margin-top:10px;max-inline-size:320px">
+              <label>Identificação (opcional)</label>
+              <input value={label} maxLength={24} onInput={(e: any) => setLabel(e.currentTarget.value)} placeholder="Ex.: Casa, Móvel" />
+            </div>
             <div class="btn-row" style="margin-top:10px">
               <button type="button" class="btn primary" onClick={submitWifi}>
-                {formMode === 'primary' ? 'Conectar rede principal' : 'Salvar rede backup'}
+                {formMode === 'primary' ? 'Conectar na rede Wi-Fi 1' : 'Salvar rede Wi-Fi 2'}
               </button>
               <button type="button" class="btn" onClick={() => setFormMode('none')}>Cancelar</button>
             </div>

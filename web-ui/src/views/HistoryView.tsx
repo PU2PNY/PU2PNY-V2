@@ -86,7 +86,6 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                 <th>País</th>
                 <th>Status</th>
                 <th>Indicativo</th>
-                <th>Sufixo</th>
                 <th>Nome</th>
                 <th>Origem</th>
                 <th>Cidade</th>
@@ -126,7 +125,6 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                       <b class="mono">{ev.callsign}</b>
                       {ev.dmr_id ? <span class="mono dim" style="font-size:10.5px;margin-left:5px">{ev.dmr_id}</span> : null}
                     </td>
-                    <td class="mono dim">{ev.suffix && ev.suffix !== modeKey ? ev.suffix : '—'}</td>
                     <td style="white-space:normal;max-inline-size:210px">{ev.name || ev.talker_alias || '—'}</td>
                     <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Gateway / Repetidora diferente do indicativo que transmitiu' : ''}>
                       {ev.gateway || (dash?.config?.callsign ? `${dash.config.callsign} ${dash.config.dstar_local_module || 'B'}` : '—')}

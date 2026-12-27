@@ -10,17 +10,17 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
   const [sys, setSys] = useState<any>({});
   const [tz, setTz] = useState('America/Sao_Paulo');
 
-  async function load() {
+  async function load(first = false) {
     try {
       const s = await api('/api/system');
       setSys(s);
-      if (s.timezone) setTz(s.timezone);
+      if (first && s.timezone) setTz(s.timezone);
     } catch {}
   }
 
   useEffect(() => {
-    load();
-    const iv = window.setInterval(load, 10000);
+    load(true);
+    const iv = window.setInterval(() => load(), 10000);
     return () => clearInterval(iv);
   }, []);
 

@@ -57,6 +57,14 @@ start_gateways() {
 	return 0
 }
 
+start_aprs() {
+	if [ -f /etc/mmdvmhost/enable.aprs ] && [ -x /usr/local/sbin/2pny-aprs ]; then
+		pgrep -f "/usr/local/sbin/2pny-aprs" >/dev/null 2>&1 || \
+			/usr/bin/python3 /usr/local/sbin/2pny-aprs >/var/log/2pny-aprs.log 2>&1 </dev/null &
+	fi
+	return 0
+}
+
 start_all() {
 	mkdir -p "$PID_DIR" /var/log /run/2pny-nextiondriver /var/log/dstargateway
 	# Do not start RF without a valid operator callsign
@@ -106,10 +114,7 @@ start_all() {
 	fi
 
 	# Start PU2PNY APRS-IS messaging & opt-in position daemon when enabled
-	if [ -f /etc/mmdvmhost/enable.aprs ] && [ -x /usr/local/sbin/2pny-aprs ]; then
-		pgrep -f "/usr/local/sbin/2pny-aprs" >/dev/null 2>&1 || \
-			/usr/bin/python3 /usr/local/sbin/2pny-aprs >/var/log/2pny-aprs.log 2>&1 &
-	fi
+	start_aprs
 
 	sleep 1
 	pidof MMDVM-Host >/dev/null 2>&1 || { echo "pu2pny-radio: MMDVM-Host did not stay running; inspect /var/log/mmdvmhost.log"; return 1; }
@@ -120,6 +125,7 @@ case "${1:-}" in
 	start) start_all ;;
 	stop) stop_all ;;
 	gateways) start_gateways ;;
+	aprs) pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true; sleep 1; start_aprs ;;
 	restart) stop_all; sleep 1; start_all ;;
-	*) echo "usage: $0 {start|stop|restart|gateways}"; exit 1 ;;
+	*) echo "usage: $0 {start|stop|restart|gateways|aprs}"; exit 1 ;;
 esac

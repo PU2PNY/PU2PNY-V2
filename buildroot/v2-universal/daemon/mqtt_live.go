@@ -398,7 +398,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	dstRaw := strField(m, "dst_callsign", "dst_info", "dst_id", "target")
 	dgidStr := strField(m, "dg-id", "dgid")
 	target := formatTarget(m)
-	ta := strField(m, "talker_alias", "alias", "text", "src_ext")
+	ta := strField(m, "talker_alias", "alias", "text")
 	suffix := strings.ToUpper(strings.TrimSpace(strField(m, "src_ext", "suffix")))
 	if suffix == "" {
 		suffix = mode

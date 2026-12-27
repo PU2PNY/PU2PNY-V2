@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, fmtTime, hzToMHz, postJSON, startOp } from '../api';
+import { api, hzToMHz, postJSON, startOp } from '../api';
 import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
-import { normalizeCall, useQrzPhoto, useQrzPhotoMap } from '../qrzPhoto';
+import { useQrzPhoto } from '../qrzPhoto';
 import { LinkBar } from '../components/LinkBar';
+import { ActivityByOperator } from '../components/ActivityByOperator';
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const LABELS: Record<string, string> = {
@@ -188,7 +189,6 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const shownOp = active ? (activeOp || {}) : {};
   const shownCall = active?.callsign || '';
   const xlxPhoto = useQrzPhoto(shownCall);
-  const rowPhotos = useQrzPhotoMap(history.slice(0, 12).map((ev) => ev.callsign || ''));
   const shownPhoto = xlxPhoto || active?.photo_url || shownOp?.photo_url || '';
   const photoVisible = Boolean(shownPhoto) && shownPhoto !== imgErrUrl;
   // o GIF só entra quando já se sabe que o operador não tem foto
@@ -411,71 +411,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
         </section>
       </div>
 
-      {/* Recent Activity Table (XLX-Modern-Dashboard full columns) */}
-      <section class="panel">
-        <div class="panel-head">
-          <h2>{tr(lang, 'recentQso')}</h2>
-          <button type="button" class="btn sm" onClick={() => onNavigate('/history')}>Ver histórico completo →</button>
-        </div>
-        {history.length === 0 ? (
-          <div class="dim" style="padding:10px 0">{tr(lang, 'noActivity')}</div>
-        ) : (
-          <div class="table-wrap">
-            <table class="data">
-              <thead>
-                <tr>
-                  <th>Nº</th>
-                  <th>País</th>
-                  <th>Status</th>
-                  <th>Indicativo</th>
-                  <th>Sufixo</th>
-                  <th>Nome</th>
-                  <th>Origem</th>
-                  <th>Cidade</th>
-                  <th>Protocolo</th>
-                  <th>Módulo</th>
-                  <th>Horário TX</th>
-                  <th>Tempo TX</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.slice(0, 12).map((ev, i) => {
-                  const gwBase = String(ev.gateway || '').split(' ')[0].toUpperCase();
-                  const callBase = String(ev.callsign || '').split('/')[0].toUpperCase();
-                  const gwDiff = Boolean(gwBase && callBase && gwBase !== callBase);
-                  const cityStr = [ev.city, ev.state_region].filter(Boolean).join(', ');
-                  const avUrl = rowPhotos[normalizeCall(ev.callsign)] || ev.photo_url || '';
-                  return (
-                    <tr key={`${ev.timestamp}-${i}`}>
-                      <td><span class="row-num">{i + 1}</span></td>
-                      <td>{ev.country_code ? <Flag code={ev.country_code} size={20} /> : '—'}</td>
-                      <td>
-                        <span class={`st-pill ${ev.direction === 'RF' ? 'rf' : 'net'}`}>
-                          {ev.direction === 'RF' ? 'RF Local' : 'Rede'}
-                        </span>
-                      </td>
-                      <td>
-                        {avUrl && <img class="mini-av" src={avUrl} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
-                        <b class="mono">{ev.callsign}</b>
-                      </td>
-                      <td class="mono dim">{ev.suffix && ev.suffix !== ev.mode ? ev.suffix : '—'}</td>
-                      <td>{ev.name || ev.talker_alias || '—'}</td>
-                      <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Transmitido via repetidora ou gateway diferente do indicativo' : ''}>
-                        {ev.gateway || '—'}
-                      </td>
-                      <td class="dim">{cityStr || '—'}</td>
-                      <td><span class="proto-pill">{LABELS[String(ev.mode || '').toUpperCase().replace('-', '')] || ev.mode || '—'}</span></td>
-                      <td class="mono">{ev.module || ev.target || '—'}</td>
-                      <td class="mono dim">{fmtTime(ev.timestamp)}</td>
-                      <td class="mono">{fmtDur(ev.duration)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <ActivityByOperator lang={lang} history={history} onNavigate={onNavigate} />
     </>
   );
 }

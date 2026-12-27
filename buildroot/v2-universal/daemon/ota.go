@@ -135,7 +135,7 @@ var (
 	otaCacheM       *otaManifest
 	otaCacheErr     string
 	otaCacheAt      time.Time
-	otaCacheTTL     = 5 * time.Minute
+	otaCacheTTL     = 45 * time.Second
 )
 
 func setOta(state, msg string, prog float64) {

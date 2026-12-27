@@ -110,7 +110,7 @@ export function App() {
   const [dashFails, setDashFails] = useState(0);
   const [clock, setClock] = useState('--:--:--');
   const [updBanner, setUpdBanner] = useState<{ version: string; notes: string; url: string; sha256: string } | null>(null);
-  const [updDismissed, setUpdDismissed] = useState(false);
+  const [updDismissed, setUpdDismissed] = useState('');
   const initialVersionRef = useRef<string>('');
 
   function navigate(target: string) {
@@ -178,7 +178,9 @@ export function App() {
 
     // Silently check for updates so a banner appears whenever fixes are published
     const updTimer = window.setTimeout(checkUpdatesSilently, 2500);
-    const updIv = window.setInterval(() => { if (!document.hidden) checkUpdatesSilently(); }, 30 * 60 * 1000);
+    const updIv = window.setInterval(() => { if (!document.hidden) checkUpdatesSilently(); }, 60 * 1000);
+    const onShow = () => { if (!document.hidden) { checkUpdatesSilently(); refreshDash(); } };
+    document.addEventListener('visibilitychange', onShow);
 
     // Real-time SSE stream for instant TX/RX updates across all tabs
     let es: EventSource | null = null;
@@ -206,6 +208,7 @@ export function App() {
       es?.close();
       clearTimeout(updTimer);
       clearInterval(updIv);
+      document.removeEventListener('visibilitychange', onShow);
       clearInterval(dashIv);
       clearInterval(clkIv);
     };
@@ -350,8 +353,8 @@ export function App() {
       </header>
 
       <main class="main-pane">
-        {updBanner && !updDismissed && (
-          <div class="update-banner">
+        {updBanner && updDismissed !== updBanner.version && (
+          <div class="update-banner blink" role="status">
             <div style="display:flex;align-items:center;gap:10px;font-size:13px">
               <span class="nav-badge" style="margin:0">{tr(lang, 'updateBadge')}</span>
               <span>
@@ -361,7 +364,7 @@ export function App() {
             </div>
             <div class="btn-row">
               <button type="button" class="btn primary sm" onClick={applyBannerUpdate}>{tr(lang, 'updateNow')}</button>
-              <button type="button" class="btn sm" onClick={() => setUpdDismissed(true)}>{tr(lang, 'updateLater')}</button>
+              <button type="button" class="btn sm" onClick={() => setUpdDismissed(updBanner.version)}>{tr(lang, 'updateLater')}</button>
             </div>
           </div>
         )}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,59 @@ var aprsDestRx = regexp.MustCompile(`^[A-Z0-9]{1,6}(?:-[0-9]{1,2})?$`)
 
 func aprsSettingsPath() string { return setupStatePath("aprs-settings.json") }
 func aprsOutboxDir() string    { return filepath.Join(setupDataDir, "aprs-outbox") }
+
+// normalizeAPRS validates what the panel sent. The panel names the fields comment/symbol,
+// but the 2pny-aprs helper reads aprs_comment/aprs_symbol, so both are kept in step.
+func normalizeAPRS(m map[string]any) error {
+	for k, limit := range map[string]float64{"latitude": 90, "longitude": 180} {
+		v, ok := m[k]
+		if !ok {
+			continue
+		}
+		txt := strings.ReplaceAll(strings.TrimSpace(fmt.Sprint(v)), ",", ".")
+		if v == nil || txt == "" {
+			delete(m, k)
+			continue
+		}
+		f, err := strconv.ParseFloat(txt, 64)
+		if err != nil || f < -limit || f > limit {
+			return fmt.Errorf("%s inválida; use o formato -23.5505", k)
+		}
+		m[k] = f
+	}
+	if on, _ := m["position_enabled"].(bool); on && (m["latitude"] == nil || m["longitude"] == nil) {
+		return fmt.Errorf("informe latitude e longitude para enviar a posição")
+	}
+	intField := func(k string, def, lo, hi int) error {
+		txt := strings.TrimSpace(fmt.Sprint(m[k]))
+		if m[k] == nil || txt == "" {
+			m[k] = def
+			return nil
+		}
+		n, err := strconv.Atoi(txt)
+		if err != nil || n < lo || n > hi {
+			return fmt.Errorf("%s deve ser um número de %d a %d", k, lo, hi)
+		}
+		m[k] = n
+		return nil
+	}
+	if err := intField("ssid", 10, 0, 99); err != nil {
+		return err
+	}
+	if err := intField("port", 14580, 1, 65535); err != nil {
+		return err
+	}
+	if err := intField("beacon_interval_min", 30, 10, 240); err != nil {
+		return err
+	}
+	delete(m, "passcode") // the helper computes it from the callsign
+	for _, k := range []string{"comment", "symbol"} {
+		if v, ok := m[k]; ok && v != nil {
+			m["aprs_"+k] = v
+		}
+	}
+	return nil
+}
 
 func aprsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
@@ -34,6 +88,7 @@ func aprsHandler(w http.ResponseWriter, r *http.Request) {
 		if b, err := os.ReadFile(aprsSettingsPath()); err == nil {
 			_ = json.Unmarshal(b, &settings)
 		}
+		delete(settings, "passcode")
 		status := map[string]any{"connected": false, "state": "idle", "messages": []any{}, "unread": 0}
 		if b, err := os.ReadFile("/run/2pny/aprs-status.json"); err == nil {
 			_ = json.Unmarshal(b, &status)
@@ -88,9 +143,11 @@ func aprsHandler(w http.ResponseWriter, r *http.Request) {
 		cur[k] = v
 	}
 	if c := loadConfig(); c.Callsign != "" {
-		if _, ok := cur["callsign"]; !ok || cur["callsign"] == "" {
-			cur["callsign"] = c.Callsign
-		}
+		cur["callsign"] = c.Callsign
+	}
+	if err := normalizeAPRS(cur); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
 	b, _ := json.MarshalIndent(cur, "", "  ")
 	if err := writeSetupState("aprs-settings.json", b); err != nil {
@@ -103,7 +160,8 @@ func aprsHandler(w http.ResponseWriter, r *http.Request) {
 	} else {
 		_ = os.Remove(filepath.Join(mmdvmDir, "enable.aprs"))
 	}
-	go restartRadio()
+	// Only the APRS helper restarts; the radio keeps running.
+	go func() { _, _ = run(10*time.Second, "/usr/local/sbin/pu2pny-radio", "aprs") }()
 	writeJSON(w, 200, map[string]any{"ok": true, "settings": cur, "message": "Configuração APRS salva."})
 }
 

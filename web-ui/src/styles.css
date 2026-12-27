@@ -336,6 +336,27 @@
     flex-wrap: wrap;
   }
 
+  .update-banner.blink {
+    background: #ffd21f;
+    border-color: #ffd21f;
+    color: #1b1a12;
+    animation: updBlink 1.3s ease-in-out infinite;
+  }
+  .update-banner.blink .dim { color: #3a3722; }
+  .update-banner.blink .nav-badge { background: #1b1a12; color: #ffd21f; }
+  .update-banner.blink .btn { background: transparent; border-color: #1b1a12; color: #1b1a12; }
+  .update-banner.blink .btn.primary { background: #1b1a12; color: #ffd21f; }
+  .update-banner.blink:hover, .update-banner.blink:focus-within { animation: none; }
+  .nav-item .nav-badge { background: #ffd21f; color: #1b1a12; animation: updBlink 1.3s ease-in-out infinite; }
+
+  .wifi-card { display: flex; flex-direction: column; gap: 10px; }
+
+  .op-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: none; cursor: pointer; font: inherit; }
+  .op-toggle[aria-expanded="true"] .op-arrow { transform: rotate(90deg); }
+  .op-arrow { display: inline-block; inline-size: 10px; color: var(--text-dim); transition: transform .15s ease; }
+  table.data tr.sub td { background: var(--surface-2); color: var(--text-dim); padding-block: 5px; }
+  table.data tr.sub td:first-child { padding-inline-start: 26px; font-family: var(--mono); }
+
   .btn {
     display: inline-flex;
     align-items: center;
@@ -836,6 +857,10 @@
   @keyframes viewIn {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes updBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
   }
   @keyframes pnyindet { from { transform: translateX(-80%); } to { transform: translateX(220%); } }
   @keyframes totFlash {
