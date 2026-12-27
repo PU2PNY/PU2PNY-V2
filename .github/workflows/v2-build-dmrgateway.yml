@@ -1,9 +1,9 @@
-name: PU2PNY-V2 — Compilar DMRGateway corrigido
+name: PU2PNY-V2 — Compilar programas de rádio corrigidos
 # Só compila e guarda o arquivo neste ramo, para conferência. Não publica nada para os hotspots.
 on:
   push:
     branches: ['fix/dmr-aviso']
-    paths: ['buildroot/external-v2/package/pu2pny-dmrgateway/**', '.github/workflows/v2-build-dmrgateway.yml']
+    paths: ['buildroot/external-v2/package/pu2pny-dmrgateway/**', 'buildroot/external-v2/package/pu2pny-nextiondriver/**', '.github/workflows/v2-build-dmrgateway.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -27,12 +27,15 @@ jobs:
           cat "$GITHUB_WORKSPACE/buildroot/v2-universal/universal.fragment" >> .config
           make olddefconfig
           grep -qx BR2_PACKAGE_PU2PNY_DMRGATEWAY=y .config
-          make -j"$(nproc)" pu2pny-dmrgateway > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
+          make -j"$(nproc)" pu2pny-dmrgateway pu2pny-nextiondriver > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
           grep -n "0001-xlx-voice-no-mix" ../build.log
+          grep -n "0001-modem-display-no-abort" ../build.log
           mkdir -p ../out
-          cp output/target/usr/local/bin/DMRGateway ../out/
-          output/host/bin/arm-buildroot-linux-gnueabihf-strip ../out/DMRGateway || output/host/bin/arm-*-strip ../out/DMRGateway
-          cd ../out && file DMRGateway && sha256sum DMRGateway | tee SHA256
+          for b in DMRGateway NextionDriver-pu2pny; do
+            cp "output/target/usr/local/bin/$b" ../out/
+            output/host/bin/arm-buildroot-linux-gnueabihf-strip "../out/$b" || output/host/bin/arm-*-strip "../out/$b"
+          done
+          cd ../out && file DMRGateway NextionDriver-pu2pny && sha256sum DMRGateway NextionDriver-pu2pny | tee SHA256
       - uses: actions/upload-artifact@v4
         with:
           name: dmrgateway-armv6
@@ -44,9 +47,10 @@ jobs:
           set -euo pipefail
           D=buildroot/v2-universal/rootfs-overlay/usr/local/bin
           mkdir -p "$D"
-          install -m 0755 out/DMRGateway "$D/DMRGateway"
+          install -m 0755 out/DMRGateway out/NextionDriver-pu2pny "$D/"
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add "$D/DMRGateway"
-          git commit -m "build(dmr): DMRGateway ARMv6 com o aviso separado da voz"
+          git add "$D"
+          git commit -m "build: DMRGateway e NextionDriver corrigidos (ARMv6)"
+          git pull -q --rebase origin fix/dmr-aviso
           git push origin HEAD:fix/dmr-aviso
