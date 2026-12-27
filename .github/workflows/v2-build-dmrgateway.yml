@@ -1,12 +1,12 @@
 name: PU2PNY-V2 — Compilar DMRGateway corrigido
-# Só compila e guarda o arquivo para conferência. Não publica nada para os hotspots.
+# Só compila e guarda o arquivo neste ramo, para conferência. Não publica nada para os hotspots.
 on:
   push:
     branches: ['fix/dmr-aviso']
     paths: ['buildroot/external-v2/package/pu2pny-dmrgateway/**', '.github/workflows/v2-build-dmrgateway.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -37,3 +37,16 @@ jobs:
         with:
           name: dmrgateway-armv6
           path: out/
+      - name: Guardar o programa no ramo de trabalho
+        if: github.ref == 'refs/heads/fix/dmr-aviso'
+        shell: bash
+        run: |
+          set -euo pipefail
+          D=buildroot/v2-universal/rootfs-overlay/usr/local/bin
+          mkdir -p "$D"
+          install -m 0755 out/DMRGateway "$D/DMRGateway"
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add "$D/DMRGateway"
+          git commit -m "build(dmr): DMRGateway ARMv6 com o aviso separado da voz"
+          git push origin HEAD:fix/dmr-aviso
