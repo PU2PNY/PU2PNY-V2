@@ -20,6 +20,7 @@ export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: n
   const linking = loaded && booting && conn.internet && ['connecting', 'disconnected'].includes(dash?.link?.state)
     && !['radio_off', 'not_configured'].includes(dash?.link?.reason);
   const bad = unreachable || offline || linking;
+  const serverUp = ['connected', 'running'].includes(dash?.link?.state);
 
   useEffect(() => {
     if (bad) {
@@ -30,7 +31,8 @@ export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: n
     setDismissed(false);
     if (!wasBad.current) return;
     wasBad.current = false;
-    const t = window.setTimeout(() => setOpen(false), 1800);
+    // só mostra "Conectado" antes de fechar se o servidor realmente respondeu
+    const t = window.setTimeout(() => setOpen(false), serverUp ? 1800 : 0);
     return () => clearTimeout(t);
   }, [bad, dismissed]);
 
@@ -48,7 +50,7 @@ export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: n
     if (!open && el.open) el.close();
   }, [open]);
 
-  let title = 'Conectado';
+  let title = serverUp ? 'Conectado' : 'Internet conectada';
   let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');
   if (unreachable) {
     title = 'Aguardando o hotspot';

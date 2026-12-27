@@ -349,6 +349,10 @@
   .update-banner.blink:hover, .update-banner.blink:focus-within { animation: none; }
   .nav-item .nav-badge { background: #ffd21f; color: #1b1a12; animation: updBlink 1.3s ease-in-out infinite; }
 
+  .op-links { display: inline-flex; gap: 4px; }
+  .op-links a { display: inline-grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 4px; color: var(--text-dim); }
+  .op-links a:hover, .op-links a:focus-visible { color: var(--text); background: var(--surface-3); }
+
   .wifi-card { display: flex; flex-direction: column; gap: 10px; }
 
   .op-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 0; background: none; cursor: pointer; font: inherit; }

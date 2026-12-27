@@ -4,6 +4,7 @@ import { fmtTime } from '../api';
 import { Lang, tr } from '../i18n';
 import { normalizeCall, useQrzPhotoMap } from '../qrzPhoto';
 import { Flag } from './Flag';
+import { OperatorLinks } from './OperatorLinks';
 
 const DAY_MS = 24 * 3600 * 1000;
 const MAX_OPERATORS = 15;
@@ -51,7 +52,7 @@ export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; 
           <table class="data">
             <thead>
               <tr>
-                <th>Nº</th><th>País</th><th>Indicativo</th><th>Nome</th><th>Cidade</th><th>Status</th>
+                <th>Nº</th><th>País</th><th>Indicativo</th><th>Perfil</th><th>Nome</th><th>Cidade</th><th>Status</th>
                 <th>Origem</th><th>Protocolo</th><th>Módulo</th><th>Horário</th><th>Tempo</th>
               </tr>
             </thead>
@@ -75,6 +76,7 @@ export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; 
                           <span class="dim">({evs.length})</span>
                         </button>
                       </td>
+                      <td><OperatorLinks callsign={ev.callsign} id={ev.dmr_id} /></td>
                       <td>{ev.name || ev.talker_alias || '—'}</td>
                       <td class="dim">{[ev.city, ev.state_region].filter(Boolean).join(', ') || '—'}</td>
                       <td>{status(ev)}</td>
@@ -86,7 +88,7 @@ export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; 
                     </tr>
                     {isOpen && evs.map((e, n) => (
                       <tr key={`${key}-${n}`} class="sub">
-                        <td colSpan={5}>{i + 1}-{n + 1}</td>
+                        <td colSpan={6}>{i + 1}-{n + 1}</td>
                         <td>{status(e)}</td>
                         <td class="mono">{e.gateway || '—'}</td>
                         <td>{modeLabel(e.mode)}</td>
