@@ -542,7 +542,7 @@ var upstreamHostSources = []hostSource{
 	{"DCS_Hosts.txt", "https://www.pistar.uk/downloads/DCS_Hosts.txt", 10},
 	{"XLXHosts.txt", "https://www.pistar.uk/downloads/XLXHosts.txt", 10},
 	{"M17Hosts.txt", "https://hostfiles.refcheck.radio/M17Hosts.txt", 10},
-	{"DMRIds.dat", "https://radioid.net/static/dmrid.dat", 1000},
+	{"RadioID.dat", "https://radioid.net/static/dmrid.dat", 1000},
 }
 
 func refreshHostfiles() (okCount, failCount int) {
@@ -552,6 +552,10 @@ func refreshHostfiles() (okCount, failCount int) {
 	_ = os.MkdirAll(dst, 0o755)
 	client := &http.Client{Timeout: 25 * time.Second}
 	for _, src := range upstreamHostSources {
+		// RadioID serves this file with a one-day cache: do not download it more often.
+		if src.Name == "RadioID.dat" && !radioIDNeedsUpdate() {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 		if err != nil {
@@ -589,6 +593,9 @@ func refreshHostfiles() (okCount, failCount int) {
 			failCount++
 			continue
 		}
+		if src.Name == "RadioID.dat" {
+			body, _ = normalizeRadioIDList(body)
+		}
 		target := filepath.Join(dst, src.Name)
 		tmp := target + ".tmp"
 		if os.WriteFile(tmp, body, 0o644) == nil && os.Rename(tmp, target) == nil {
@@ -605,9 +612,11 @@ func refreshHostfiles() (okCount, failCount int) {
 	_ = writeYSFHostsJSONLocked(nil)
 	syncDStarAudioIntoHosts()
 	if okCount > 0 {
-		invalidateLocalDMRCache()
-		// Reload DMRIds.dat in-memory without dropping active radio sessions
-		_, _ = run(2*time.Second, "killall", "-HUP", "MMDVM-Host")
+		// MMDVM-Host reloads the list by itself every 24h; only the very first usable
+		// list needs a reload, and only while nobody is talking.
+		if changed, usable := buildDisplayIDs(loadConfig()); changed && !usable {
+			go reloadRadioWhenIdle()
+		}
 	}
 	return okCount, failCount
 }
@@ -760,19 +769,13 @@ func startAutoHostSync() {
 		time.Sleep(5 * time.Second)
 	}
 	if internetUp() {
-		ok, _ := refreshHostfiles()
-		if ok > 0 {
-			invalidateLocalDMRCache()
-		}
+		_, _ = refreshHostfiles()
 	}
 	t := time.NewTicker(12 * time.Hour)
 	defer t.Stop()
 	for range t.C {
 		if internetUp() {
-			ok, _ := refreshHostfiles()
-			if ok > 0 {
-				invalidateLocalDMRCache()
-			}
+			_, _ = refreshHostfiles()
 		}
 	}
 }
@@ -860,7 +863,8 @@ func protocolStatusHandler(w http.ResponseWriter, r *http.Request) {
 	conn := connectivityV3()
 	netUp, _ := conn["internet"].(bool)
 	active := hostUp && (gw == "" || gwUp)
-	connected := active && netUp && c.ServerAddress != ""
+	link := linkSnapshot(c, netUp)
+	connected := link["state"] == linkConnected || (link["state"] == linkRunning && active && netUp)
 	state := "idle"
 	msg := "Aguardando configuração de protocolo."
 	if c.Protocol != "" && c.RXHz > 0 {
@@ -869,7 +873,7 @@ func protocolStatusHandler(w http.ResponseWriter, r *http.Request) {
 			msg = fmt.Sprintf("%s ativo em %s.", c.Protocol, nonEmpty(c.ServerName, c.ServerAddress))
 		} else if active {
 			state = "active"
-			msg = "MMDVM-Host e gateway ativos; aguardando conectividade de rede."
+			msg = "Rádio ligado; aguardando o servidor responder."
 		} else if hostUp || gwUp {
 			state = "starting"
 			msg = "Serviços de rádio inicializando..."
@@ -892,6 +896,7 @@ func protocolStatusHandler(w http.ResponseWriter, r *http.Request) {
 		"gateway_active": gwUp,
 		"active":         active,
 		"connected":      connected,
+		"link":           link,
 		"state":          state,
 		"message":        msg,
 	})

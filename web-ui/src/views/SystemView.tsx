@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, postJSON, startOp } from '../api';
+import { api, fmtDateTime, postJSON, startOp } from '../api';
 
 const TIMEZONES = [
   'America/Sao_Paulo', 'America/Manaus', 'America/Fortaleza', 'America/Belem',
@@ -39,43 +39,28 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
   const upSec = Number(sys.uptime_sec || 0);
   const upStr = `${Math.floor(upSec / 3600)}h ${Math.floor((upSec % 3600) / 60)}m ${upSec % 60}s`;
 
-  const services = [
-    ['MMDVM-Host', dash?.radio_active],
-    ['DMRGateway', dash?.dmrgateway_active],
-    ['YSF / DGId', dash?.ysfgateway_active],
-    ['DStarGateway', dash?.dstargateway_active],
-    ['P25 / NXDN', dash?.p25gateway_active || dash?.nxdngateway_active],
-    ['MQTT Broker', dash?.mqtt_active],
-    ['mDNS (.local)', dash?.mdns_active],
-    ['Display Core', dash?.display_core_active],
-  ];
-
   return (
     <>
       <div class="grid-3">
         <section class="panel">
           <div class="panel-head">
-            <h2>Operacional Rádio</h2>
+            <h2>Rádio</h2>
             <span class={`chip ${sys.operational ? 'live-rx' : 'live-stby'}`}>{sys.operational ? 'Ligado' : 'Parado'}</span>
           </div>
-          <p class="dim" style="margin:0 0 10px;font-size:12px">
-            Para MMDVM-Host e gateways sem derrubar o painel web ou a rede.
-          </p>
           <div class="btn-row">
-            <button type="button" class="btn good" disabled={!!sys.operational} onClick={() => runAction('operational-on', 'Ligando rádio', 'Iniciando MMDVM-Host e gateways...')}>Ligar</button>
-            <button type="button" class="btn danger" disabled={!sys.operational} onClick={() => runAction('operational-off', 'Parando rádio', 'Desligando MMDVM-Host e gateways...', null, 'Desligar MMDVM-Host e gateways?')}>Desligar</button>
+            <button type="button" class="btn good" disabled={!!sys.operational} onClick={() => runAction('operational-on', 'Ligando rádio', 'Ligando o rádio...')}>Ligar</button>
+            <button type="button" class="btn danger" disabled={!sys.operational} onClick={() => runAction('operational-off', 'Parando rádio', 'Desligando o rádio...', null, 'Desligar o rádio? O painel continua funcionando.')}>Desligar</button>
           </div>
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>Hardware & Kernel</h2></div>
+          <div class="panel-head"><h2>Equipamento</h2></div>
           <div class="kv-list">
             <div class="kv"><span>Versão</span><b class="mono">{sys.version || dash?.version || '—'}</b></div>
             <div class="kv"><span>Placa</span><b>{dash?.hardware?.model || 'Raspberry Pi'}</b></div>
-            <div class="kv"><span>Kernel / Arch</span><b class="mono">{tel.kernel || '—'} ({tel.arch || '—'})</b></div>
-            <div class="kv"><span>CPU / Temp</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</b></div>
+            <div class="kv"><span>Processador / Temperatura</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</b></div>
             <div class="kv">
-              <span>RAM / Uptime</span>
+              <span>Memória / Ligado há</span>
               <b class="mono">
                 {tel.memory_percent != null
                   ? `${Number(tel.memory_percent).toFixed(1)}%`
@@ -86,7 +71,7 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>Fuso Horário & Energia</h2></div>
+          <div class="panel-head"><h2>Fuso horário e energia</h2></div>
           <div class="field" style="margin-bottom:10px">
             <label>Fuso horário</label>
             <div class="inline-input">
@@ -105,9 +90,9 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
 
       <div class="grid-2">
         <section class="panel">
-          <div class="panel-head"><h2>Desligar Hotspot pelo Rádio (RF)</h2></div>
+          <div class="panel-head"><h2>Desligar o hotspot pelo rádio</h2></div>
           <p class="dim" style="margin:0 0 8px;font-size:12px">
-            Aceito <b>apenas via RF</b> do indicativo/DMR ID do proprietário ({dash?.config?.callsign || '—'}):
+            Só funciona com o rádio do dono ({dash?.config?.callsign || '—'}):
           </p>
           <div class="kv-list">
             <div class="kv"><span>D-Star (URCALL)</span><b class="mono">POWEROFF · SHUTDOWN · {(dash?.config?.callsign || 'PU2PNY')} P</b></div>
@@ -118,33 +103,15 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>Áudio MMDVM & Sincronização Automática</h2></div>
+          <div class="panel-head"><h2>Avisos de voz e listas</h2></div>
           <div class="kv-list">
-            <div class="kv"><span>Anúncios de voz MMDVM</span><b class="mono">Ativo (DMR · D-Star · P25 · NXDN · M17)</b></div>
-            <div class="kv"><span>Áudio de Hora Cheia</span><b class="mono">Ativo (a cada hora em :00 + CW ID)</b></div>
-            <div class="kv"><span>Listas de refletores & contatos</span><b class="mono">Automático no boot e a cada 12h</b></div>
-            <div class="kv"><span>Última sincronização</span><b class="mono">{dash?.hosts_last_sync || 'Aguardando primeira sincronização'}</b></div>
+            <div class="kv"><span>Avisos de conexão</span><b class="mono">DMR, D-Star, P25, NXDN e M17</b></div>
+            <div class="kv"><span>Hora certa</span><b class="mono">A cada hora</b></div>
+            <div class="kv"><span>Listas de servidores</span><b class="mono">Atualização automática</b></div>
+            <div class="kv"><span>Última atualização</span><b class="mono">{dash?.hosts_last_sync ? fmtDateTime(dash.hosts_last_sync) : 'Ainda não atualizada'}</b></div>
           </div>
         </section>
       </div>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Serviços do Sistema</h2>
-          <span class="dim" style="font-size:11.5px">Atualizações e Terminal ficam disponíveis no menu <b>Expert</b>.</span>
-        </div>
-        <div class="grid-4">
-          {services.map(([name, active]) => (
-            <div key={String(name)} class="stat-box" style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-weight:700;font-size:12px">{name}</span>
-              <span class={`chip mono ${active ? 'live-rx' : 'live-stby'}`}>
-                <span class={`led ${active ? 'g' : 'm'}`} />
-                {active ? 'ON' : 'OFF'}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
     </>
   );
 }

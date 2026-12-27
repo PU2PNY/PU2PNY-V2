@@ -53,6 +53,9 @@ func loadWifiProfiles() WifiProfilesStore {
 	return st
 }
 
+// wifiConfigured tells a hotspot still in first setup from one that should be online.
+func wifiConfigured() bool { return loadWifiProfiles().Primary != nil }
+
 func saveWifiProfiles(st WifiProfilesStore) error {
 	if st.Country == "" {
 		st.Country = "BR"

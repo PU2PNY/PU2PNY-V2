@@ -88,7 +88,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                 <th>Indicativo</th>
                 <th>Sufixo</th>
                 <th>Nome</th>
-                <th>Gateway / Repetidora</th>
+                <th>Origem</th>
                 <th>Cidade</th>
                 <th>Protocolo</th>
                 <th>Módulo</th>
@@ -111,7 +111,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                     <td>{ev.country_code ? <Flag code={ev.country_code} size={22} /> : '—'}</td>
                     <td>
                       <span class={`st-pill ${isLiveNow ? 'tx' : ev.direction === 'RF' ? 'rf' : 'net'}`}>
-                        {isLiveNow ? '● TX' : ev.direction === 'RF' ? 'Online · RF' : 'Online'}
+                        {isLiveNow ? 'No ar' : ev.direction === 'RF' ? 'Meu rádio' : 'Rede'}
                       </span>
                     </td>
                     <td>
@@ -123,14 +123,13 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                           onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
                         />
                       )}
-                      <b class="mono" style="text-decoration:underline;text-underline-offset:3px">{ev.callsign}</b>
+                      <b class="mono">{ev.callsign}</b>
                       {ev.dmr_id ? <span class="mono dim" style="font-size:10.5px;margin-left:5px">{ev.dmr_id}</span> : null}
                     </td>
-                    <td class="mono dim">{ev.suffix || modeKey || '—'}</td>
+                    <td class="mono dim">{ev.suffix && ev.suffix !== modeKey ? ev.suffix : '—'}</td>
                     <td style="white-space:normal;max-inline-size:210px">{ev.name || ev.talker_alias || '—'}</td>
                     <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Gateway / Repetidora diferente do indicativo que transmitiu' : ''}>
                       {ev.gateway || (dash?.config?.callsign ? `${dash.config.callsign} ${dash.config.dstar_local_module || 'B'}` : '—')}
-                      {gwDiff && <span class="chip warn-chip" style="margin-left:6px;padding:1px 6px;font-size:9.5px">RPT/GW</span>}
                     </td>
                     <td class="dim">{cityStr || '—'}</td>
                     <td><span class="proto-pill">{FLABELS[modeKey] || ev.mode || '—'}</span></td>

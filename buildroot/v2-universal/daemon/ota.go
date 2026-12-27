@@ -91,6 +91,9 @@ func stampedReport() string {
 	for _, lf := range []string{
 		"/var/log/mmdvmhost.log",
 		"/var/log/dmrgateway.log",
+		"/var/log/ysfgateway.log",
+		"/var/log/dgidgateway.log",
+		"/var/log/dstargateway.log",
 		"/var/log/mmdvm-display.log",
 		"/var/log/nextiondriver.log",
 		"/var/log/pu2pnyd.log",

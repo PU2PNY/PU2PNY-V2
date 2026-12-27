@@ -19,6 +19,7 @@ var (
 	hwCache          map[string]any
 	hwCacheAt        time.Time
 	modemFWCacheFile = "/run/pu2pny/modem-fw.txt"
+	netProbeAddrs    = envOr("PU2PNY_NET_PROBE", "1.1.1.1:53,8.8.8.8:53")
 )
 
 func classifyModemFirmware(raw string) (cleanModel string, variant string, duplexCapable bool, boardLabel string) {
@@ -82,12 +83,41 @@ func detectedModemVariant() (variant string, duplexCapable bool, boardLabel stri
 	return "auto", true, "MMDVM"
 }
 
+var (
+	procMu    sync.Mutex
+	procNames map[string]bool
+	procAt    time.Time
+)
+
+// procAlive reads /proc once per second instead of forking pidof for each name: the
+// panel asks for ~20 processes per refresh, too much forking for a Pi Zero.
 func procAlive(name string) bool {
-	_, err := run(2*time.Second, "pidof", name)
-	return err == nil
+	procMu.Lock()
+	defer procMu.Unlock()
+	if procNames == nil || time.Since(procAt) > time.Second {
+		names := map[string]bool{}
+		ents, _ := os.ReadDir("/proc")
+		for _, e := range ents {
+			if n := e.Name(); n[0] < '0' || n[0] > '9' {
+				continue
+			}
+			argv0, _, _ := strings.Cut(readFile("/proc/"+e.Name()+"/cmdline"), "\x00")
+			if argv0 == "" {
+				continue // kernel thread or zombie
+			}
+			names[argv0[strings.LastIndexByte(argv0, '/')+1:]] = true
+			names[readTrim("/proc/"+e.Name()+"/comm")] = true
+		}
+		procNames, procAt = names, time.Now()
+	}
+	return procNames[name]
 }
 
 func restartRadio() {
+	radioBusy.Add(1)
+	defer radioBusy.Add(-1)
+	resetGatewayLinks()
+	endActiveCall("restart")
 	_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
 }
 
@@ -265,11 +295,29 @@ func defaultIface() string {
 	return ""
 }
 
+var (
+	netUpMu sync.Mutex
+	netUpAt time.Time
+	netUpV  bool
+)
+
+// internetUp remembers the answer for a few seconds: while offline each probe can take
+// 4 s, and the panel, the supervisors and the sync all ask.
 func internetUp() bool {
+	netUpMu.Lock()
+	defer netUpMu.Unlock()
+	if time.Since(netUpAt) > 5*time.Second {
+		netUpV = probeInternet()
+		netUpAt = time.Now()
+	}
+	return netUpV
+}
+
+func probeInternet() bool {
 	if defaultIface() == "" {
 		return false
 	}
-	for _, addr := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
+	for _, addr := range strings.Split(netProbeAddrs, ",") {
 		if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
 			conn.Close()
 			return true

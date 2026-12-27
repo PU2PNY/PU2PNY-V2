@@ -642,6 +642,8 @@ Port=7642
 
 func writeAllRadioConfigs(c Config) error {
 	ensureHostsSeeded()
+	migrateLegacyIDList()
+	_, _ = buildDisplayIDs(c)
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
 	}
@@ -1070,6 +1072,9 @@ func writeYSFGatewayINI(c Config) error {
 	if strings.Contains(strings.ToUpper(startup), "XLX") {
 		wiresxPass = 1
 	}
+	// YSFGateway quits when FCS is enabled and DNS does not answer (always the case right
+	// after power-on), so FCS is only enabled when an FCS room is the chosen server.
+	fcsOn := boolInt(strings.HasPrefix(startup, "FCS"))
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 Suffix=%s
@@ -1130,7 +1135,7 @@ YSF2P25Address=127.0.0.1
 YSF2P25Port=42015
 
 [FCS Network]
-Enable=1
+Enable=%d
 Rooms=%s
 Port=42001
 
@@ -1142,7 +1147,7 @@ Port=2947
 [Remote Commands]
 Enable=0
 `, c.Callsign, suffix, c.DMRID, wiresxPass, c.RXHz, c.TXHz, c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		startup, hostsJSON, fcsFile)
+		startup, hostsJSON, fcsOn, fcsFile)
 	return os.WriteFile(filepath.Join(mmdvmDir, "YSFGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -1689,7 +1694,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		go restartRadio()
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "Protocolo " + proto + " ativado com MMDVM-Host + gateway."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Protocolo " + proto + " ativado."})
 		return
 	}
 
@@ -1892,7 +1897,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			"ok":      true,
 			"changed": true,
 			"active":  true,
-			"message": "Perfil " + proto + " salvo e ativado! MMDVM-Host + gateway reiniciando.",
+			"message": "Perfil " + proto + " salvo e ativado.",
 		})
 		return
 	}
@@ -1900,7 +1905,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		"ok":      true,
 		"changed": false,
 		"active":  false,
-		"message": "Perfil " + proto + " salvo sem reiniciar o protocolo ativo.",
+		"message": "Perfil " + proto + " salvo.",
 	})
 }
 

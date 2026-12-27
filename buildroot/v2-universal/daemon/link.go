@@ -1,0 +1,269 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Real link state of the hotspot with its server, taken from what each gateway reports:
+//   - DMRGateway/YSFGateway/P25Gateway/NXDNGateway publish {"link":{...}} on MQTT;
+//   - dstargateway only writes it to its log.
+// Gateways that report nothing (M17, DG-ID, DAPNET, FM) are shown as "running", never
+// as "connected".
+
+const (
+	linkConnected    = "connected"
+	linkConnecting   = "connecting"
+	linkDisconnected = "disconnected"
+	linkRunning      = "running"
+)
+
+type gatewayLink struct {
+	State  string
+	Module string
+	Reason string
+	Failed bool // the server stopped answering (not a disconnect asked by the operator)
+	Since  time.Time
+}
+
+var (
+	gwLinkMu    sync.Mutex
+	gwLinks     = map[string]map[string]gatewayLink{} // gateway -> network/reflector -> state
+	lastRFMu    sync.Mutex
+	lastRFDest  = map[string]string{} // mode -> last TG / DG-ID keyed on the operator's radio
+	dstarLogP   = "/var/log/dstargateway.log"
+	radioBusy   atomic.Int32
+	dstarLinkRx = regexp.MustCompile(`(?:link to|Unlinking from .*?reflector(?: or dongle)?|Removing(?: outgoing)? \S+ link [^,]+,) ?([A-Z0-9]{3,7} *[A-Z]?)`)
+)
+
+func resetGatewayLinks() {
+	gwLinkMu.Lock()
+	gwLinks = map[string]map[string]gatewayLink{}
+	gwLinkMu.Unlock()
+}
+
+func recordGatewayMQTT(topic string, payload []byte) {
+	var m struct {
+		Link map[string]any `json:"link"`
+	}
+	if json.Unmarshal(payload, &m) != nil || m.Link == nil {
+		return
+	}
+	gw := strings.SplitN(topic, "/", 2)[0]
+	reason := strings.ToLower(strField(m.Link, "reason"))
+	name := strings.ToUpper(strings.TrimSpace(strField(m.Link, "network", "reflector", "tg", "id")))
+	l := gatewayLink{Module: strings.ToUpper(strField(m.Link, "module")), Reason: reason, Since: time.Now()}
+	switch strings.ToLower(strField(m.Link, "action")) {
+	case "linking":
+		// DMRGateway only says "linking" once the master accepted the login. The others
+		// say it when they ask, and repeat it with reason=established on the answer.
+		if gw == "dmr-gateway" || reason == "established" {
+			l.State = linkConnected
+		} else {
+			l.State = linkConnecting
+		}
+	case "relinking":
+		l.State = linkConnecting
+	case "unlinked", "failed":
+		l.State = linkDisconnected
+		l.Failed = strings.EqualFold(strField(m.Link, "action"), "failed")
+	default:
+		return
+	}
+	gwLinkMu.Lock()
+	defer gwLinkMu.Unlock()
+	if gw != "dmr-gateway" || gwLinks[gw] == nil {
+		// One reflector at a time, except on DMRGateway (several networks at once).
+		gwLinks[gw] = map[string]gatewayLink{}
+	}
+	gwLinks[gw][name] = l
+}
+
+func gatewayTopic(proto, kind string) string {
+	switch strings.ToUpper(proto) {
+	case "DMR":
+		return "dmr-gateway"
+	case "YSF":
+		if strings.EqualFold(kind, "DG-ID") {
+			return ""
+		}
+		return "ysf-gateway"
+	case "P25":
+		return "p25-gateway"
+	case "NXDN":
+		return "nxdn-gateway"
+	}
+	return ""
+}
+
+func dstarLinkFromLog(text string) (gatewayLink, string) {
+	st, name := gatewayLink{State: linkConnecting}, ""
+	for _, line := range strings.Split(text, "\n") {
+		m := dstarLinkRx.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		switch {
+		case strings.Contains(line, "established"):
+			st.State = linkConnected
+		case strings.Contains(line, "has failed"), strings.Contains(line, "Unlinking"), strings.Contains(line, "Removing"):
+			st.State = linkDisconnected
+		default:
+			continue
+		}
+		f := strings.Fields(m[1])
+		name, st.Module = f[0], ""
+		if len(f) > 1 {
+			st.Module = f[1]
+		} else if len(f[0]) == 7 {
+			name, st.Module = f[0][:6], f[0][6:]
+		}
+	}
+	return st, name
+}
+
+func tailBytes(path string, max int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > max {
+		_, _ = f.Seek(-max, io.SeekEnd)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, max))
+	return string(b)
+}
+
+func gatewayLinkFor(c Config) (gatewayLink, string) {
+	if strings.EqualFold(c.Protocol, "DSTAR") {
+		return dstarLinkFromLog(tailBytes(dstarLogP, 64*1024))
+	}
+	gw := gatewayTopic(c.Protocol, c.NetworkKind)
+	if gw == "" {
+		return gatewayLink{State: linkRunning}, ""
+	}
+	gwLinkMu.Lock()
+	defer gwLinkMu.Unlock()
+	best, bestName := gatewayLink{State: linkConnecting}, ""
+	found := false
+	for name, l := range gwLinks[gw] {
+		if strings.EqualFold(name, strings.TrimSpace(c.ServerName)) {
+			return l, name
+		}
+		if !found || l.State == linkConnected {
+			best, bestName, found = l, name, true
+		}
+	}
+	return best, bestName
+}
+
+// gatewayLinkState keeps the older two-value contract used by the live parser.
+func gatewayLinkState() (bool, string) {
+	l, name := gatewayLinkFor(loadConfig())
+	return l.State == linkConnected, name
+}
+
+func noteRFDestination(mode, dest string) {
+	mode = strings.ToUpper(strings.ReplaceAll(mode, "-", ""))
+	if dest = strings.TrimSpace(dest); mode == "" || dest == "" {
+		return
+	}
+	lastRFMu.Lock()
+	lastRFDest[mode] = dest
+	lastRFMu.Unlock()
+}
+
+// linkSnapshot is what the panel shows as "server connected / disconnected".
+func linkSnapshot(c Config, online bool) map[string]any {
+	proto := strings.ToUpper(c.Protocol)
+	out := map[string]any{"protocol": proto, "server": c.ServerName, "state": linkDisconnected, "reason": ""}
+	if proto == "" || c.RXHz == 0 {
+		out["reason"] = "not_configured"
+		return out
+	}
+	lastRFMu.Lock()
+	dest := lastRFDest[proto]
+	lastRFMu.Unlock()
+	l, name := gatewayLinkFor(c)
+	if name != "" {
+		out["server"] = name
+	}
+	isXLX := strings.EqualFold(c.NetworkKind, "XLX") || strings.HasPrefix(strings.ToUpper(c.ServerName), "XLX")
+	switch {
+	case proto == "DSTAR", proto == "M17", proto == "DMR" && isXLX:
+		out["dest_kind"], out["dest"] = "module", nonEmpty(l.Module, c.Module)
+	case proto == "YSF":
+		if dest == "" && strings.EqualFold(c.NetworkKind, "DG-ID") {
+			dest = dgidLabel(c.DGID)
+		}
+		out["dest_kind"], out["dest"] = "dgid", dest
+	case proto == "DMR", proto == "P25", proto == "NXDN":
+		if dest == "" && proto == "DMR" {
+			dest = nonEmpty(c.DMRSlot2TGs, c.DMRSlot1TGs)
+		}
+		out["dest_kind"], out["dest"] = "tg", dest
+	}
+	gwProc := gatewayProcessForProtocol(proto, c.NetworkKind)
+	switch {
+	case radioBusy.Load() > 0:
+		out["state"], out["reason"] = linkConnecting, "restarting"
+	case !procAlive("MMDVM-Host"):
+		out["reason"] = "radio_off"
+	case !online:
+		out["reason"] = "no_internet"
+	case gwProc != "" && !procAlive(gwProc):
+		out["reason"] = "gateway_off"
+	default:
+		out["state"], out["reason"] = l.State, l.Reason
+	}
+	return out
+}
+
+func dgidLabel(n int) string {
+	s := "00"
+	if n > 0 {
+		s = string(rune('0'+n/10%10)) + string(rune('0'+n%10))
+	}
+	return s
+}
+
+// superviseGateways starts again a gateway that ended by itself. YSFGateway, for one,
+// exits when DNS is not ready yet, which is the normal case right after power-on.
+func superviseGateways() {
+	fails := 0
+	next := time.Time{}
+	for {
+		time.Sleep(10 * time.Second)
+		c := loadConfig()
+		gw := gatewayProcessForProtocol(c.Protocol, c.NetworkKind)
+		if gw == "" || radioBusy.Load() > 0 || !procAlive("MMDVM-Host") || time.Now().Before(next) {
+			continue
+		}
+		alive := procAlive(gw)
+		// After losing the server YSFGateway waits 10 minutes before trying again.
+		l, _ := gatewayLinkFor(c)
+		stuck := alive && gw == "YSFGateway" && l.Failed && time.Since(l.Since) > 20*time.Second
+		if alive && !stuck {
+			fails = 0
+			continue
+		}
+		if !internetUp() {
+			continue
+		}
+		if stuck {
+			_, _ = run(5*time.Second, "killall", gw)
+			resetGatewayLinks()
+			time.Sleep(2 * time.Second)
+		}
+		_, _ = run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "gateways")
+		fails = minInt(fails+1, 6)
+		next = time.Now().Add(time.Duration(fails) * 20 * time.Second)
+	}
+}

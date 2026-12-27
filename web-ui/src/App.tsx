@@ -10,6 +10,7 @@ import { HistoryView } from './views/HistoryView';
 import { DisplayView } from './views/DisplayView';
 import { SystemView } from './views/SystemView';
 import { ExpertView } from './views/ExpertView';
+import { ConnectionDialog } from './components/ConnectionDialog';
 
 type RouteId = 'live' | 'internet' | 'protocols' | 'direct' | 'aprs' | 'history' | 'display' | 'system' | 'expert';
 
@@ -106,6 +107,7 @@ export function App() {
   });
   const [dash, setDash] = useState<any>({});
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
+  const [dashFails, setDashFails] = useState(0);
   const [clock, setClock] = useState('--:--:--');
   const [updBanner, setUpdBanner] = useState<{ version: string; notes: string; url: string; sha256: string } | null>(null);
   const [updDismissed, setUpdDismissed] = useState(false);
@@ -145,7 +147,8 @@ export function App() {
         }
       }
       setDash(d);
-    }).catch(() => {});
+      setDashFails(0);
+    }).catch(() => setDashFails((n) => n + 1));
   };
 
   const checkUpdatesSilently = () => {
@@ -185,6 +188,12 @@ export function App() {
         try {
           const d = JSON.parse(e.data);
           setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] });
+        } catch {}
+      });
+      es.addEventListener('meter', (e: any) => {
+        try {
+          const m = JSON.parse(e.data);
+          setLive((l) => (l.active ? { ...l, active: { ...l.active, ...m } } : l));
         } catch {}
       });
     } catch {}
@@ -259,7 +268,6 @@ export function App() {
   }
 
   const cfg = dash?.config || {};
-  const tel = dash?.telemetry || {};
   const conn = dash?.connectivity || {};
   const active = live?.active;
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
@@ -274,7 +282,7 @@ export function App() {
             <img src="/favicon.png" alt="PU2PNY" />
             <div>
               <b>PU2PNY-V2</b>
-              <small>{dash?.version || 'universal'}</small>
+              <small>{cfg.callsign || ''}</small>
             </div>
           </div>
           <div class="brand-slogan">{tr(lang, 'slogan')}</div>
@@ -303,7 +311,7 @@ export function App() {
           </button>
         </nav>
         <div class="nav-foot">
-          <div>{cfg.callsign || 'PU2PNY'} · {tel.arch || 'arm'}</div>
+          <div>{cfg.callsign || ''}</div>
           <div>{(conn.ipv4 || [])[0] || '10.43.0.1'}</div>
         </div>
       </aside>
@@ -313,20 +321,14 @@ export function App() {
         <div class="telem-strip">
           <span class={`chip mono ${active ? (active.direction === 'RF' ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
             <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : 'm'}`} />
-            {active ? `${active.direction === 'RF' ? 'RF' : 'REDE'} · ${active.callsign}` : tr(lang, 'standby')}
+            {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${active.callsign}` : tr(lang, 'standby')}
           </span>
           <span class="chip mono">
             {cfg.callsign || '—'} · {cfg.protocol || '—'} {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : ''}
           </span>
           <span class="chip mono">
             <span class={`led ${conn.internet ? 'g' : 'r'}`} />
-            {conn.wifi_ssid ? `${conn.wifi_ssid} ${conn.wifi_signal ?? ''}%` : conn.ethernet ? 'ETH' : 'AP'}
-          </span>
-          <span class="chip mono">
-            CPU {tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature}°C` : '—'} · RAM{' '}
-            {tel.memory_percent != null
-              ? `${Number(tel.memory_percent).toFixed(1)}%`
-              : (tel.memory_total_mb ? `${((tel.memory_used_mb / tel.memory_total_mb) * 100).toFixed(1)}%` : '—')}
+            {conn.wifi_ssid ? `${conn.wifi_ssid} ${conn.wifi_signal ?? ''}%` : conn.ethernet ? 'Cabo' : 'Configuração'}
           </span>
         </div>
         <div class="topbar-tools">
@@ -376,6 +378,7 @@ export function App() {
         </div>
       </main>
 
+      <ConnectionDialog dash={dash} fails={dashFails} refresh={refreshDash} />
       <OperationDialog lang={lang} />
     </div>
   );

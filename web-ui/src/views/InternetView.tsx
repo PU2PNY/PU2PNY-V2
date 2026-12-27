@@ -118,10 +118,10 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
           </div>
           <div class="kv-list">
             <div class="kv"><span>Interface</span><b class="mono">{conn.default_interface || '—'}</b></div>
-            <div class="kv"><span>SSID</span><b class="mono">{conn.wifi_ssid || '—'}</b></div>
+            <div class="kv"><span>Rede Wi-Fi</span><b class="mono">{conn.wifi_ssid || '—'}</b></div>
             <div class="kv"><span>Sinal</span><b class="mono">{conn.wifi_signal != null ? `${conn.wifi_signal}% (${conn.wifi_rssi_dbm} dBm)` : '—'}</b></div>
-            <div class="kv"><span>IPv4</span><b class="mono">{(conn.ipv4 || []).join(', ') || '—'}</b></div>
-            <div class="kv"><span>mDNS</span><b class="mono">http://pu2pny.local</b></div>
+            <div class="kv"><span>IP</span><b class="mono">{(conn.ipv4 || []).join(', ') || '—'}</b></div>
+            <div class="kv"><span>Endereço do painel</span><b class="mono">http://pu2pny.local</b></div>
           </div>
         </section>
 
@@ -140,14 +140,14 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
         <section class="panel">
           <div class="panel-head">
-            <h2>Caminho da Internet</h2>
+            <h2>Qualidade da internet</h2>
             <span class={`mono ${healthCls}`} style="font-weight:800">{diag.quality_label || '—'}</span>
           </div>
           <div class="kv-list">
-            <div class="kv"><span>Latência</span><b class="mono">{m.latency_ms != null ? `${m.latency_ms} ms` : '—'}</b></div>
+            <div class="kv"><span>Resposta</span><b class="mono">{m.latency_ms != null ? `${m.latency_ms} ms` : '—'}</b></div>
             <div class="kv"><span>Perda</span><b class="mono">{m.loss_pct != null ? `${m.loss_pct}%` : '—'}</b></div>
-            <div class="kv"><span>Jitter</span><b class="mono">{m.jitter_ms != null ? `${m.jitter_ms} ms` : '—'}</b></div>
-            <div class="kv"><span>Gateway</span><b class="mono">{diag.gateway || '—'}</b></div>
+            <div class="kv"><span>Variação</span><b class="mono">{m.jitter_ms != null ? `${m.jitter_ms} ms` : '—'}</b></div>
+            <div class="kv"><span>Roteador</span><b class="mono">{diag.gateway || '—'}</b></div>
             <div class="kv"><span>DNS</span><b class="mono">{(diag.dns_servers || []).join(' · ') || '—'}</b></div>
           </div>
         </section>
@@ -155,7 +155,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
       <section class="panel">
         <div class="panel-head">
-          <h2>Redes Wi-Fi salvas (Principal + Failover Backup)</h2>
+          <h2>Redes Wi-Fi salvas (principal e reserva)</h2>
           <div class="btn-row">
             <button type="button" class="btn sm" disabled={scanning} onClick={scanWifi}>{scanning ? 'Buscando...' : '↻ Buscar redes'}</button>
             <button type="button" class="btn sm primary" onClick={() => { setFormMode('backup'); if (!scanRows.length) scanWifi(); }}>+ Backup Wi-Fi</button>
@@ -173,7 +173,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
           <div class="stat-box" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
             <div>
-              <small>Backup (failover automático)</small>
+              <small>Reserva (entra sozinha se a principal cair)</small>
               <strong style="font-size:14px">{profiles.secondary?.ssid || 'Não configurada'}</strong>
             </div>
             <div class="btn-row">

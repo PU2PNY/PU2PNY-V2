@@ -65,7 +65,7 @@ func defaultDisplayConfig() DisplayConfig {
 		MMDVMInfo:      true,
 		ShowCPUInfo:    true,
 		OLEDType:       3,
-		Scroll:         true,
+		Scroll:         false,
 		LogoSaver:      true,
 		HD44780Rows:    2,
 		HD44780Cols:    16,
@@ -78,6 +78,8 @@ func defaultDisplayConfig() DisplayConfig {
 func normalizeDisplayConfig(d *DisplayConfig) {
 	// Always use standard MMDVM renderer (pu2pny-modern-v2 removed per operator decision)
 	d.Renderer = "mmdvmhost-native"
+	// The OLED must stay still: hardware scroll is off for new and already saved configs.
+	d.Scroll = false
 	t := strings.ToLower(strings.TrimSpace(d.Type))
 	st := strings.ToLower(strings.TrimSpace(d.ScreenType))
 	if t == "" && st != "" {
@@ -589,7 +591,7 @@ func displayOverrideHandler(w http.ResponseWriter, r *http.Request) {
 		"ok":      true,
 		"config":  in,
 		"runtime": displayRuntimeMap(in),
-		"message": "Display configurado no padrão MMDVM sem disputa de porta serial.",
+		"message": "Display configurado.",
 	})
 }
 

@@ -37,6 +37,7 @@ type LiveEvent struct {
 	Country     string  `json:"country,omitempty"`
 	CountryCode string  `json:"country_code,omitempty"`
 	PhotoURL    string  `json:"photo_url,omitempty"`
+	PhotoState  string  `json:"photo_state,omitempty"` // loading, ok or none
 	Target      string  `json:"target"`
 	Slot        int     `json:"slot,omitempty"`
 	TalkerAlias string  `json:"talker_alias,omitempty"`
@@ -48,18 +49,24 @@ type LiveEvent struct {
 }
 
 var (
-	liveMu      sync.Mutex
-	liveActive  *LiveEvent
-	liveHistory []LiveEvent
-	liveMaxHist = 200
-	sseMu       sync.Mutex
-	sseClients  = map[chan []byte]struct{}{}
+	liveMu         sync.Mutex
+	liveActive     *LiveEvent
+	liveHistory    []LiveEvent
+	liveMaxHist    = 200
+	liveSince      time.Time // when the active call started
+	liveLastSignal time.Time // last frame that proved the call is still going
+	sseMu          sync.Mutex
+	sseClients     = map[*sseClient]struct{}{}
+	meterMu        sync.Mutex
+	meterLast      time.Time
 
 	mqttWriteMu sync.Mutex
 	mqttActive  net.Conn
 )
 
-func enrichLiveEvent(ev *LiveEvent) {
+// enrichLiveEvent adds what is known about the station. fetch=true also starts the
+// background lookup when something is missing.
+func enrichLiveEvent(ev *LiveEvent, fetch bool) {
 	if ev == nil {
 		return
 	}
@@ -70,37 +77,133 @@ func enrichLiveEvent(ev *LiveEvent) {
 	if key == "" {
 		return
 	}
-	if prof := getCachedOperator(key); prof != nil {
-		if prof.Callsign != "" && (ev.Callsign == "" || opIDRx.MatchString(ev.Callsign)) {
-			ev.Callsign = prof.Callsign
-		}
-		if prof.Name != "" {
-			ev.Name = prof.Name
-		}
-		if prof.ID != "" && ev.DMRID == "" {
-			ev.DMRID = prof.ID
-		}
-		ev.City = prof.City
-		ev.StateRegion = prof.State
-		ev.Country = prof.Country
-		ev.CountryCode = prof.CountryCode
-		ev.PhotoURL = prof.PhotoURL
+	get := peekOperator
+	if fetch {
+		get = getCachedOperator
+	}
+	prof := get(key)
+	if prof == nil {
+		return
+	}
+	if prof.Callsign != "" && (ev.Callsign == "" || opIDRx.MatchString(ev.Callsign)) {
+		ev.Callsign = prof.Callsign
+	}
+	if prof.Name != "" {
+		ev.Name = prof.Name
+	}
+	if prof.ID != "" && ev.DMRID == "" {
+		ev.DMRID = prof.ID
+	}
+	ev.City = prof.City
+	ev.StateRegion = prof.State
+	ev.Country = prof.Country
+	ev.CountryCode = prof.CountryCode
+	ev.PhotoURL = prof.PhotoURL
+	ev.PhotoState = prof.PhotoState
+}
+
+// Each browser has one slot per kind of message, always holding the newest one: a slow
+// client may skip intermediate states but always ends on the current one.
+type sseClient struct{ live, meter chan []byte }
+
+func pushLatest(ch chan []byte, b []byte) {
+	select {
+	case <-ch:
+	default:
+	}
+	select {
+	case ch <- b:
+	default:
 	}
 }
 
 func broadcastLiveSSE() {
+	sseMu.Lock()
+	defer sseMu.Unlock()
+	if len(sseClients) == 0 {
+		return
+	}
 	b, err := json.Marshal(liveSnapshot())
 	if err != nil {
 		return
 	}
+	for c := range sseClients {
+		pushLatest(c.live, b)
+	}
+}
+
+// broadcastMeter sends only signal and BER, at most twice a second.
+// A value of zero for rssi, or a negative ber, means "no reading" and is left out.
+func broadcastMeter(ber float64, rssi int) {
+	meterMu.Lock()
+	skip := time.Since(meterLast) < 500*time.Millisecond
+	if !skip {
+		meterLast = time.Now()
+	}
+	meterMu.Unlock()
+	if skip {
+		return
+	}
+	vals := map[string]any{}
+	if ber >= 0 {
+		vals["ber"] = ber
+	}
+	if rssi != 0 {
+		vals["rssi"] = rssi
+	}
+	b, _ := json.Marshal(vals)
 	sseMu.Lock()
-	for ch := range sseClients {
-		select {
-		case ch <- b:
-		default:
+	defer sseMu.Unlock()
+	for c := range sseClients {
+		pushLatest(c.meter, b)
+	}
+}
+
+// endActiveCall closes a call whose "end" never arrived (radio restarted, host stopped,
+// mode changed), so the panel goes back to waiting.
+func endActiveCall(why string) {
+	liveMu.Lock()
+	if liveActive == nil {
+		liveMu.Unlock()
+		return
+	}
+	ev := *liveActive
+	liveActive = nil
+	ev.State = "ended"
+	if ev.Duration == 0 {
+		ev.Duration = roundTo(liveLastSignal.Sub(liveSince).Seconds(), 1)
+	}
+	pushHistoryLocked(ev)
+	liveMu.Unlock()
+	fmt.Printf("live: call from %s closed without end event (%s)\n", ev.Callsign, why)
+	broadcastLiveSSE()
+}
+
+func pushHistoryLocked(ev LiveEvent) {
+	liveHistory = append([]LiveEvent{ev}, liveHistory...)
+	if len(liveHistory) > liveMaxHist {
+		liveHistory = liveHistory[:liveMaxHist]
+	}
+}
+
+// MMDVM-Host cuts any call at 180 s, so nothing real lasts longer than this.
+const liveMaxCall = 190 * time.Second
+
+func superviseLive() {
+	for {
+		time.Sleep(5 * time.Second)
+		liveMu.Lock()
+		on, age := liveActive != nil, time.Since(liveSince)
+		liveMu.Unlock()
+		if !on {
+			continue
+		}
+		if age > liveMaxCall {
+			endActiveCall("too long")
+		} else if age > 5*time.Second && !procAlive("MMDVM-Host") {
+			endActiveCall("host stopped")
 		}
 	}
-	sseMu.Unlock()
 }
 
 func parseRSSIField(m map[string]any) int {
@@ -182,56 +285,6 @@ func isAuthorizedRFPoweroff(c Config, dir, call, dmrID, target, dstRaw, dgid str
 	return false
 }
 
-var (
-	gwLinkMu     sync.Mutex
-	gwLinked     bool
-	gwLinkedName string
-)
-
-func recordGatewayMQTT(topic string, payload []byte) {
-	var m map[string]any
-	if json.Unmarshal(payload, &m) != nil {
-		return
-	}
-	txt := strings.ToLower(string(payload))
-	gwLinkMu.Lock()
-	defer gwLinkMu.Unlock()
-	if strings.Contains(txt, "unlinked") || strings.Contains(txt, "disconnected") {
-		gwLinked = false
-		gwLinkedName = ""
-		return
-	}
-	if refl := strField(m, "reflector", "linked_to", "server", "name"); refl != "" {
-		gwLinked = true
-		gwLinkedName = refl
-		return
-	}
-	for _, subKey := range []string{"XLX", "YSF", "DMR", "D-Star", "P25", "NXDN", "M17"} {
-		if sub, ok := m[subKey].(map[string]any); ok {
-			if st := strings.ToLower(strField(sub, "action", "state", "status")); st == "linked" || st == "connected" || st == "connect" {
-				gwLinked = true
-				gwLinkedName = nonEmpty(strField(sub, "reflector", "name", "server"), subKey)
-				return
-			}
-			if linked, ok := sub["linked"].(bool); ok {
-				gwLinked = linked
-				if linked {
-					gwLinkedName = nonEmpty(strField(sub, "reflector", "name"), subKey)
-				} else {
-					gwLinkedName = ""
-				}
-				return
-			}
-		}
-	}
-}
-
-func gatewayLinkState() (bool, string) {
-	gwLinkMu.Lock()
-	defer gwLinkMu.Unlock()
-	return gwLinked, gwLinkedName
-}
-
 func recordMQTTMessage(topic string, payload []byte) {
 	// Answer MMDVM-Display SysInfo queries on info/command -> info/json
 	if topic == "info/command" {
@@ -260,8 +313,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 			liveMu.Lock()
 			if liveActive != nil {
 				liveActive.RSSI = val
+				liveLastSignal = time.Now()
 				liveMu.Unlock()
-				broadcastLiveSSE()
+				broadcastMeter(-1, val)
 				return
 			}
 			liveMu.Unlock()
@@ -273,11 +327,22 @@ func recordMQTTMessage(topic string, payload []byte) {
 		liveMu.Lock()
 		if liveActive != nil {
 			liveActive.BER = val
+			liveLastSignal = time.Now()
+			rssi := liveActive.RSSI
 			liveMu.Unlock()
-			broadcastLiveSSE()
+			broadcastMeter(val, rssi)
 			return
 		}
 		liveMu.Unlock()
+		return
+	}
+
+	// MMDVM-Host back to idle, or starting/stopping: no call can still be active.
+	if st, ok := m["MMDVM"].(map[string]any); ok {
+		mode, msg := strings.ToLower(strField(st, "mode")), strings.ToLower(strField(st, "message"))
+		if mode == "idle" || strings.Contains(msg, "starting") || strings.Contains(msg, "stop") {
+			endActiveCall(nonEmpty(mode, msg))
+		}
 		return
 	}
 
@@ -377,6 +442,13 @@ func recordMQTTMessage(topic string, payload []byte) {
 	if call == "" && dmrID == "" && action == "" {
 		return
 	}
+	if dir == "RF" && (action == "start" || action == "late_entry") {
+		if n, err := strconv.Atoi(dgidStr); err == nil {
+			noteRFDestination(mode, dgidLabel(n))
+		} else {
+			noteRFDestination(mode, strings.TrimPrefix(target, "TG "))
+		}
+	}
 
 	liveMu.Lock()
 	changed := false
@@ -394,10 +466,13 @@ func recordMQTTMessage(topic string, payload []byte) {
 			DMRID: dmrID, Target: target, Slot: slot,
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, State: "active",
 		}
-		enrichLiveEvent(&ev)
+		enrichLiveEvent(&ev, true)
 		liveActive = &ev
+		liveSince = time.Now()
+		liveLastSignal = liveSince
 		changed = true
-	} else if action == "end" || action == "lost" || action == "watchdog" {
+	} else if (action == "end" || action == "lost" || action == "watchdog" || action == "timeout") &&
+		!(liveActive != nil && slot != 0 && liveActive.Slot != 0 && slot != liveActive.Slot) {
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
 			Callsign: call, Suffix: suffix, Gateway: gateway, Module: modVal,
@@ -447,13 +522,13 @@ func recordMQTTMessage(topic string, payload []byte) {
 				ev.Direction = "RF"
 			}
 		}
-		enrichLiveEvent(&ev)
+		if ev.Duration == 0 && liveActive != nil {
+			ev.Duration = roundTo(time.Since(liveSince).Seconds(), 1)
+		}
+		enrichLiveEvent(&ev, false)
 		liveActive = nil
 		if ev.Callsign != "" || ev.DMRID != "" {
-			liveHistory = append([]LiveEvent{ev}, liveHistory...)
-			if len(liveHistory) > liveMaxHist {
-				liveHistory = liveHistory[:liveMaxHist]
-			}
+			pushHistoryLocked(ev)
 		}
 		if ev.Direction == "RF" && ev.BER > 0 && ev.Duration >= 0.8 {
 			isRFEnded = true
@@ -511,13 +586,13 @@ func liveSnapshot() map[string]any {
 	var activeCopy any
 	if liveActive != nil {
 		cp := *liveActive
-		enrichLiveEvent(&cp)
+		enrichLiveEvent(&cp, true)
 		activeCopy = cp
 	}
 	hist := make([]LiveEvent, len(liveHistory))
 	for i := range liveHistory {
 		cp := liveHistory[i]
-		enrichLiveEvent(&cp)
+		enrichLiveEvent(&cp, i < 12)
 		hist[i] = cp
 	}
 	return map[string]any{
@@ -539,13 +614,13 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	ch := make(chan []byte, 8)
+	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1)}
 	sseMu.Lock()
-	sseClients[ch] = struct{}{}
+	sseClients[cl] = struct{}{}
 	sseMu.Unlock()
 	defer func() {
 		sseMu.Lock()
-		delete(sseClients, ch)
+		delete(sseClients, cl)
 		sseMu.Unlock()
 	}()
 
@@ -561,7 +636,12 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case msg := <-ch:
+		case msg := <-cl.meter:
+			_, _ = w.Write([]byte("event: meter\ndata: "))
+			_, _ = w.Write(msg)
+			_, _ = w.Write([]byte("\n\n"))
+			flusher.Flush()
+		case msg := <-cl.live:
 			_, _ = w.Write([]byte("event: live\ndata: "))
 			_, _ = w.Write(msg)
 			_, _ = w.Write([]byte("\n\n"))
@@ -581,7 +661,7 @@ func historySummaryHandler(w http.ResponseWriter, r *http.Request) {
 	hist := make([]LiveEvent, len(liveHistory))
 	for i, ev := range liveHistory {
 		cp := ev
-		enrichLiveEvent(&cp)
+		enrichLiveEvent(&cp, false)
 		hist[i] = cp
 		if cp.Mode != "" {
 			byMode[cp.Mode]++
@@ -605,7 +685,7 @@ func contactsHandler(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for _, ev := range liveHistory {
 		cp := ev
-		enrichLiveEvent(&cp)
+		enrichLiveEvent(&cp, false)
 		if cp.Callsign == "" || seen[cp.Callsign] {
 			continue
 		}

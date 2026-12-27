@@ -252,14 +252,19 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	cfg := configAsMap()
 	disp := loadDisplayConfig()
 	liveSnap := liveSnapshot()
-	gwConn, gwName := gatewayLinkState()
+	conn := connectivityV3()
+	online, _ := conn["internet"].(bool)
+	link := linkSnapshot(loadConfig(), online)
 	writeJSON(w, 200, map[string]any{
 		"version":              currentVersion(),
 		"telemetry":            telemetry(),
-		"connectivity":         connectivityV3(),
+		"connectivity":         conn,
 		"hardware":             hardware(),
 		"config":               cfg,
-		"network_runtime":      map[string]any{"server_name": cfg["server_name"], "protocol": cfg["protocol"], "linked": gwConn, "linked_to": gwName},
+		"link":                 link,
+		"uptime_sec":           uptimeSec(),
+		"wifi_configured":      wifiConfigured(),
+		"network_runtime":      map[string]any{"server_name": cfg["server_name"], "protocol": cfg["protocol"], "linked": link["state"] == linkConnected, "linked_to": link["server"]},
 		"display_runtime":      displayRuntimeMap(disp),
 		"active":               liveSnap["active"],
 		"mmdvm_baud":           modemBaud,
@@ -334,24 +339,29 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			"generated":    time.Now().UTC().Format(time.RFC3339),
 		})
 	case "operational-off":
+		endActiveCall("radio off")
+		resetGatewayLinks()
 		out, err := run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "stop")
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao desligar operacional", "detail": strings.TrimSpace(out)})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "operational": false, "message": "MMDVMHost e gateways desligados. O painel continua acessível."})
+		writeJSON(w, 200, map[string]any{"ok": true, "operational": false, "message": "Rádio desligado. O painel continua acessível."})
 	case "operational-on":
 		c := loadConfig()
 		if err := writeAllRadioConfigs(c); err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao gerar configurações de rádio: " + err.Error()})
 			return
 		}
+		radioBusy.Add(1)
+		defer radioBusy.Add(-1)
+		resetGatewayLinks()
 		out, err := run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao iniciar operacional", "detail": strings.TrimSpace(out)})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "operational": procAlive("MMDVM-Host"), "message": "Serviços operacionais ligados."})
+		writeJSON(w, 200, map[string]any{"ok": true, "operational": procAlive("MMDVM-Host"), "message": "Rádio ligado."})
 	case "factory-reset":
 		out, err := run(20*time.Second, "/usr/bin/python3", "/usr/local/sbin/2pny-config-tool", "reset")
 		if err != nil {
@@ -383,6 +393,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 	case "reboot":
 		go func() {
 			time.Sleep(600 * time.Millisecond)
+			saveOperatorStore()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "reboot")
 		}()
@@ -390,6 +401,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 	case "poweroff":
 		go func() {
 			time.Sleep(600 * time.Millisecond)
+			saveOperatorStore()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "poweroff")
 		}()
@@ -530,6 +542,9 @@ func main() {
 	go bootNetworkManager()
 	go startMQTTLiveSubscriber()
 	go startAutoHostSync()
+	go superviseGateways()
+	go superviseLive()
+	go startOperatorSaver()
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
 	go func() {

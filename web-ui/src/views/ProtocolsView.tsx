@@ -328,14 +328,14 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       {/* Protocol selector strip */}
       <section class="panel">
         <div class="panel-head">
-          <h2>Protocolos MMDVM</h2>
+          <h2>Modos</h2>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             {dash?.hardware?.mmdvm?.board_label && (
               <span class="chip mono live-rx" title={dash?.hardware?.mmdvm?.clean_model || dash?.hardware?.mmdvm?.model || ''}>
                 Placa: {dash.hardware.mmdvm.board_label}
               </span>
             )}
-            <span class="mono dim" style="font-size:11.5px">Ativo: {LABELS_SHORT(activeProto)} · {protoStatus.gateway || '—'}</span>
+            <span class="mono dim" style="font-size:11.5px">Ativo: {LABELS_SHORT(activeProto)}</span>
           </div>
         </div>
         <div class="profile-strip">
@@ -575,7 +575,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
           {selected === 'YSF' && (
             <div class="banner info" style="margin-bottom:10px">
-              <b>Dica C4FM / XLX:</b> em refletores XLX (como <b>BR-XLX026</b>), escolha o módulo diretamente no <b>DG-ID</b> do seu rádio Yaesu: <code class="mono">10=A · 11=B · 12=C · 13=D · 14=E (Eco)</code>. O encaminhamento Wires-X é ativado automaticamente.
+              <b>Dica C4FM / XLX:</b> em refletores XLX (como <b>BR-XLX026</b>), escolha o módulo diretamente no <b>DG-ID</b> do seu rádio Yaesu: <code class="mono">10=A · 11=B · 12=C · 13=D · 14=E (Eco)</code>.
             </div>
           )}
 
@@ -655,12 +655,12 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               </div>
             ) : (
               <div class="field">
-                <label>Buffer de Rede (Anti-falhas)</label>
+                <label>Proteção contra falhas da internet</label>
                 <select value={dmrJitter} onChange={(e: any) => setDmrJitter(Number(e.currentTarget.value))}>
-                  <option value={180}>180 ms — Ultra rápido (fibra estável)</option>
-                  <option value={360}>360 ms — Recomendado (equilibrado)</option>
-                  <option value={480}>480 ms — Proteção reforçada (Wi-Fi)</option>
-                  <option value={600}>600 ms — Máxima correção (4G/móvel)</option>
+                  <option value={180}>Mínima (fibra)</option>
+                  <option value={360}>Normal (recomendado)</option>
+                  <option value={480}>Reforçada (Wi-Fi)</option>
+                  <option value={600}>Máxima (4G)</option>
                 </select>
               </div>
             )}
@@ -674,7 +674,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           )}
 
           <details class="fold" style="margin-bottom:12px">
-            <summary>Ajustes avançados — host manual, porta, buffer e offsets RF</summary>
+            <summary>Ajustes avançados</summary>
             <div class="grid-3" style="margin-top:8px">
               <div class="field"><label>Nome</label><input value={serverName} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
               <div class="field"><label>Host / IP</label><input value={address} onInput={(e: any) => setAddress(e.currentTarget.value)} /></div>
@@ -704,16 +704,14 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
             <div class="kv-list">
               <div class="kv"><span>Modo ativo</span><b class="mono">{LABELS_SHORT(activeProto)}</b></div>
               <div class="kv"><span>Servidor</span><b class="mono">{cfg.server_name || '—'}</b></div>
-              <div class="kv"><span>Endereço</span><b class="mono">{cfg.server_address ? `${cfg.server_address}${cfg.server_port ? ':' + cfg.server_port : ''}` : '—'}</b></div>
               <div class="kv"><span>Frequência</span><b class="mono">{cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : '—'}</b></div>
-              <div class="kv"><span>Buffer Anti-Falhas</span><b class="mono">{cfg.dmr_jitter || 360} ms</b></div>
               <div class="kv"><span>Acesso</span><b>{cfg.public === false ? 'Privado (só seu rádio)' : 'Público (todos)'}</b></div>
             </div>
           </section>
 
           <section class="panel">
             <div class="panel-head">
-              <h2>Sintonia Automática (Auto-BER)</h2>
+              <h2>Sintonia automática</h2>
               <span class={`chip mono ${dash?.ber_auto?.status === 'tuning' ? 'warn-chip' : dash?.ber_auto?.status === 'optimal' ? 'live-rx' : ''}`}>
                 {dash?.ber_auto?.status === 'tuning'
                   ? `Fora de ajuste (${dash?.ber_auto?.avg_ber || '—'}%)`
@@ -732,7 +730,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                 type="button"
                 class="btn sm primary"
                 onClick={async () => {
-                  const op = startOp('Ajuste Automático de Sintonia', 'Testando próximo passo de sintonia RX/TX para reduzir BER...');
+                  const op = startOp('Ajuste Automático de Sintonia', 'Ajustando a sintonia...');
                   try {
                     const r = await postJSON('/api/rf/ber-auto', { action: 'step_now' });
                     op.done(r.message || 'Sintonia ajustada.');
@@ -751,12 +749,12 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                   onRefreshDash();
                 }}
               >
-                {dash?.ber_auto?.enabled === false ? 'Ativar Auto-BER' : 'Pausar Auto-BER'}
+                {dash?.ber_auto?.enabled === false ? 'Ativar' : 'Pausar'}
               </button>
             </div>
 
             <div class="field" style="margin-bottom:8px;padding-top:8px;border-top:1px solid var(--border)">
-              <label>Ajuste Manual de Sintonia — RXOffset (Hz)</label>
+              <label>Ajuste manual (Hz)</label>
               <div class="inline-input">
                 <button type="button" class="btn sm" onClick={() => setBerOffset((v) => Math.max(-10000, v - 100))}>−100</button>
                 <input type="number" step={100} value={berOffset} onInput={(e: any) => setBerOffset(Number(e.currentTarget.value))} />

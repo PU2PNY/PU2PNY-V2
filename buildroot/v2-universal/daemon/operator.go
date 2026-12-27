@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -24,16 +25,19 @@ import (
 // and Expert interactive web terminal for PU2PNY-V2 Universal.
 
 type OperatorProfile struct {
-	Callsign    string    `json:"callsign"`
-	ID          string    `json:"id,omitempty"`
-	Name        string    `json:"name,omitempty"`
-	City        string    `json:"city,omitempty"`
-	State       string    `json:"state,omitempty"`
-	Country     string    `json:"country,omitempty"`
-	CountryCode string    `json:"country_code,omitempty"`
-	PhotoURL    string    `json:"photo_url,omitempty"`
-	Updated     string    `json:"updated,omitempty"`
+	Callsign    string `json:"callsign"`
+	ID          string `json:"id,omitempty"`
+	Name        string `json:"name,omitempty"`
+	City        string `json:"city,omitempty"`
+	State       string `json:"state,omitempty"`
+	Country     string `json:"country,omitempty"`
+	CountryCode string `json:"country_code,omitempty"`
+	PhotoURL    string `json:"photo_url,omitempty"`
+	Updated     string `json:"updated,omitempty"`
+	PhotoState  string `json:"photo_state,omitempty"` // loading, ok or none
+	FetchedAt   int64  `json:"fetched_at,omitempty"`  // last answer from RadioID
 	cachedAt    time.Time
+	photoAt     time.Time
 }
 
 type photoCacheMeta struct {
@@ -41,6 +45,7 @@ type photoCacheMeta struct {
 	Photo     bool   `json:"photo"`
 	File      string `json:"file,omitempty"`
 	FetchedAt int64  `json:"fetched_at"`
+	Confirmed bool   `json:"confirmed,omitempty"` // a source answered "no photo" (not a network failure)
 }
 
 const (
@@ -53,6 +58,9 @@ var (
 	photoCacheDirEnv = strings.TrimSpace(os.Getenv("PU2PNY_PHOTO_CACHE_DIR"))
 	photoCacheDir    = envOr("PU2PNY_PHOTO_CACHE_DIR", "/var/lib/pu2pny/qrz-photos")
 	xlxQRZBaseURL    = envOr("PU2PNY_XLX_QRZ_URL", "https://xlx026.net/api/qrz-photo.php")
+	qrzDBURL         = "https://www.qrz.com/db/"
+	hamqthURL        = "https://www.hamqth.com/"
+	photoLocks       sync.Map
 	opCacheMu        sync.Mutex
 	opCache          = map[string]*OperatorProfile{}
 	opInFlight       = map[string]bool{}
@@ -86,6 +94,10 @@ func resetOperatorLookups() {
 	opLookupCtx, opLookupCancel = context.WithCancel(context.Background())
 	opLookupCtxMu.Unlock()
 	opLookupWG.Wait()
+	opCacheMu.Lock()
+	opCache = map[string]*OperatorProfile{}
+	opStoreLoaded, opStoreDirty = false, false
+	opCacheMu.Unlock()
 }
 
 func photoCacheDirPath() string {
@@ -98,19 +110,24 @@ func photoCacheDirPath() string {
 	return photoCacheDir
 }
 
+var callPartRx = regexp.MustCompile(`^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}$`)
+
+// sanitizeCallBase returns the operator's own callsign: "PU2PNY-ND", "PU2PNY/DAR" and
+// "CT7/PU2PNY" all become PU2PNY.
 func sanitizeCallBase(call string) string {
-	call = strings.ToUpper(strings.TrimSpace(call))
-	if i := strings.IndexByte(call, '/'); i > 0 {
-		call = call[:i]
+	parts := strings.FieldsFunc(strings.ToUpper(strings.TrimSpace(call)), func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	})
+	if len(parts) == 0 {
+		return ""
 	}
-	var b strings.Builder
-	for i := 0; i < len(call); i++ {
-		ch := call[i]
-		if (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
-			b.WriteByte(ch)
+	best := parts[0]
+	for _, p := range parts[1:] {
+		if callPartRx.MatchString(p) && (len(p) > len(best) || !callPartRx.MatchString(best)) {
+			best = p
 		}
 	}
-	return b.String()
+	return best
 }
 
 var countryCodeMap = map[string]string{
@@ -162,111 +179,6 @@ func formatAnyID(v any) string {
 	return ""
 }
 
-type localDMREntry struct {
-	Callsign string
-	Name     string
-	City     string
-	State    string
-	Country  string
-}
-
-var (
-	localDMRMu     sync.Mutex
-	localDMRByID   map[string]localDMREntry
-	localDMRByCall map[string]localDMREntry
-	localDMRLoaded time.Time
-)
-
-func invalidateLocalDMRCache() {
-	localDMRMu.Lock()
-	localDMRByID = nil
-	localDMRByCall = nil
-	localDMRLoaded = time.Time{}
-	localDMRMu.Unlock()
-}
-
-func loadLocalDMRIndexLocked() {
-	if localDMRByID != nil && time.Since(localDMRLoaded) <= 10*time.Minute {
-		return
-	}
-	p := filepath.Join(hostsDataDir(), "DMRIds.dat")
-	b, err := os.ReadFile(p)
-	if err != nil || len(b) == 0 {
-		return
-	}
-	byID := make(map[string]localDMREntry, 8192)
-	byCall := make(map[string]localDMREntry, 8192)
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		// Supports both tab-separated RadioID dmrid.dat and space-separated lines
-		parts := strings.Split(line, "\t")
-		if len(parts) < 2 {
-			parts = strings.Fields(line)
-		}
-		if len(parts) < 2 || !opIDRx.MatchString(strings.TrimSpace(parts[0])) {
-			continue
-		}
-		id := strings.TrimSpace(parts[0])
-		cs := strings.ToUpper(strings.TrimSpace(parts[1]))
-		ent := localDMREntry{Callsign: cs}
-		if len(parts) >= 3 {
-			ent.Name = strings.TrimSpace(parts[2])
-		}
-		if len(parts) >= 4 {
-			ent.City = strings.TrimSpace(parts[3])
-		}
-		if len(parts) >= 5 {
-			ent.State = strings.TrimSpace(parts[4])
-		}
-		if len(parts) >= 6 {
-			ent.Country = strings.TrimSpace(parts[5])
-		}
-		byID[id] = ent
-		if _, exists := byCall[cs]; !exists {
-			byCall[cs] = ent
-		}
-	}
-	localDMRByID = byID
-	localDMRByCall = byCall
-	localDMRLoaded = time.Now()
-}
-
-func lookupLocalDMRCall(dmrID string) string {
-	dmrID = strings.TrimSpace(dmrID)
-	if !opIDRx.MatchString(dmrID) {
-		return ""
-	}
-	localDMRMu.Lock()
-	defer localDMRMu.Unlock()
-	loadLocalDMRIndexLocked()
-	if localDMRByID != nil {
-		return localDMRByID[dmrID].Callsign
-	}
-	return ""
-}
-
-func lookupLocalDMREntry(key string) (localDMREntry, bool) {
-	key = strings.ToUpper(strings.TrimSpace(key))
-	if key == "" {
-		return localDMREntry{}, false
-	}
-	localDMRMu.Lock()
-	defer localDMRMu.Unlock()
-	loadLocalDMRIndexLocked()
-	if opIDRx.MatchString(key) && localDMRByID != nil {
-		e, ok := localDMRByID[key]
-		return e, ok
-	}
-	if localDMRByCall != nil {
-		e, ok := localDMRByCall[key]
-		return e, ok
-	}
-	return localDMREntry{}, false
-}
-
 func httpFetchPublic(ctx context.Context, rawURL, accept string, limit int64) ([]byte, error) {
 	// Prefer system curl (OpenSSL TLS fingerprint, identical to PHP curl_exec in XLX-Modern-Dashboard)
 	// when fetching public QRZ pages/images so Cloudflare/WAF sees a standard libcurl client.
@@ -297,7 +209,7 @@ func httpFetchPublic(ctx context.Context, rawURL, accept string, limit int64) ([
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := &http.Client{Timeout: 12 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -392,29 +304,32 @@ func qrzPublicPhotoURL(call string, ver int64) string {
 	return "/api/qrz-photo?callsign=" + url.QueryEscape(call) + "&image=1&v=" + strconv.FormatInt(ver, 10)
 }
 
-func fetchQRZPhotoFromXLX(ctx context.Context, call string) ([]byte, bool) {
+// fetchQRZPhotoFromXLX returns the image, and whether the server gave a real answer
+// (so "no photo" is only remembered when somebody actually said so).
+func fetchQRZPhotoFromXLX(ctx context.Context, call string) (img []byte, answered bool) {
 	if strings.TrimSpace(xlxQRZBaseURL) == "" {
 		return nil, false
 	}
-	metaURL := xlxQRZBaseURL + "?callsign=" + url.QueryEscape(call)
-	raw, err := httpFetchPublic(ctx, metaURL, "application/json", 64*1024)
+	q := xlxQRZBaseURL + "?callsign=" + url.QueryEscape(call)
+	raw, err := httpFetchPublic(ctx, q, "application/json", 64*1024)
 	if err != nil {
 		return nil, false
 	}
 	var res struct {
-		OK    bool   `json:"ok"`
-		Photo bool   `json:"photo"`
-		URL   string `json:"url"`
+		OK    bool `json:"ok"`
+		Photo bool `json:"photo"`
 	}
-	if json.Unmarshal(raw, &res) != nil || !res.OK || !res.Photo {
+	if json.Unmarshal(raw, &res) != nil || !res.OK {
 		return nil, false
 	}
-	imgURL := xlxQRZBaseURL + "?callsign=" + url.QueryEscape(call) + "&image=1"
-	imgBytes, err := httpFetchPublic(ctx, imgURL, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20)
-	if err != nil || !validImageBytes(imgBytes) {
+	if !res.Photo {
+		return nil, true
+	}
+	b, err := httpFetchPublic(ctx, q+"&image=1", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20)
+	if err != nil || !validImageBytes(b) {
 		return nil, false
 	}
-	return imgBytes, true
+	return b, true
 }
 
 // fetchQRZPhoto fetches the operator's PUBLIC QRZ profile photo (no login required)
@@ -424,6 +339,9 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 	if !opCallRx.MatchString(call) {
 		return ""
 	}
+	lk, _ := photoLocks.LoadOrStore(call, &sync.Mutex{}) // one download per station
+	lk.(*sync.Mutex).Lock()
+	defer lk.(*sync.Mutex).Unlock()
 	dest := operatorPhotoPath(call)
 	now := time.Now()
 	meta := readPhotoMeta(call)
@@ -439,29 +357,26 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 		if age >= 0 && age < qrzPositiveTTL {
 			return qrzPublicPhotoURL(call, ver)
 		}
-	} else if meta != nil && !meta.Photo && meta.FetchedAt > 0 {
+	} else if meta != nil && !meta.Photo && meta.Confirmed && meta.FetchedAt > 0 {
 		age := now.Sub(time.Unix(meta.FetchedAt, 0))
 		if age >= 0 && age < qrzNegativeTTL {
 			return ""
 		}
 	}
 
-	var imgBytes []byte
-
 	// 2. Primary source: XLX026 public QRZ photo endpoint (avoids Cloudflare blocks on datacenter/ISP IPs)
-	if b, ok := fetchQRZPhotoFromXLX(ctx, call); ok {
-		imgBytes = b
-	}
+	imgBytes, answered := fetchQRZPhotoFromXLX(ctx, call)
 
 	// 3. Secondary source: direct public QRZ bio page (cdn-bio.qrz.com / files.qrz.com)
 	if len(imgBytes) == 0 {
 		imgURL := ""
-		if page, err := httpFetchPublic(ctx, "https://www.qrz.com/db/"+url.PathEscape(call), "text/html,application/xhtml+xml", 768*1024); err == nil {
+		if page, err := httpFetchPublic(ctx, qrzDBURL+url.PathEscape(call), "text/html,application/xhtml+xml", 768*1024); err == nil {
+			answered = true
 			imgURL = extractQRZPublicImageURL(string(page))
 		}
 		// 4. Tertiary public fallback: HamQTH (no login required)
 		if imgURL == "" {
-			if page, err := httpFetchPublic(ctx, "https://www.hamqth.com/"+url.PathEscape(call), "text/html,application/xhtml+xml", 512*1024); err == nil {
+			if page, err := httpFetchPublic(ctx, hamqthURL+url.PathEscape(call), "text/html,application/xhtml+xml", 512*1024); err == nil {
 				if m := hamqthPicRx.FindString(string(page)); m != "" {
 					imgURL = m
 				}
@@ -479,7 +394,9 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 		if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
 			return qrzPublicPhotoURL(call, st.ModTime().Unix())
 		}
-		writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: false, FetchedAt: now.Unix()})
+		if answered {
+			writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: false, FetchedAt: now.Unix(), Confirmed: true})
+		}
 		return ""
 	}
 	dir := photoCacheDirPath()
@@ -495,159 +412,336 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 	return ""
 }
 
-func operatorCacheFresh(p *OperatorProfile) bool {
-	if p == nil {
-		return false
+const (
+	operatorTTL     = 30 * 24 * time.Hour // a found record is asked again once a month
+	operatorMissTTL = 24 * time.Hour      // RadioID answered that it does not exist
+	operatorCacheN  = 600
+	radioIDSpacing  = time.Second
+)
+
+var (
+	radioIDMu     sync.Mutex
+	radioIDLast   time.Time
+	radioIDPause  time.Time
+	radioIDAPIURL = envOr("PU2PNY_RADIOID_API", "https://radioid.net/api/dmr/user/")
+	opStoreLoaded bool
+	opStoreDirty  bool
+	errRadioIDOff = errors.New("RadioID em pausa")
+)
+
+func operatorStorePath() string { return setupStatePath("operators.json") }
+
+func loadOperatorStoreLocked() {
+	if opStoreLoaded {
+		return
 	}
-	age := time.Since(p.cachedAt)
-	if p.PhotoURL != "" && p.Name != "" {
-		return age < 6*time.Hour
+	opStoreLoaded = true
+	var saved []*OperatorProfile
+	if b, err := os.ReadFile(operatorStorePath()); err != nil || json.Unmarshal(b, &saved) != nil {
+		return
 	}
-	// If photo/name is still missing (e.g. lookup ran right after boot before Internet), retry in 5 min
-	return age < 5*time.Minute
+	for _, p := range saved {
+		if p != nil && p.Callsign != "" {
+			p.PhotoURL, p.PhotoState = "", ""
+			putOperatorLocked(p)
+		}
+	}
 }
 
-func lookupOperator(ctx context.Context, key string) *OperatorProfile {
+func putOperatorLocked(p *OperatorProfile) {
+	if p.Callsign != "" {
+		opCache[p.Callsign] = p
+	}
+	if p.ID != "" {
+		opCache[p.ID] = p
+	}
+}
+
+// saveOperatorStore keeps the records already fetched, so a restart never asks RadioID
+// again for stations it has already answered.
+func saveOperatorStore() {
+	opCacheMu.Lock()
+	if !opStoreDirty {
+		opCacheMu.Unlock()
+		return
+	}
+	seen := map[*OperatorProfile]bool{}
+	var all []OperatorProfile
+	for _, p := range opCache {
+		if !seen[p] && p.FetchedAt > 0 && p.Callsign != "" {
+			seen[p] = true
+			all = append(all, *p)
+		}
+	}
+	opStoreDirty = false
+	opCacheMu.Unlock()
+	sort.Slice(all, func(i, j int) bool { return all[i].FetchedAt > all[j].FetchedAt })
+	if len(all) > operatorCacheN {
+		all = all[:operatorCacheN]
+	}
+	if b, err := json.Marshal(all); err == nil {
+		_ = writeSetupState("operators.json", b)
+	}
+}
+
+func startOperatorSaver() {
+	for {
+		time.Sleep(10 * time.Minute)
+		saveOperatorStore()
+	}
+}
+
+func knownOperatorNames() map[string]string {
+	opCacheMu.Lock()
+	defer opCacheMu.Unlock()
+	loadOperatorStoreLocked()
+	out := map[string]string{}
+	for _, p := range opCache {
+		if p.ID != "" {
+			out[p.ID] = p.Name
+		}
+	}
+	return out
+}
+
+func updateOperator(key string, fn func(*OperatorProfile)) {
+	opCacheMu.Lock()
+	defer opCacheMu.Unlock()
+	if p := opCache[key]; p != nil {
+		fn(p)
+		putOperatorLocked(p)
+	}
+}
+
+func operatorDataFresh(p *OperatorProfile) bool {
+	if p.FetchedAt > 0 {
+		ttl := operatorTTL
+		if p.Name == "" {
+			ttl = operatorMissTTL
+		}
+		return time.Since(time.Unix(p.FetchedAt, 0)) < ttl
+	}
+	return time.Since(p.cachedAt) < time.Minute // failed: try again in a minute
+}
+
+func operatorCacheFresh(p *OperatorProfile) bool {
+	if p == nil || !operatorDataFresh(p) {
+		return false
+	}
+	if p.Callsign == "" {
+		return true
+	}
+	if p.PhotoURL != "" {
+		return time.Since(p.photoAt) < 6*time.Hour
+	}
+	return !p.photoAt.IsZero() && time.Since(p.photoAt) < 2*time.Minute
+}
+
+type radioIDRecord struct {
+	ID          any    `json:"id"`
+	Callsign    string `json:"callsign"`
+	FName       string `json:"fname"`
+	Surname     string `json:"surname"`
+	Name        string `json:"name"`
+	City        string `json:"city"`
+	State       string `json:"state"`
+	Country     string `json:"country"`
+	CountryCode string `json:"country_code"`
+}
+
+// fetchRadioID asks RadioID for one station: one request at a time, at most one per
+// second, and a full pause when the service refuses or fails.
+func fetchRadioID(ctx context.Context, key string, p *OperatorProfile) (*radioIDRecord, error) {
+	radioIDMu.Lock()
+	defer radioIDMu.Unlock()
+	opCacheMu.Lock()
+	answered := p.FetchedAt > 0 && operatorDataFresh(p) // while waiting for our turn
+	opCacheMu.Unlock()
+	if answered {
+		return nil, errRadioIDOff
+	}
+	if time.Now().Before(radioIDPause) {
+		return nil, errRadioIDOff
+	}
+	if d := radioIDSpacing - time.Since(radioIDLast); d > 0 {
+		time.Sleep(d)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	field := "callsign"
+	if opIDRx.MatchString(key) {
+		field = "id"
+	}
+	raw, err := httpFetchPublic(ctx, radioIDAPIURL+"?"+field+"="+url.QueryEscape(key), "application/json", 512*1024)
+	radioIDLast = time.Now()
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "HTTP 404") {
+			return nil, nil
+		}
+		if strings.HasPrefix(err.Error(), "HTTP 4") {
+			radioIDPause = time.Now().Add(15 * time.Minute)
+		} else if strings.HasPrefix(err.Error(), "HTTP 5") {
+			radioIDPause = time.Now().Add(2 * time.Minute)
+		}
+		return nil, err
+	}
+	var res struct {
+		Results []radioIDRecord `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, err
+	}
+	for i := range res.Results {
+		if strings.EqualFold(res.Results[i].Callsign, key) || formatAnyID(res.Results[i].ID) == key {
+			return &res.Results[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func fillCountryCode(p *OperatorProfile) {
+	if p.CountryCode == "" {
+		p.CountryCode = countryCodeMap[strings.ToLower(p.Country)]
+	}
+	if p.CountryCode == "" && len(p.Callsign) >= 2 {
+		switch p.Callsign[:2] {
+		case "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX", "PY", "ZV", "ZW", "ZX", "ZY", "ZZ":
+			p.CountryCode, p.Country = "BR", nonEmpty(p.Country, "Brazil")
+		}
+	}
+}
+
+// lookupOperator resolves a callsign or DMR ID. The callsign from the local list is
+// available at once; RadioID data and the photo are fetched side by side, and onUpdate
+// runs as each part arrives so the panel never waits for the slowest one.
+func lookupOperator(ctx context.Context, key string, onUpdate func()) *OperatorProfile {
 	key = strings.ToUpper(strings.TrimSpace(key))
 	if key == "" || (!opCallRx.MatchString(key) && !opIDRx.MatchString(key)) {
 		return nil
 	}
-	opCacheMu.Lock()
-	if cached, ok := opCache[key]; ok && operatorCacheFresh(cached) {
-		cp := *cached
-		opCacheMu.Unlock()
-		return &cp
+	if onUpdate == nil {
+		onUpdate = func() {}
 	}
-	opCacheMu.Unlock()
-
-	prof := &OperatorProfile{
-		Updated:  time.Now().UTC().Format(time.RFC3339),
-		cachedAt: time.Now(),
-	}
+	localCall := key
 	if opIDRx.MatchString(key) {
-		prof.ID = key
-		if ent, ok := lookupLocalDMREntry(key); ok {
-			prof.Callsign = ent.Callsign
-			prof.Name = ent.Name
-			prof.City = ent.City
-			prof.State = ent.State
-			prof.Country = ent.Country
-		}
-	} else {
-		prof.Callsign = key
-		if ent, ok := lookupLocalDMREntry(key); ok {
-			prof.Name = ent.Name
-			prof.City = ent.City
-			prof.State = ent.State
-			prof.Country = ent.Country
-		}
-	}
-
-	field := "callsign"
-	lookupKey := key
-	if opIDRx.MatchString(key) {
-		field = "id"
-	} else if i := strings.IndexByte(key, '/'); i > 0 {
-		lookupKey = key[:i]
-	}
-	apiURL := "https://radioid.net/api/dmr/user/?" + field + "=" + url.QueryEscape(lookupKey)
-	if raw, err := httpFetchPublic(ctx, apiURL, "application/json", 512*1024); err == nil {
-		var res struct {
-			Results []struct {
-				ID          any    `json:"id"`
-				Callsign    string `json:"callsign"`
-				FName       string `json:"fname"`
-				Surname     string `json:"surname"`
-				Name        string `json:"name"`
-				City        string `json:"city"`
-				State       string `json:"state"`
-				Country     string `json:"country"`
-				CountryCode string `json:"country_code"`
-			} `json:"results"`
-		}
-		if json.Unmarshal(raw, &res) == nil && len(res.Results) > 0 {
-			r := res.Results[0]
-			for _, cand := range res.Results {
-				if strings.EqualFold(cand.Callsign, lookupKey) || formatAnyID(cand.ID) == lookupKey {
-					r = cand
-					break
-				}
-			}
-			if r.Callsign != "" {
-				prof.Callsign = strings.ToUpper(strings.TrimSpace(r.Callsign))
-			}
-			if idStr := formatAnyID(r.ID); idStr != "" {
-				prof.ID = idStr
-			}
-			fullName := strings.TrimSpace(strings.TrimSpace(r.FName) + " " + strings.TrimSpace(r.Surname))
-			if fullName == "" {
-				fullName = strings.TrimSpace(r.Name)
-			}
-			if fullName != "" {
-				prof.Name = fullName
-			}
-			if strings.TrimSpace(r.City) != "" {
-				prof.City = strings.TrimSpace(r.City)
-			}
-			if strings.TrimSpace(r.State) != "" {
-				prof.State = strings.TrimSpace(r.State)
-			}
-			if strings.TrimSpace(r.Country) != "" {
-				prof.Country = strings.TrimSpace(r.Country)
-			}
-			cc := strings.ToUpper(strings.TrimSpace(r.CountryCode))
-			if len(cc) != 2 {
-				cc = countryCodeMap[strings.ToLower(prof.Country)]
-			}
-			prof.CountryCode = cc
-		}
-	}
-	if prof.CountryCode == "" && prof.Country != "" {
-		prof.CountryCode = countryCodeMap[strings.ToLower(prof.Country)]
-	}
-	// Brazilian callsign prefix fallback if offline
-	if prof.CountryCode == "" && len(prof.Callsign) >= 2 {
-		switch prof.Callsign[:2] {
-		case "PP", "PQ", "PR", "PS", "PT", "PU", "PV", "PW", "PX", "PY", "ZV", "ZW", "ZX", "ZY", "ZZ":
-			prof.CountryCode = "BR"
-			if prof.Country == "" {
-				prof.Country = "Brasil"
-			}
-		}
-	}
-
-	if prof.Callsign != "" {
-		prof.PhotoURL = fetchQRZPhoto(ctx, prof.Callsign)
+		localCall = lookupLocalDMRCall(key)
 	}
 
 	opCacheMu.Lock()
-	if len(opCache) > 500 {
-		opCache = map[string]*OperatorProfile{}
-	}
-	opCache[key] = prof
-	if prof.Callsign != "" {
-		opCache[prof.Callsign] = prof
-	}
-	if prof.ID != "" {
-		opCache[prof.ID] = prof
-	}
-	opCacheMu.Unlock()
-	cp := *prof
-	return &cp
-}
-
-func getCachedOperator(key string) *OperatorProfile {
-	key = strings.ToUpper(strings.TrimSpace(key))
-	if key == "" {
-		return nil
-	}
-	opCacheMu.Lock()
-	if p, ok := opCache[key]; ok && operatorCacheFresh(p) {
+	loadOperatorStoreLocked()
+	p := opCache[key]
+	if operatorCacheFresh(p) {
 		cp := *p
 		opCacheMu.Unlock()
 		return &cp
 	}
-	if !opInFlight[key] {
+	if p == nil && localCall != "" {
+		p = opCache[localCall]
+	}
+	if p == nil {
+		if len(opCache) > 2*operatorCacheN {
+			opCache = map[string]*OperatorProfile{}
+		}
+		p = &OperatorProfile{Callsign: localCall}
+	}
+	if localCall != key {
+		p.ID = key
+	}
+	fillCountryCode(p)
+	p.cachedAt = time.Now()
+	p.Updated = p.cachedAt.UTC().Format(time.RFC3339)
+	needData := !operatorDataFresh(p) || p.FetchedAt == 0
+	opCache[key] = p
+	putOperatorLocked(p)
+	call := p.Callsign
+	opCacheMu.Unlock()
+
+	var wg sync.WaitGroup
+	photo := func(call string) {
+		defer wg.Done()
+		u := fetchQRZPhoto(ctx, call)
+		opCacheMu.Lock()
+		p.PhotoURL, p.photoAt, p.PhotoState = u, time.Now(), "ok"
+		if u == "" {
+			p.PhotoState = "none"
+		}
+		opCacheMu.Unlock()
+		onUpdate()
+	}
+	startPhoto := func(call string) {
+		opCacheMu.Lock()
+		if p.PhotoURL == "" {
+			p.PhotoState = "loading"
+		}
+		opCacheMu.Unlock()
+		wg.Add(1)
+		go photo(call)
+	}
+	if call != "" {
+		startPhoto(call)
+		onUpdate()
+	}
+	if needData {
+		rec, err := fetchRadioID(ctx, key, p)
+		if err == nil {
+			opCacheMu.Lock()
+			p.FetchedAt = time.Now().Unix()
+			opStoreDirty = true
+			if rec != nil {
+				p.Callsign = nonEmpty(strings.ToUpper(strings.TrimSpace(rec.Callsign)), p.Callsign)
+				p.ID = nonEmpty(formatAnyID(rec.ID), p.ID)
+				full := strings.TrimSpace(strings.TrimSpace(rec.FName) + " " + strings.TrimSpace(rec.Surname))
+				p.Name = nonEmpty(nonEmpty(full, strings.TrimSpace(rec.Name)), p.Name)
+				p.City = nonEmpty(strings.TrimSpace(rec.City), p.City)
+				p.State = nonEmpty(strings.TrimSpace(rec.State), p.State)
+				if c := strings.TrimSpace(rec.Country); c != "" {
+					p.Country, p.CountryCode = c, ""
+				}
+				if cc := strings.ToUpper(strings.TrimSpace(rec.CountryCode)); len(cc) == 2 {
+					p.CountryCode = cc
+				}
+				fillCountryCode(p)
+				putOperatorLocked(p)
+			}
+			found := p.Callsign
+			opCacheMu.Unlock()
+			onUpdate()
+			if call == "" && found != "" {
+				startPhoto(found)
+			}
+		}
+	}
+	wg.Wait()
+	opCacheMu.Lock()
+	cp := *p
+	opCacheMu.Unlock()
+	return &cp
+}
+
+// peekOperator returns what is already known, without starting any request.
+func peekOperator(key string) *OperatorProfile {
+	key = sanitizeCallBase(key)
+	opCacheMu.Lock()
+	defer opCacheMu.Unlock()
+	loadOperatorStoreLocked()
+	if p := opCache[key]; key != "" && p != nil {
+		cp := *p
+		return &cp
+	}
+	return nil
+}
+
+// getCachedOperator returns what is known and refreshes it in the background if needed.
+func getCachedOperator(key string) *OperatorProfile {
+	key = sanitizeCallBase(key)
+	if key == "" {
+		return nil
+	}
+	opCacheMu.Lock()
+	loadOperatorStoreLocked()
+	p := opCache[key]
+	if !operatorCacheFresh(p) && !opInFlight[key] {
 		opInFlight[key] = true
 		parentCtx := currentOpLookupCtx()
 		opLookupWG.Add(1)
@@ -658,19 +752,16 @@ func getCachedOperator(key string) *OperatorProfile {
 				delete(opInFlight, k)
 				opCacheMu.Unlock()
 			}()
-			ctx, cancel := context.WithTimeout(pctx, 10*time.Second)
+			ctx, cancel := context.WithTimeout(pctx, 30*time.Second)
 			defer cancel()
-			if prof := lookupOperator(ctx, k); prof != nil {
-				broadcastLiveSSE()
-			}
+			lookupOperator(ctx, k, broadcastLiveSSE)
 		}(parentCtx, key)
 	}
-	if p, ok := opCache[key]; ok {
+	defer opCacheMu.Unlock()
+	if p != nil {
 		cp := *p
-		opCacheMu.Unlock()
 		return &cp
 	}
-	opCacheMu.Unlock()
 	return nil
 }
 
@@ -688,7 +779,7 @@ func operatorLookupHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	prof := lookupOperator(ctx, q)
+	prof := lookupOperator(ctx, sanitizeCallBase(q), nil)
 	writeJSON(w, 200, map[string]any{"ok": true, "operator": prof})
 }
 
@@ -743,13 +834,7 @@ func operatorPhotoUploadHandler(w http.ResponseWriter, r *http.Request) {
 	ts := time.Now().Unix()
 	writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: true, File: filepath.Base(dest), FetchedAt: ts})
 	photoURL := qrzPublicPhotoURL(sanitizeCallBase(call), ts)
-	opCacheMu.Lock()
-	if p, ok := opCache[call]; ok {
-		p.PhotoURL = photoURL
-	} else {
-		delete(opCache, call)
-	}
-	opCacheMu.Unlock()
+	updateOperator(sanitizeCallBase(call), func(p *OperatorProfile) { p.PhotoURL, p.PhotoState, p.photoAt = photoURL, "ok", time.Now() })
 	broadcastLiveSSE()
 	writeJSON(w, 200, map[string]any{"ok": true, "callsign": call, "photo_url": photoURL, "message": "Foto salva para " + call + "."})
 }
@@ -819,7 +904,7 @@ func qrzPhotoAPIHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			cacheState = "stale"
 		}
-	} else if meta != nil && !meta.Photo && meta.FetchedAt > 0 {
+	} else if meta != nil && !meta.Photo && meta.Confirmed && meta.FetchedAt > 0 {
 		if age := now.Sub(time.Unix(meta.FetchedAt, 0)); age >= 0 && age < qrzNegativeTTL {
 			if wantImage {
 				http.NotFound(w, r)
@@ -908,7 +993,9 @@ func qrzCredsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		opCacheMu.Lock()
-		opCache = map[string]*OperatorProfile{}
+		for _, p := range opCache {
+			p.PhotoURL, p.PhotoState, p.photoAt = "", "", time.Time{}
+		}
 		opCacheMu.Unlock()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Cache de fotos públicas limpo. As fotos serão recarregadas automaticamente."})
 		return

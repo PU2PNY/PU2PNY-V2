@@ -41,6 +41,22 @@ stop_all() {
 	pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true
 }
 
+# Starts whichever enabled gateway is not running; safe to call at any time.
+start_gateways() {
+	mkdir -p "$PID_DIR" /var/log
+	[ -f /etc/mmdvmhost/enable.dmr ] && start_bg DMRGateway /usr/local/bin/DMRGateway /etc/mmdvmhost/DMRGateway.ini /var/log/dmrgateway.log
+	[ -f /etc/mmdvmhost/enable.ysf ] && start_bg YSFGateway /usr/local/bin/YSFGateway /etc/mmdvmhost/YSFGateway.ini /var/log/ysfgateway.log
+	[ -f /etc/mmdvmhost/enable.dgid ] && start_bg DGIdGateway /usr/local/bin/DGIdGateway /etc/mmdvmhost/DGIdGateway.ini /var/log/dgidgateway.log
+	[ -f /etc/mmdvmhost/enable.dstar ] && start_bg dstargateway /usr/local/bin/dstargateway /etc/mmdvmhost/dstargateway.cfg /var/log/dstargateway.log
+	[ -f /etc/mmdvmhost/enable.p25 ] && start_bg P25Gateway /usr/local/bin/P25Gateway /etc/mmdvmhost/P25Gateway.ini /var/log/p25gateway.log
+	[ -f /etc/mmdvmhost/enable.nxdn ] && start_bg NXDNGateway /usr/local/bin/NXDNGateway /etc/mmdvmhost/NXDNGateway.ini /var/log/nxdngateway.log
+	[ -f /etc/mmdvmhost/enable.pocsag ] && start_bg DAPNETGateway /usr/local/bin/DAPNETGateway /etc/mmdvmhost/DAPNETGateway.ini /var/log/dapnetgateway.log
+	[ -f /etc/mmdvmhost/enable.m17 ] && start_bg M17Gateway /usr/local/bin/M17Gateway /etc/mmdvmhost/M17Gateway.ini /var/log/mmdvm-m17gateway.log
+	[ -f /etc/mmdvmhost/enable.fm ] && start_bg FMGateway /usr/local/bin/FMGateway /etc/mmdvmhost/FMGateway.ini /var/log/fmgateway.log
+	[ -f /etc/mmdvmhost/enable.aprsgw ] && start_bg APRSGateway /usr/local/bin/APRSGateway /etc/mmdvmhost/APRSGateway.ini /var/log/aprsgateway.log
+	return 0
+}
+
 start_all() {
 	mkdir -p "$PID_DIR" /var/log /run/2pny-nextiondriver /var/log/dstargateway
 	# Do not start RF without a valid operator callsign
@@ -54,17 +70,8 @@ start_all() {
 	pidof mosquitto >/dev/null 2>&1 || mosquitto -d -c /etc/mosquitto.conf 2>/dev/null || true
 	sleep 0.3 2>/dev/null || true
 
-	# Start active protocol gateways first so local UDP ports are ready when MMDVM-Host boots
-	[ -f /etc/mmdvmhost/enable.dmr ] && start_bg DMRGateway /usr/local/bin/DMRGateway /etc/mmdvmhost/DMRGateway.ini /var/log/dmrgateway.log
-	[ -f /etc/mmdvmhost/enable.ysf ] && start_bg YSFGateway /usr/local/bin/YSFGateway /etc/mmdvmhost/YSFGateway.ini /var/log/ysfgateway.log
-	[ -f /etc/mmdvmhost/enable.dgid ] && start_bg DGIdGateway /usr/local/bin/DGIdGateway /etc/mmdvmhost/DGIdGateway.ini /var/log/dgidgateway.log
-	[ -f /etc/mmdvmhost/enable.dstar ] && start_bg dstargateway /usr/local/bin/dstargateway /etc/mmdvmhost/dstargateway.cfg /var/log/dstargateway.log
-	[ -f /etc/mmdvmhost/enable.p25 ] && start_bg P25Gateway /usr/local/bin/P25Gateway /etc/mmdvmhost/P25Gateway.ini /var/log/p25gateway.log
-	[ -f /etc/mmdvmhost/enable.nxdn ] && start_bg NXDNGateway /usr/local/bin/NXDNGateway /etc/mmdvmhost/NXDNGateway.ini /var/log/nxdngateway.log
-	[ -f /etc/mmdvmhost/enable.pocsag ] && start_bg DAPNETGateway /usr/local/bin/DAPNETGateway /etc/mmdvmhost/DAPNETGateway.ini /var/log/dapnetgateway.log
-	[ -f /etc/mmdvmhost/enable.m17 ] && start_bg M17Gateway /usr/local/bin/M17Gateway /etc/mmdvmhost/M17Gateway.ini /var/log/mmdvm-m17gateway.log
-	[ -f /etc/mmdvmhost/enable.fm ] && start_bg FMGateway /usr/local/bin/FMGateway /etc/mmdvmhost/FMGateway.ini /var/log/fmgateway.log
-	[ -f /etc/mmdvmhost/enable.aprsgw ] && start_bg APRSGateway /usr/local/bin/APRSGateway /etc/mmdvmhost/APRSGateway.ini /var/log/aprsgateway.log
+	# Gateways first so local UDP ports are ready when MMDVM-Host boots
+	start_gateways
 
 	# Start MMDVM-Host (owns the modem serial port exclusively)
 	[ -x "$MMDVM_BIN" ] || { echo "pu2pny-radio: MMDVM-Host missing"; return 1; }
@@ -112,6 +119,7 @@ start_all() {
 case "${1:-}" in
 	start) start_all ;;
 	stop) stop_all ;;
+	gateways) start_gateways ;;
 	restart) stop_all; sleep 1; start_all ;;
-	*) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
+	*) echo "usage: $0 {start|stop|restart|gateways}"; exit 1 ;;
 esac

@@ -3,13 +3,15 @@ import { useEffect, useState } from 'preact/hooks';
 // Client-side QRZ photo loader matching XLX026's xlx026LoadQrzPhoto() / xlx026HydrateQrzPhotos().
 // Resolves via local /api/qrz-photo?callsign=... (which uses XLX026 + QRZ public + HamQTH with 7-day persistent cache).
 const photoCache = new Map<string, string>();
+const missAt = new Map<string, number>(); // sem foto: tenta de novo depois de 1 min
+const MISS_MS = 60_000;
 const inFlight = new Map<string, Promise<string>>();
 
 export function normalizeCall(raw?: string): string {
-  return String(raw || '')
-    .toUpperCase()
-    .split('/')[0]
-    .replace(/[^A-Z0-9]/g, '');
+  // "PU2PNY-ND", "PU2PNY/DAR" e "CT7/PU2PNY" são o mesmo operador
+  const parts = String(raw || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const isCall = (p: string) => /^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,4}$/.test(p);
+  return parts.reduce((best, p) => (isCall(p) && (p.length > best.length || !isCall(best)) ? p : best), parts[0] || '');
 }
 
 export function getCachedQrzPhoto(raw?: string): string | undefined {
@@ -22,13 +24,14 @@ export function loadQrzPhoto(raw?: string): Promise<string> {
   const call = normalizeCall(raw);
   if (!call || call.length < 3) return Promise.resolve('');
   const cached = photoCache.get(call);
-  if (cached !== undefined) return Promise.resolve(cached);
+  if (cached) return Promise.resolve(cached);
+  if (Date.now() - (missAt.get(call) || 0) < MISS_MS || /^\d+$/.test(call)) return Promise.resolve('');
   const existing = inFlight.get(call);
   if (existing) return existing;
 
   const p = (async () => {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const timer = window.setTimeout(() => controller.abort(), 25000);
     try {
       const r = await fetch(`/api/qrz-photo?callsign=${encodeURIComponent(call)}`, {
         cache: 'no-store',
@@ -37,7 +40,7 @@ export function loadQrzPhoto(raw?: string): Promise<string> {
       const j = r.ok ? await r.json().catch(() => null) : null;
       const url = j && j.ok && j.photo && j.url ? String(j.url) : '';
       if (!url) {
-        photoCache.set(call, '');
+        missAt.set(call, Date.now());
         return '';
       }
       // Preload image to confirm it decodes cleanly before activating circular photo frame
@@ -47,10 +50,11 @@ export function loadQrzPhoto(raw?: string): Promise<string> {
         img.onerror = () => resolve(false);
         img.src = url;
       });
-      const finalUrl = ok ? url : '';
-      photoCache.set(call, finalUrl);
-      return finalUrl;
+      if (ok) photoCache.set(call, url);
+      else missAt.set(call, Date.now());
+      return ok ? url : '';
     } catch {
+      missAt.set(call, Date.now());
       return '';
     } finally {
       window.clearTimeout(timer);

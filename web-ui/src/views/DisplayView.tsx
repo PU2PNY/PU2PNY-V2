@@ -17,7 +17,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   const [cfg, setCfg] = useState<any>({
     type: 'nextion', connection: 'modem', port: 'modem', speed: 9600, layout: 3,
     use_nextion_drv: true, brightness: 80, idle_brightness: 25, rotation: 0,
-    invert: false, oled_type: 3, scroll: true, logo_saver: true, mmdvm_info: true, show_cpu_info: true,
+    invert: false, oled_type: 3, scroll: false, logo_saver: true, mmdvm_info: true, show_cpu_info: true,
     hd44780_rows: 2, hd44780_cols: 16, hd44780_addr: '0x27', lcdproc_host: 'localhost', lcdproc_port: 13666, tft_layout: 0,
   });
 
@@ -32,7 +32,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   useEffect(() => { load(); }, []);
 
   async function detectHardware() {
-    const op = startOp('Detectando display', 'Verificando barramento I2C (OLED) e portas USB...');
+    const op = startOp('Detectando display', 'Procurando telas ligadas ao hotspot...');
     try {
       const d = await postJSON('/api/display/detection', { action: 'detect' }, 15000);
       setDet(d);
@@ -41,7 +41,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   }
 
   async function saveDisplay() {
-    const op = startOp('Aplicando Display', 'Gravando configuração padrão MMDVM / NextionDriver e reiniciando rádio...');
+    const op = startOp('Aplicando Display', 'Salvando e reiniciando a tela...');
     try {
       const r = await postJSON('/api/display/override', {
         ...cfg,
@@ -58,7 +58,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   }
 
   async function testDisplay() {
-    const op = startOp('Testando Display', 'Enviando comando de teste e coletando log...');
+    const op = startOp('Testando Display', 'Enviando teste para a tela...');
     try {
       const r = await postJSON('/api/display/test', {}, 15000);
       setTestRes(r);
@@ -78,19 +78,16 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
       {/* Left column: Simple 3-step Display setup */}
       <section class="panel">
         <div class="panel-head">
-          <h2>Configuração do Display — Padrão MMDVM</h2>
+          <h2>Tela do hotspot</h2>
           <div class="btn-row">
             <span class={`chip mono ${det?.runtime?.active ? 'live-rx' : 'live-stby'}`}>
               <span class={`led ${det?.runtime?.active ? 'g' : 'm'}`} />
-              {det?.runtime?.active ? `Ativo (${det.runtime.driver})` : 'Parado'}
+              {det?.runtime?.active ? 'Ligada' : 'Desligada'}
             </span>
             <button type="button" class="btn sm" onClick={detectHardware}>Detectar telas</button>
           </div>
         </div>
 
-        <p class="dim" style="margin:0 0 10px;font-size:12px">
-          Escolha o modelo do display conectado ao hotspot. Todos usam o padrão oficial MMDVM com dados de rádio, IP e temperatura/CPU sem disputa de porta serial.
-        </p>
 
         {/* Step 1: Screen type */}
         <div class="profile-strip" style="margin-bottom:14px">
@@ -217,7 +214,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
         {/* Step 3: Save & Test */}
         <div class="btn-row">
           <button type="button" class="btn primary" onClick={saveDisplay}>Salvar e Aplicar</button>
-          <button type="button" class="btn" onClick={testDisplay}>Testar Display / Ver Log</button>
+          <button type="button" class="btn" onClick={testDisplay}>Testar tela</button>
         </div>
 
         {testRes && (
@@ -241,49 +238,42 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
       <div style="display:flex;flex-direction:column;gap:12px">
         <section class="panel">
           <div class="panel-head">
-            <h2>Prévia dos Dados Enviados à Tela</h2>
+            <h2>O que aparece na tela</h2>
             <span class="proto-pill">{cfg.type === 'nextion' ? `Nextion L${cfg.layout}` : cfg.type.toUpperCase()}</span>
           </div>
           <div class="disp-mock">
-            <div style="display:flex;justify-content:space-between;font-size:11px;color:#38bdf8;margin-bottom:6px">
-              <span>{radioCfg.callsign || 'PU2PNY'} / {radioCfg.dmr_id || '0000000'}</span>
+            <div style="display:flex;justify-content:space-between;font-size:11px;color:#9fb4c7;margin-bottom:6px">
+              <span>{radioCfg.callsign || 'PU2PNY'} / {radioCfg.dmr_id || '—'}</span>
               <span>{radioCfg.protocol || 'MMDVM'}</span>
             </div>
-            <div style="font-size:17px;font-weight:800;letter-spacing:0.04em;margin-bottom:6px;color:#10b981">
-              {radioCfg.rx_hz ? `${hzToMHz(radioCfg.rx_hz)} MHz` : '439.500000 MHz'}
+            <div style="font-size:17px;font-weight:800;letter-spacing:0.04em;margin-bottom:6px;color:#e8e6e1">
+              {radioCfg.rx_hz ? `${hzToMHz(radioCfg.rx_hz)} MHz` : '—'}
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px;color:#cbd5e1;border-top:1px solid #1e334d;padding-top:6px">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11px;color:#cbd5e1;border-top:1px solid #33373b;padding-top:6px">
               <span>IP: {ipNow}</span>
               <span>CPU: {tel.cpu_percent ?? '—'}%</span>
               <span>TEMP: {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</span>
               <span>RAM: {tel.memory_percent != null ? `${Number(tel.memory_percent).toFixed(1)}%` : '—'}</span>
             </div>
           </div>
-          <div class="dim" style="font-size:11.5px;margin-top:8px">
-            Em modo <b>ON7LDS L3</b>, o NextionDriver também consulta o banco local <b>DMRIds.dat</b> (atualizado a cada 12h) para exibir indicativo e nome do operador em vez de apenas o número DMR ID.
-          </div>
         </section>
 
         <section class="panel">
-          <div class="panel-head"><h2>Hardware de Tela Detectado</h2></div>
+          <div class="panel-head"><h2>Telas encontradas</h2></div>
           <div class="kv-list">
             <div class="kv">
-              <span>Nextion na Placa MMDVM</span>
+              <span>Nextion na placa MMDVM</span>
               <b class="ok">Suportado (9600 bps)</b>
             </div>
             <div class="kv">
-              <span>Portas USB-TTL</span>
+              <span>Nextion por USB</span>
               <b class="mono">{usbPorts.length > 0 ? usbPorts.join(', ') : 'Nenhuma conectada'}</b>
             </div>
             <div class="kv">
-              <span>OLED I2C (/dev/i2c-1)</span>
+              <span>OLED</span>
               <b class={det?.oled?.detected ? 'ok' : 'dim'}>
                 {det?.oled?.detected ? `Detectado (${det.oled.address})` : 'Não detectado'}
               </b>
-            </div>
-            <div class="kv">
-              <span>Driver em Execução</span>
-              <b class="mono">{det?.runtime?.driver || '—'}</b>
             </div>
           </div>
         </section>
