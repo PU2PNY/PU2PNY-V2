@@ -16,6 +16,8 @@ import (
 
 func setupTestEnv(t *testing.T) (tmp string) {
 	t.Helper()
+	resetOperatorLookups()
+	t.Cleanup(resetOperatorLookups)
 	tmp = t.TempDir()
 	setupDataDir = filepath.Join(tmp, "data")
 	dataDir = setupDataDir
@@ -636,7 +638,7 @@ func TestR8NextionDisplayAndOTACache(t *testing.T) {
 	origData := setupDataDir
 	wwwDir = tmpWww
 	setupDataDir = t.TempDir()
-	t.Cleanup(func() { wwwDir = origWww; setupDataDir = origData })
+	t.Cleanup(func() { resetOperatorLookups(); wwwDir = origWww; setupDataDir = origData })
 	_ = writeSetupState("setup-complete", []byte("complete\n"))
 	_ = saveConfig(Config{Callsign: "PU2PNY", Protocol: "DMR", RXHz: 439125000})
 
@@ -765,10 +767,12 @@ func TestR9YSFJsonVoicesRFPoweroffAndNextionL3(t *testing.T) {
 }
 
 func TestR10PublicQRZYSFBufferGatewayAndNetQuality(t *testing.T) {
+	resetOperatorLookups()
 	tmp := t.TempDir()
 	oldData, oldSetup, oldMMDVM, oldPhoto := dataDir, setupDataDir, mmdvmDir, photoCacheDir
 	dataDir, setupDataDir, mmdvmDir, photoCacheDir = tmp, tmp, filepath.Join(tmp, "mmdvm"), filepath.Join(tmp, "photos")
 	defer func() {
+		resetOperatorLookups()
 		dataDir, setupDataDir, mmdvmDir, photoCacheDir = oldData, oldSetup, oldMMDVM, oldPhoto
 	}()
 
@@ -845,6 +849,141 @@ func TestR10PublicQRZYSFBufferGatewayAndNetQuality(t *testing.T) {
 	nq := netQualitySnapshot()
 	if nq["health"] != "best" || nq["quality_label"] != "Excelente" {
 		t.Fatalf("unexpected netQualitySnapshot: %+v", nq)
+	}
+}
+
+func TestR11ModemDetectDMRPerSlotQRZPhotoAndAtomicSync(t *testing.T) {
+	resetOperatorLookups()
+	tmp := t.TempDir()
+	origData, origMmdvm, origCache, origXLX, origFW := setupDataDir, mmdvmDir, photoCacheDir, xlxQRZBaseURL, modemFWCacheFile
+	defer func() {
+		resetOperatorLookups()
+		setupDataDir, mmdvmDir, photoCacheDir, xlxQRZBaseURL, modemFWCacheFile = origData, origMmdvm, origCache, origXLX, origFW
+		hwMu.Lock()
+		hwCache = nil
+		hwMu.Unlock()
+	}()
+	setupDataDir = tmp
+	mmdvmDir = filepath.Join(tmp, "mmdvm")
+	photoCacheDir = filepath.Join(tmp, "qrz-photos")
+	modemFWCacheFile = filepath.Join(tmp, "modem-fw.txt")
+
+	// 1. Modem firmware classification (Dual vs Simplex)
+	_, vDual, dcDual, _ := classifyModemFirmware("I: 1970-01-01 00:00:09.547 MMDVM protocol version: 1, description: MMDVM_HS_Dual_Hat-v1.5.2 20201108 14.7456MHz dual ADF7021 FW by CA6JAU GitID #89daa20")
+	if vDual != "duplex" || !dcDual {
+		t.Fatalf("expected dual hat duplex=true, got variant=%q duplex=%v", vDual, dcDual)
+	}
+	_, vSimp, dcSimp, _ := classifyModemFirmware("MMDVM_HS_Hat-v1.4.17 20190529 14.7456MHz ADF7021 FW")
+	if vSimp != "simplex" || dcSimp {
+		t.Fatalf("expected simplex hat duplex=false, got variant=%q duplex=%v", vSimp, dcSimp)
+	}
+
+	// 2. Simplex hardware guard forces Duplex=0 + Slot1=0/Slot2=1 even if profile requested repeater + TS1
+	hwMu.Lock()
+	hwCache = map[string]any{"mmdvm": map[string]any{"variant": "simplex", "duplex_capable": false, "board_label": "MMDVM Simplex"}}
+	hwMu.Unlock()
+	cSimp := Config{
+		Callsign: "PU2PNY", DMRID: "7241465", Protocol: "DMR",
+		NetworkKind: "BrandMeister", ServerName: "BM_7242_Brazil",
+		ServerAddress: "7242.master.brandmeister.network", ServerPort: 62031, ServerPassword: "secret",
+		UseMode: "repeater", RXHz: 434000000, TXHz: 439000000, ColorCode: 1, DMRSlot: "1",
+		DMRSlot1TGs: "724, 7242", Public: true,
+	}
+	hostSimp := renderMMDVMHostINI(cSimp)
+	for _, want := range []string{"Duplex=0", "Slot1=0", "Slot2=1", "Slot2TGWhiteList=724,7242"} {
+		if !strings.Contains(hostSimp, want) {
+			t.Fatalf("simplex host INI missing %q:\n%s", want, hostSimp)
+		}
+	}
+	if err := writeAllRadioConfigs(cSimp); err != nil {
+		t.Fatalf("writeAllRadioConfigs simplex failed: %v", err)
+	}
+	gwSimp := readFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
+	for _, want := range []string{"Address=127.0.0.1", "[Dynamic TG Control]", "TGRewrite0=2,1,1,1,9999998", "SrcRewrite0=1,1,2,1,9999998"} {
+		if !strings.Contains(gwSimp, want) {
+			t.Fatalf("simplex DMRGateway.ini missing %q:\n%s", want, gwSimp)
+		}
+	}
+
+	// 3. Dual Hat with independent BrandMeister (TS2) + FreeDMR (TS1) and per-slot TGs
+	hwMu.Lock()
+	hwCache = map[string]any{"mmdvm": map[string]any{"variant": "duplex", "duplex_capable": true, "board_label": "MMDVM Dual (Simplex / Duplex 2 Slots)"}}
+	hwMu.Unlock()
+	cDual := Config{
+		Callsign: "PU2PNY", DMRID: "7241465", Protocol: "DMR",
+		NetworkKind: "BrandMeister", ServerName: "BM_7242_Brazil",
+		ServerAddress: "7242.master.brandmeister.network", ServerPort: 62031, ServerPassword: "bmpw",
+		UseMode: "repeater", RXHz: 434000000, TXHz: 439000000, ColorCode: 1, DMRSlot: "both",
+		DMRSlot1TGs: "724,91", DMRSlot2TGs: "724942",
+		DMRNet2Enabled: true, DMRNet2Kind: "FreeDMR", DMRNet2Name: "FreeDMR_Brasil",
+		DMRNet2Address: "br.freedmr.uk", DMRNet2Port: 62031, DMRNet2Pass: "fdpw",
+		Public: true,
+	}
+	hostDual := renderMMDVMHostINI(cDual)
+	for _, want := range []string{"Duplex=1", "Slot1=1", "Slot2=1", "Slot1TGWhiteList=724,91", "Slot2TGWhiteList=724942"} {
+		if !strings.Contains(hostDual, want) {
+			t.Fatalf("dual host INI missing %q:\n%s", want, hostDual)
+		}
+	}
+	if err := writeAllRadioConfigs(cDual); err != nil {
+		t.Fatalf("writeAllRadioConfigs dual failed: %v", err)
+	}
+	gwDual := readFile(filepath.Join(mmdvmDir, "DMRGateway.ini"))
+	for _, want := range []string{
+		"[DMR Network 1]", "Id=724146502", "Local=62033", "PassAllTG=2",
+		"[DMR Network 2]", "Name=FreeDMR_Brasil", "Id=724146501", "Local=62034", "Options=TS1_1=724;TS1_2=91;", "PassAllTG=1",
+	} {
+		if !strings.Contains(gwDual, want) {
+			t.Fatalf("dual DMRGateway.ini missing %q:\n%s", want, gwDual)
+		}
+	}
+	// Never emit RPTO Options= on BrandMeister network 1
+	bmBlock := strings.Split(gwDual, "[DMR Network 2]")[0]
+	if strings.Contains(bmBlock, "Options=") {
+		t.Fatalf("BrandMeister section must not contain Options=:\n%s", bmBlock)
+	}
+
+	// 4. XLX026-compatible /api/qrz-photo JSON & image=1 handler (mocked upstream)
+	pngBytes := append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, make([]byte, 80)...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("image") == "1" {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngBytes)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"callsign":"PU2PNY","photo":true,"url":"/api/qrz-photo.php?callsign=PU2PNY&image=1&v=1","cache":"hit"}`))
+	}))
+	defer srv.Close()
+	xlxQRZBaseURL = srv.URL
+
+	rec := httptest.NewRecorder()
+	qrzPhotoAPIHandler(rec, httptest.NewRequest(http.MethodGet, "/api/qrz-photo?callsign=PU2PNY", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"photo":true`) || !strings.Contains(rec.Body.String(), "/api/qrz-photo?callsign=PU2PNY") {
+		t.Fatalf("unexpected /api/qrz-photo JSON response: %d %s", rec.Code, rec.Body.String())
+	}
+	recImg := httptest.NewRecorder()
+	qrzPhotoAPIHandler(recImg, httptest.NewRequest(http.MethodGet, "/api/qrz-photo?callsign=PU2PNY&image=1", nil))
+	if recImg.Code != 200 || !strings.Contains(recImg.Header().Get("Cache-Control"), "max-age=604800") || len(recImg.Body.Bytes()) != len(pngBytes) {
+		t.Fatalf("unexpected /api/qrz-photo image response: code=%d cc=%q len=%d", recImg.Code, recImg.Header().Get("Cache-Control"), len(recImg.Body.Bytes()))
+	}
+
+	// 5. writeFileAtomicSync persists data cleanly without leaving .tmp
+	target := filepath.Join(tmp, "atomic.json")
+	if err := writeFileAtomicSync(target, []byte(`{"ok":true}`), 0o600); err != nil {
+		t.Fatalf("writeFileAtomicSync failed: %v", err)
+	}
+	if _, err := os.Stat(target + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("stale .tmp file left behind after writeFileAtomicSync")
+	}
+	if got := strings.TrimSpace(readFile(target)); got != `{"ok":true}` {
+		t.Fatalf("unexpected atomic content: %q", got)
+	}
+
+	// 6. renderWPAConf omits BSSID pin so mesh/dual-band routers reconnect after power cut
+	wpa := renderWPAConf(WifiProfile{SSID: "PU2PNY_800MB", Password: "pw", BSSID: "AA:BB:CC:DD:EE:FF"}, "BR")
+	if strings.Contains(wpa, "bssid=") {
+		t.Fatalf("renderWPAConf must not pin bssid:\n%s", wpa)
 	}
 }
 

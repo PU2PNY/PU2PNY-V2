@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,18 +50,68 @@ const (
 )
 
 var (
-	photoCacheDir = envOr("PU2PNY_PHOTO_CACHE_DIR", "/var/cache/pu2pny/photos")
-	opCacheMu     sync.Mutex
-	opCache       = map[string]*OperatorProfile{}
-	opInFlight    = map[string]bool{}
-	opCallRx      = regexp.MustCompile(`^[A-Z0-9]{3,12}(?:/[A-Z0-9]{1,6})?$`)
-	opIDRx        = regexp.MustCompile(`^[0-9]{5,9}$`)
-	ogImageRx1    = regexp.MustCompile(`(?i)<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']`)
-	ogImageRx2    = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']`)
-	qrzMyPicRx    = regexp.MustCompile(`(?i)<img[^>]+id=["']mypic["'][^>]+src=["']([^"']+)["']`)
-	qrzNameRx     = regexp.MustCompile(`(?i)<span[^>]+class=["'][^"']*csgn[^"']*["'][^>]*>[^<]*</span>\s*<[^>]+>([^<]{3,64})<`)
-	hamqthPicRx   = regexp.MustCompile(`(?i)https://(?:www\.)?hamqth\.com/images/[^"' <>]+\.(?:jpg|jpeg|png|webp)`)
+	photoCacheDirEnv = strings.TrimSpace(os.Getenv("PU2PNY_PHOTO_CACHE_DIR"))
+	photoCacheDir    = envOr("PU2PNY_PHOTO_CACHE_DIR", "/var/lib/pu2pny/qrz-photos")
+	xlxQRZBaseURL    = envOr("PU2PNY_XLX_QRZ_URL", "https://xlx026.net/api/qrz-photo.php")
+	opCacheMu        sync.Mutex
+	opCache          = map[string]*OperatorProfile{}
+	opInFlight       = map[string]bool{}
+	opLookupWG       sync.WaitGroup
+	opLookupCtxMu    sync.Mutex
+	opLookupCtx      context.Context
+	opLookupCancel   context.CancelFunc
+	opCallRx         = regexp.MustCompile(`^[A-Z0-9]{3,12}(?:/[A-Z0-9]{1,6})?$`)
+	opIDRx           = regexp.MustCompile(`^[0-9]{5,9}$`)
+	ogImageRx1       = regexp.MustCompile(`(?i)<meta\s+[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']`)
+	ogImageRx2       = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["']`)
+	qrzMyPicRx       = regexp.MustCompile(`(?i)<img[^>]+id=["']mypic["'][^>]+src=["']([^"']+)["']`)
+	qrzNameRx        = regexp.MustCompile(`(?i)<span[^>]+class=["'][^"']*csgn[^"']*["'][^>]*>[^<]*</span>\s*<[^>]+>([^<]{3,64})<`)
+	hamqthPicRx      = regexp.MustCompile(`(?i)https://(?:www\.)?hamqth\.com/images/[^"' <>]+\.(?:jpg|jpeg|png|webp)`)
 )
+
+func currentOpLookupCtx() context.Context {
+	opLookupCtxMu.Lock()
+	defer opLookupCtxMu.Unlock()
+	if opLookupCtx == nil {
+		opLookupCtx, opLookupCancel = context.WithCancel(context.Background())
+	}
+	return opLookupCtx
+}
+
+func resetOperatorLookups() {
+	opLookupCtxMu.Lock()
+	if opLookupCancel != nil {
+		opLookupCancel()
+	}
+	opLookupCtx, opLookupCancel = context.WithCancel(context.Background())
+	opLookupCtxMu.Unlock()
+	opLookupWG.Wait()
+}
+
+func photoCacheDirPath() string {
+	if photoCacheDirEnv != "" {
+		return photoCacheDir
+	}
+	if setupDataDir != "" && setupDataDir != "/var/lib/pu2pny" && photoCacheDir == "/var/lib/pu2pny/qrz-photos" {
+		return filepath.Join(setupDataDir, "qrz-photos")
+	}
+	return photoCacheDir
+}
+
+func sanitizeCallBase(call string) string {
+	call = strings.ToUpper(strings.TrimSpace(call))
+	if i := strings.IndexByte(call, '/'); i > 0 {
+		call = call[:i]
+	}
+	var b strings.Builder
+	for i := 0; i < len(call); i++ {
+		ch := call[i]
+		if (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
 
 var countryCodeMap = map[string]string{
 	"brazil": "BR", "brasil": "BR", "united states": "US", "usa": "US",
@@ -76,12 +127,12 @@ var countryCodeMap = map[string]string{
 
 func operatorPhotoPath(call string) string {
 	safe := strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(call)), "/", "_")
-	return filepath.Join(photoCacheDir, safe+".img")
+	return filepath.Join(photoCacheDirPath(), safe+".img")
 }
 
 func operatorPhotoMetaPath(call string) string {
 	safe := strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(call)), "/", "_")
-	return filepath.Join(photoCacheDir, safe+".json")
+	return filepath.Join(photoCacheDirPath(), safe+".json")
 }
 
 func formatAnyID(v any) string {
@@ -271,12 +322,40 @@ func readPhotoMeta(call string) *photoCacheMeta {
 }
 
 func writePhotoMeta(call string, m photoCacheMeta) {
-	_ = os.MkdirAll(photoCacheDir, 0o755)
+	dir := photoCacheDirPath()
+	_ = os.MkdirAll(dir, 0o755)
 	if b, err := json.Marshal(m); err == nil {
-		tmp := operatorPhotoMetaPath(call) + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
-			_ = os.Rename(tmp, operatorPhotoMetaPath(call))
+		_ = writeFileAtomicSync(operatorPhotoMetaPath(call), b, 0o644)
+	}
+}
+
+func prunePhotoCache(maxImgs int) {
+	dir := photoCacheDirPath()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type imgFile struct {
+		name string
+		mod  time.Time
+	}
+	var imgs []imgFile
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".img") {
+			continue
 		}
+		if fi, err := e.Info(); err == nil {
+			imgs = append(imgs, imgFile{name: e.Name(), mod: fi.ModTime()})
+		}
+	}
+	if len(imgs) <= maxImgs {
+		return
+	}
+	sort.Slice(imgs, func(i, j int) bool { return imgs[i].mod.Before(imgs[j].mod) })
+	for i := 0; i < len(imgs)-maxImgs; i++ {
+		_ = os.Remove(filepath.Join(dir, imgs[i].name))
+		meta := strings.TrimSuffix(imgs[i].name, ".img") + ".json"
+		_ = os.Remove(filepath.Join(dir, meta))
 	}
 }
 
@@ -309,14 +388,39 @@ func extractQRZPublicImageURL(pageHTML string) string {
 	return ""
 }
 
-// fetchQRZPhoto fetches the operator's PUBLIC QRZ profile photo (no login required)
-// with a 7-day positive disk cache and 12-hour negative cache, matching XLX-Modern-Dashboard.
-func fetchQRZPhoto(ctx context.Context, call string) string {
-	call = strings.ToUpper(strings.TrimSpace(call))
-	// Strip portable/mobile suffix (e.g. PU2PNY/P -> PU2PNY) for QRZ public page
-	if i := strings.IndexByte(call, '/'); i > 0 {
-		call = call[:i]
+func qrzPublicPhotoURL(call string, ver int64) string {
+	return "/api/qrz-photo?callsign=" + url.QueryEscape(call) + "&image=1&v=" + strconv.FormatInt(ver, 10)
+}
+
+func fetchQRZPhotoFromXLX(ctx context.Context, call string) ([]byte, bool) {
+	if strings.TrimSpace(xlxQRZBaseURL) == "" {
+		return nil, false
 	}
+	metaURL := xlxQRZBaseURL + "?callsign=" + url.QueryEscape(call)
+	raw, err := httpFetchPublic(ctx, metaURL, "application/json", 64*1024)
+	if err != nil {
+		return nil, false
+	}
+	var res struct {
+		OK    bool   `json:"ok"`
+		Photo bool   `json:"photo"`
+		URL   string `json:"url"`
+	}
+	if json.Unmarshal(raw, &res) != nil || !res.OK || !res.Photo {
+		return nil, false
+	}
+	imgURL := xlxQRZBaseURL + "?callsign=" + url.QueryEscape(call) + "&image=1"
+	imgBytes, err := httpFetchPublic(ctx, imgURL, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20)
+	if err != nil || !validImageBytes(imgBytes) {
+		return nil, false
+	}
+	return imgBytes, true
+}
+
+// fetchQRZPhoto fetches the operator's PUBLIC QRZ profile photo (no login required)
+// with a 7-day positive disk cache and 12-hour negative cache, matching XLX026's qrz-photo.php.
+func fetchQRZPhoto(ctx context.Context, call string) string {
+	call = sanitizeCallBase(call)
 	if !opCallRx.MatchString(call) {
 		return ""
 	}
@@ -327,15 +431,13 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 	// 1. Fresh positive or negative cache hit
 	if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
 		age := time.Since(st.ModTime())
+		ver := st.ModTime().Unix()
 		if meta != nil && meta.FetchedAt > 0 {
 			age = now.Sub(time.Unix(meta.FetchedAt, 0))
+			ver = meta.FetchedAt
 		}
 		if age >= 0 && age < qrzPositiveTTL {
-			ver := st.ModTime().Unix()
-			if meta != nil && meta.FetchedAt > 0 {
-				ver = meta.FetchedAt
-			}
-			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(ver, 10)
+			return qrzPublicPhotoURL(call, ver)
 		}
 	} else if meta != nil && !meta.Photo && meta.FetchedAt > 0 {
 		age := now.Sub(time.Unix(meta.FetchedAt, 0))
@@ -344,47 +446,52 @@ func fetchQRZPhoto(ctx context.Context, call string) string {
 		}
 	}
 
-	// 2. Fetch public QRZ bio page (exact XLX-Modern-Dashboard pattern)
-	imgURL := ""
-	if page, err := httpFetchPublic(ctx, "https://www.qrz.com/db/"+url.PathEscape(call), "text/html,application/xhtml+xml", 768*1024); err == nil {
-		imgURL = extractQRZPublicImageURL(string(page))
+	var imgBytes []byte
+
+	// 2. Primary source: XLX026 public QRZ photo endpoint (avoids Cloudflare blocks on datacenter/ISP IPs)
+	if b, ok := fetchQRZPhotoFromXLX(ctx, call); ok {
+		imgBytes = b
 	}
 
-	// 3. Secondary public fallback: HamQTH (no login required)
-	if imgURL == "" {
-		if page, err := httpFetchPublic(ctx, "https://www.hamqth.com/"+url.PathEscape(call), "text/html,application/xhtml+xml", 512*1024); err == nil {
-			if m := hamqthPicRx.FindString(string(page)); m != "" {
-				imgURL = m
+	// 3. Secondary source: direct public QRZ bio page (cdn-bio.qrz.com / files.qrz.com)
+	if len(imgBytes) == 0 {
+		imgURL := ""
+		if page, err := httpFetchPublic(ctx, "https://www.qrz.com/db/"+url.PathEscape(call), "text/html,application/xhtml+xml", 768*1024); err == nil {
+			imgURL = extractQRZPublicImageURL(string(page))
+		}
+		// 4. Tertiary public fallback: HamQTH (no login required)
+		if imgURL == "" {
+			if page, err := httpFetchPublic(ctx, "https://www.hamqth.com/"+url.PathEscape(call), "text/html,application/xhtml+xml", 512*1024); err == nil {
+				if m := hamqthPicRx.FindString(string(page)); m != "" {
+					imgURL = m
+				}
+			}
+		}
+		if imgURL != "" {
+			if b, err := httpFetchPublic(ctx, imgURL, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20); err == nil && validImageBytes(b) {
+				imgBytes = b
 			}
 		}
 	}
 
-	if imgURL == "" {
+	if len(imgBytes) == 0 {
 		// Stale-while-error: keep serving existing cached photo if we already have one on disk!
 		if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
-			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(st.ModTime().Unix(), 10)
+			return qrzPublicPhotoURL(call, st.ModTime().Unix())
 		}
 		writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: false, FetchedAt: now.Unix()})
 		return ""
 	}
-
-	imgBytes, err := httpFetchPublic(ctx, imgURL, "image/avif,image/webp,image/apng,image/*,*/*;q=0.8", 3<<20)
-	if err != nil || !validImageBytes(imgBytes) {
-		if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
-			return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(st.ModTime().Unix(), 10)
-		}
+	dir := photoCacheDirPath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
-	if err := os.MkdirAll(photoCacheDir, 0o755); err != nil {
-		return ""
-	}
-	tmp := dest + ".tmp"
-	if os.WriteFile(tmp, imgBytes, 0o644) == nil && os.Rename(tmp, dest) == nil {
+	if err := writeFileAtomicSync(dest, imgBytes, 0o644); err == nil {
 		ts := now.Unix()
 		writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: true, File: filepath.Base(dest), FetchedAt: ts})
-		return "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(ts, 10)
+		prunePhotoCache(250)
+		return qrzPublicPhotoURL(call, ts)
 	}
-	_ = os.Remove(tmp)
 	return ""
 }
 
@@ -542,18 +649,21 @@ func getCachedOperator(key string) *OperatorProfile {
 	}
 	if !opInFlight[key] {
 		opInFlight[key] = true
-		go func(k string) {
+		parentCtx := currentOpLookupCtx()
+		opLookupWG.Add(1)
+		go func(pctx context.Context, k string) {
+			defer opLookupWG.Done()
 			defer func() {
 				opCacheMu.Lock()
 				delete(opInFlight, k)
 				opCacheMu.Unlock()
 			}()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(pctx, 10*time.Second)
 			defer cancel()
 			if prof := lookupOperator(ctx, k); prof != nil {
 				broadcastLiveSSE()
 			}
-		}(key)
+		}(parentCtx, key)
 	}
 	if p, ok := opCache[key]; ok {
 		cp := *p
@@ -620,16 +730,19 @@ func operatorPhotoUploadHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "formato não suportado (use JPG, PNG ou WEBP)"})
 		return
 	}
-	if err := os.MkdirAll(photoCacheDir, 0o755); err != nil {
+	dir := photoCacheDirPath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao criar diretório de fotos"})
 		return
 	}
 	dest := operatorPhotoPath(call)
-	if err := os.WriteFile(dest, imgBytes, 0o644); err != nil {
+	if err := writeFileAtomicSync(dest, imgBytes, 0o644); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao gravar foto"})
 		return
 	}
-	photoURL := "/api/operator/photo/" + filepath.Base(dest) + "?v=" + strconv.FormatInt(time.Now().Unix(), 10)
+	ts := time.Now().Unix()
+	writePhotoMeta(call, photoCacheMeta{Callsign: call, Photo: true, File: filepath.Base(dest), FetchedAt: ts})
+	photoURL := qrzPublicPhotoURL(sanitizeCallBase(call), ts)
 	opCacheMu.Lock()
 	if p, ok := opCache[call]; ok {
 		p.PhotoURL = photoURL
@@ -654,7 +767,7 @@ func operatorPhotoHandler(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasSuffix(name, ".img") {
 		name += ".img"
 	}
-	full := filepath.Join(photoCacheDir, name)
+	full := filepath.Join(photoCacheDirPath(), name)
 	data, err := os.ReadFile(full)
 	if err != nil || len(data) < 16 {
 		http.NotFound(w, r)
@@ -662,15 +775,107 @@ func operatorPhotoHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ct := http.DetectContentType(data)
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
 
+// qrzPhotoAPIHandler implements the exact XLX026 qrz-photo.php contract:
+//   - GET /api/qrz-photo?callsign=PU2PNY         -> {"ok":true,"callsign":"PU2PNY","photo":true,"url":"/api/qrz-photo?callsign=PU2PNY&image=1&v=...","cache":"hit|miss|stale"}
+//   - GET /api/qrz-photo?callsign=PU2PNY&image=1 -> binary image with 7-day immutable Cache-Control
+func qrzPhotoAPIHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "GET required", http.StatusMethodNotAllowed)
+		return
+	}
+	call := sanitizeCallBase(r.URL.Query().Get("callsign"))
+	if call == "" {
+		call = sanitizeCallBase(r.URL.Query().Get("q"))
+	}
+	wantImage := r.URL.Query().Get("image") == "1"
+	if !opCallRx.MatchString(call) {
+		if wantImage {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, 400, map[string]any{"ok": false, "photo": false, "error": "invalid callsign"})
+		return
+	}
+
+	dest := operatorPhotoPath(call)
+	meta := readPhotoMeta(call)
+	now := time.Now()
+	cacheState := "miss"
+	freshHit := false
+	if st, err := os.Stat(dest); err == nil && st.Size() > 64 {
+		age := time.Since(st.ModTime())
+		if meta != nil && meta.FetchedAt > 0 {
+			age = now.Sub(time.Unix(meta.FetchedAt, 0))
+		}
+		if age >= 0 && age < qrzPositiveTTL {
+			cacheState = "hit"
+			freshHit = true
+		} else {
+			cacheState = "stale"
+		}
+	} else if meta != nil && !meta.Photo && meta.FetchedAt > 0 {
+		if age := now.Sub(time.Unix(meta.FetchedAt, 0)); age >= 0 && age < qrzNegativeTTL {
+			if wantImage {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "callsign": call, "photo": false, "url": "", "cache": "hit"})
+			return
+		}
+	}
+
+	photoURL := ""
+	if freshHit {
+		ver := int64(0)
+		if meta != nil && meta.FetchedAt > 0 {
+			ver = meta.FetchedAt
+		} else if st, err := os.Stat(dest); err == nil {
+			ver = st.ModTime().Unix()
+		}
+		photoURL = qrzPublicPhotoURL(call, ver)
+	} else {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		photoURL = fetchQRZPhoto(ctx, call)
+	}
+
+	if wantImage {
+		data, err := os.ReadFile(dest)
+		if err != nil || len(data) < 16 || photoURL == "" {
+			http.NotFound(w, r)
+			return
+		}
+		ct := http.DetectContentType(data)
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "public, max-age=604800, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(data)
+		}
+		return
+	}
+
+	writeJSON(w, 200, map[string]any{
+		"ok":       true,
+		"callsign": call,
+		"photo":    photoURL != "",
+		"url":      photoURL,
+		"cache":    cacheState,
+	})
+}
+
 func qrzCredsHandler(w http.ResponseWriter, r *http.Request) {
+	dir := photoCacheDirPath()
 	if r.Method == http.MethodGet {
 		cached := 0
-		if ents, err := os.ReadDir(photoCacheDir); err == nil {
+		if ents, err := os.ReadDir(dir); err == nil {
 			for _, e := range ents {
 				if strings.HasSuffix(e.Name(), ".img") {
 					cached++
@@ -697,9 +902,9 @@ func qrzCredsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in)
 	if in.Action == "clear-cache" {
-		if ents, err := os.ReadDir(photoCacheDir); err == nil {
+		if ents, err := os.ReadDir(dir); err == nil {
 			for _, e := range ents {
-				_ = os.Remove(filepath.Join(photoCacheDir, e.Name()))
+				_ = os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
 		opCacheMu.Lock()

@@ -99,9 +99,6 @@ func renderWPAConf(p WifiProfile, country string) string {
 	fmt.Fprintf(&b, "country=%s\n", strings.ToUpper(country))
 	fmt.Fprintf(&b, "network={\n")
 	fmt.Fprintf(&b, "\tssid=\"%s\"\n", wpaEscape(p.SSID))
-	if strings.TrimSpace(p.BSSID) != "" {
-		fmt.Fprintf(&b, "\tbssid=%s\n", strings.TrimSpace(p.BSSID))
-	}
 	if strings.TrimSpace(p.Password) == "" {
 		fmt.Fprintf(&b, "\tkey_mgmt=NONE\n")
 	} else {
@@ -143,7 +140,7 @@ func connectProfile(p WifiProfile, country string, timeoutSec int) (string, erro
 // 3. If neither succeeds (or none saved), start recovery AP PU2PNY-V2
 // 4. Periodically watch Wi-Fi health and failover/recover automatically
 func bootNetworkManager() {
-	trySavedOrAP := func() {
+	trySavedOrAP := func(isBoot bool) {
 		wifiConnectMu.Lock()
 		defer wifiConnectMu.Unlock()
 		st := loadWifiProfiles()
@@ -152,6 +149,14 @@ func bootNetworkManager() {
 			if ip, err := connectProfile(*st.Primary, st.Country, 20); err == nil {
 				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 				return
+			}
+			if isBoot {
+				time.Sleep(2 * time.Second)
+				setWifi("connecting", "Tentando novamente rede principal "+st.Primary.SSID+"...", nil)
+				if ip, err := connectProfile(*st.Primary, st.Country, 22); err == nil {
+					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://pu2pny.local", map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
+					return
+				}
 			}
 		}
 		if st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != "" {
@@ -167,7 +172,7 @@ func bootNetworkManager() {
 		setWifi("recovery_ap", "AP de recuperação PU2PNY-V2 ativo em http://10.43.0.1 (ou http://pu2pny.local).", nil)
 	}
 
-	trySavedOrAP()
+	trySavedOrAP(true)
 
 	// Watchdog: ALWAYS guarantee either STA+IP or recovery AP hostapd is running!
 	lostCount := 0
@@ -195,11 +200,11 @@ func bootNetworkManager() {
 			continue
 		}
 		if apActive {
-			// Recovery AP is active; retry saved Wi-Fi every ~3 min
+			// Recovery AP is active; retry saved Wi-Fi every ~45s
 			lostCount++
-			if lostCount >= 12 {
+			if lostCount >= 3 {
 				lostCount = 0
-				trySavedOrAP()
+				trySavedOrAP(false)
 			}
 			continue
 		}
@@ -207,7 +212,7 @@ func bootNetworkManager() {
 		lostCount++
 		if lostCount >= 2 {
 			lostCount = 0
-			trySavedOrAP()
+			trySavedOrAP(false)
 		}
 	}
 }

@@ -48,6 +48,16 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [rxMHz, setRxMHz] = useState('438.800000');
   const [txMHz, setTxMHz] = useState('438.800000');
   const [slot, setSlot] = useState('2');
+  const [slot1TGs, setSlot1TGs] = useState('');
+  const [slot2TGs, setSlot2TGs] = useState('');
+  const [net2Enabled, setNet2Enabled] = useState(false);
+  const [net2Kind, setNet2Kind] = useState('FreeDMR');
+  const [net2Name, setNet2Name] = useState('');
+  const [net2Addr, setNet2Addr] = useState('');
+  const [net2Port, setNet2Port] = useState('62031');
+  const [net2Pass, setNet2Pass] = useState('');
+  const [net2Mod, setNet2Mod] = useState('C');
+  const [net2Essid, setNet2Essid] = useState('');
   const [cc, setCc] = useState(1);
   const [essid, setEssid] = useState('');
   const [talkerAlias, setTalkerAlias] = useState(true);
@@ -100,6 +110,16 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     setAddress(x.server_address || '');
     setPort(x.server_port ? String(x.server_port) : '');
     setSlot(x.dmr_slot || baseCfg.dmr_slot || '2');
+    setSlot1TGs(x.dmr_slot1_tgs || baseCfg.dmr_slot1_tgs || '');
+    setSlot2TGs(x.dmr_slot2_tgs || baseCfg.dmr_slot2_tgs || '');
+    setNet2Enabled(Boolean(x.dmr_net2_enabled ?? baseCfg.dmr_net2_enabled));
+    setNet2Kind(x.dmr_net2_kind || baseCfg.dmr_net2_kind || 'FreeDMR');
+    setNet2Name(x.dmr_net2_name || baseCfg.dmr_net2_name || '');
+    setNet2Addr(x.dmr_net2_address || baseCfg.dmr_net2_address || '');
+    setNet2Port(String(x.dmr_net2_port || baseCfg.dmr_net2_port || 62031));
+    setNet2Pass('');
+    setNet2Mod(x.dmr_net2_module || baseCfg.dmr_net2_module || 'C');
+    setNet2Essid(x.dmr_net2_essid || baseCfg.dmr_net2_essid || '');
     setCc(x.color_code ?? baseCfg.color_code ?? 1);
     setEssid(x.essid || '');
     setTalkerAlias(x.talker_alias ?? true);
@@ -217,6 +237,16 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         dstar_local_module: dstarLocal,
         color_code: Number(cc),
         dmr_slot: slot,
+        dmr_slot1_tgs: selected === 'DMR' ? slot1TGs : '',
+        dmr_slot2_tgs: selected === 'DMR' ? slot2TGs : '',
+        dmr_net2_enabled: selected === 'DMR' && slot === 'both' ? net2Enabled : false,
+        dmr_net2_kind: net2Kind,
+        dmr_net2_name: net2Name,
+        dmr_net2_address: net2Addr,
+        dmr_net2_port: Number(net2Port || 62031),
+        dmr_net2_password: net2Pass,
+        dmr_net2_module: net2Mod,
+        dmr_net2_essid: net2Essid,
         essid: selected === 'DMR' && family !== 'XLX' ? essid : '',
         dgid: Number(dgid),
         nac: Number(nac),
@@ -228,6 +258,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         dmr_jitter: Number(dmrJitter),
       }, 40000);
       setPassword('');
+      setNet2Pass('');
       if (activate) {
         op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
         for (let i = 0; i < 15; i++) {
@@ -298,7 +329,14 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       <section class="panel">
         <div class="panel-head">
           <h2>Protocolos MMDVM</h2>
-          <span class="mono dim" style="font-size:11.5px">Ativo: {LABELS_SHORT(activeProto)} · {protoStatus.gateway || '—'}</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            {dash?.hardware?.mmdvm?.board_label && (
+              <span class="chip mono live-rx" title={dash?.hardware?.mmdvm?.clean_model || dash?.hardware?.mmdvm?.model || ''}>
+                Placa: {dash.hardware.mmdvm.board_label}
+              </span>
+            )}
+            <span class="mono dim" style="font-size:11.5px">Ativo: {LABELS_SHORT(activeProto)} · {protoStatus.gateway || '—'}</span>
+          </div>
         </div>
         <div class="profile-strip">
           {ORDER.map((p) => {
@@ -361,31 +399,152 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
           {/* Protocol-specific controls */}
           {selected === 'DMR' && (
-            <div class="grid-3" style="margin-bottom:10px">
-              <div class="field">
-                <label>Time Slot</label>
-                <select value={slot} onChange={(e: any) => setSlot(e.currentTarget.value)}>
-                  <option value="2">TS2</option>
-                  <option value="1">TS1</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Color Code</label>
-                <input type="number" min={0} max={15} value={cc} onInput={(e: any) => setCc(Number(e.currentTarget.value))} />
-              </div>
-              {family !== 'XLX' && (
+            <>
+              <div class="grid-3" style="margin-bottom:10px">
                 <div class="field">
-                  <label>ESSID / Rádio</label>
-                  <select value={essid} onChange={(e: any) => setEssid(e.currentTarget.value)}>
-                    <option value="">Sem sufixo</option>
-                    {Array.from({ length: 99 }, (_, i) => {
-                      const v = String(i + 1).padStart(2, '0');
-                      return <option key={v} value={v}>Rádio {i + 1} ({v})</option>;
-                    })}
+                  <label>Time Slot</label>
+                  <select value={slot} onChange={(e: any) => setSlot(e.currentTarget.value)}>
+                    <option value="2">TS2 — Slot 2</option>
+                    <option value="1">TS1 — Slot 1</option>
+                    <option value="both">TS1 + TS2 — Configurar por Slot</option>
                   </select>
                 </div>
+                <div class="field">
+                  <label>Color Code</label>
+                  <input type="number" min={0} max={15} value={cc} onInput={(e: any) => setCc(Number(e.currentTarget.value))} />
+                </div>
+                {family !== 'XLX' && (
+                  <div class="field">
+                    <label>ESSID / Rádio</label>
+                    <select value={essid} onChange={(e: any) => setEssid(e.currentTarget.value)}>
+                      <option value="">Sem sufixo</option>
+                      {Array.from({ length: 99 }, (_, i) => {
+                        const v = String(i + 1).padStart(2, '0');
+                        return <option key={v} value={v}>Rádio {i + 1} ({v})</option>;
+                      })}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {slot !== 'both' ? (
+                <div class="field" style="margin-bottom:10px">
+                  <label>Talkgroups fixos no Slot {slot} (opcional — vazio = todos)</label>
+                  <input
+                    value={slot === '1' ? slot1TGs : slot2TGs}
+                    onInput={(e: any) => slot === '1' ? setSlot1TGs(e.currentTarget.value) : setSlot2TGs(e.currentTarget.value)}
+                    placeholder="Ex.: 724, 7242, 724942"
+                  />
+                </div>
+              ) : (
+                <div class="grid-2" style="margin-bottom:10px">
+                  <div class="stat-box" style="display:flex;flex-direction:column;gap:8px">
+                    <small>Slot 2 (TS2) — Servidor Principal</small>
+                    <div class="dim" style="font-size:11.5px">
+                      Rede: <b class="mono" style="color:var(--text)">{serverName || family || 'Selecione acima'}</b>
+                    </div>
+                    <div class="field">
+                      <label>Talkgroups fixos no Slot 2 (opcional)</label>
+                      <input value={slot2TGs} onInput={(e: any) => setSlot2TGs(e.currentTarget.value)} placeholder="Ex.: 724942 (vazio = todos)" />
+                    </div>
+                  </div>
+                  <div class="stat-box" style="display:flex;flex-direction:column;gap:8px">
+                    <small>Slot 1 (TS1) — Mesmo ou Outro Sistema DMR</small>
+                    <div class="field">
+                      <label>Sistema do Slot 1</label>
+                      <select value={net2Enabled ? 'custom' : 'same'} onChange={(e: any) => setNet2Enabled(e.currentTarget.value === 'custom')}>
+                        <option value="same">Mesmo servidor do Slot 2</option>
+                        <option value="custom">Outro sistema DMR independente</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label>Talkgroups fixos no Slot 1 (opcional)</label>
+                      <input value={slot1TGs} onInput={(e: any) => setSlot1TGs(e.currentTarget.value)} placeholder="Ex.: 724, 7242 (vazio = todos)" />
+                    </div>
+                    {net2Enabled && (
+                      <div style="display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--border)">
+                        <div class="field">
+                          <label>Rede do Slot 1</label>
+                          <select
+                            value={net2Kind}
+                            onChange={(e: any) => {
+                              const k = e.currentTarget.value;
+                              setNet2Kind(k);
+                              const firstMatch = catalog.find((item) => item.kind === k);
+                              if (firstMatch) {
+                                setNet2Name(firstMatch.name || '');
+                                setNet2Addr(firstMatch.address || '');
+                                setNet2Port(String(firstMatch.port || 62031));
+                                if (firstMatch.default_module) setNet2Mod(firstMatch.default_module);
+                              }
+                            }}
+                          >
+                            {DEFS.DMR.families.map(([v, lbl]) => <option key={v} value={v}>{lbl}</option>)}
+                          </select>
+                        </div>
+                        <div class="field">
+                          <label>Servidor do Slot 1</label>
+                          <select
+                            value={catalog.findIndex((x) => x.name === net2Name && x.address === net2Addr)}
+                            onChange={(e: any) => {
+                              const x = catalog[Number(e.currentTarget.value)];
+                              if (x) {
+                                setNet2Name(x.name || '');
+                                setNet2Addr(x.address || '');
+                                setNet2Port(String(x.port || 62031));
+                                if (x.kind) setNet2Kind(x.kind);
+                                if (x.default_module) setNet2Mod(x.default_module);
+                              }
+                            }}
+                          >
+                            <option value={-1}>Selecione na lista...</option>
+                            {catalog.filter((x) => !net2Kind || x.kind === net2Kind).map((x, idx) => (
+                              <option key={`n2-${idx}`} value={catalog.indexOf(x)}>
+                                {x.name} [{x.kind}]
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div class="grid-2">
+                          <div class="field">
+                            <label>Host Slot 1</label>
+                            <input value={net2Addr} onInput={(e: any) => setNet2Addr(e.currentTarget.value)} placeholder="br.freedmr.uk" />
+                          </div>
+                          <div class="field">
+                            <label>Porta</label>
+                            <input type="number" value={net2Port} onInput={(e: any) => setNet2Port(e.currentTarget.value)} />
+                          </div>
+                        </div>
+                        {net2Kind === 'XLX' ? (
+                          <div class="field">
+                            <label>Módulo XLX (Slot 1)</label>
+                            <select value={net2Mod} onChange={(e: any) => setNet2Mod(e.currentTarget.value)}>
+                              {AZ.map((m) => <option key={m} value={m}>{m}</option>)}
+                            </select>
+                          </div>
+                        ) : (
+                          <div class="grid-2">
+                            <div class="field">
+                              <label>Senha Slot 1</label>
+                              <input type="password" value={net2Pass} onInput={(e: any) => setNet2Pass(e.currentTarget.value)} placeholder={profiles.DMR?.dmr_net2_pass_set ? 'Mantida' : 'passw0rd'} />
+                            </div>
+                            <div class="field">
+                              <label>ESSID Slot 1</label>
+                              <input value={net2Essid} onInput={(e: any) => setNet2Essid(e.currentTarget.value)} maxLength={2} placeholder="01" />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
               )}
-            </div>
+              {slot === 'both' && dash?.hardware?.mmdvm?.variant === 'simplex' && (
+                <div class="banner info" style="margin-bottom:10px">
+                  <b>Placa MMDVM Simplex:</b> no modo 1 frequência, o sistema separa automaticamente os Talkgroups do Slot 1 e Slot 2 usando o rádio local. Para 2 slots reais simultâneos no ar, use uma placa <b>MMDVM Dual (Duplex)</b>.
+                </div>
+              )}
+            </>
           )}
 
           {selected === 'DSTAR' && (
@@ -460,19 +619,39 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           <div class="grid-3" style="margin-bottom:10px">
             <div class="field">
               <label>Tipo de Operação</label>
-              <select value={useMode} onChange={(e: any) => setUseMode(e.currentTarget.value)}>
+              <select
+                value={dash?.hardware?.mmdvm?.variant === 'simplex' ? 'hotspot' : useMode}
+                onChange={(e: any) => setUseMode(e.currentTarget.value)}
+              >
                 <option value="hotspot">Hotspot (Simplex)</option>
-                <option value="repeater">Repetidora (Duplex)</option>
+                <option value="repeater" disabled={dash?.hardware?.mmdvm?.variant === 'simplex'}>
+                  {dash?.hardware?.mmdvm?.variant === 'simplex' ? 'Duplex (requer placa Dual)' : 'Repetidora / Dual (Duplex)'}
+                </option>
               </select>
             </div>
             <div class="field">
               <label>Frequência RX (MHz)</label>
               <input value={rxMHz} onInput={(e: any) => { setRxMHz(e.currentTarget.value); if (useMode === 'hotspot') setTxMHz(e.currentTarget.value); }} inputMode="decimal" />
             </div>
-            {useMode === 'repeater' ? (
+            {useMode === 'repeater' && dash?.hardware?.mmdvm?.variant !== 'simplex' ? (
               <div class="field">
                 <label>Frequência TX (MHz)</label>
-                <input value={txMHz} onInput={(e: any) => setTxMHz(e.currentTarget.value)} inputMode="decimal" />
+                <div class="inline-input">
+                  <input value={txMHz} onInput={(e: any) => setTxMHz(e.currentTarget.value)} inputMode="decimal" />
+                  {txMHz === rxMHz && (
+                    <button
+                      type="button"
+                      class="btn sm"
+                      title="Aplicar desvio +5.000 MHz (UHF repetidora)"
+                      onClick={() => {
+                        const v = parseFloat(String(rxMHz).replace(',', '.'));
+                        if (!isNaN(v) && v > 0) setTxMHz((v + 5).toFixed(6));
+                      }}
+                    >
+                      +5 MHz
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div class="field">

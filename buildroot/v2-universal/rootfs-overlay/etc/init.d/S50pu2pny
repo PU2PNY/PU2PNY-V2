@@ -17,6 +17,9 @@ prepare_env() {
 		modprobe "$m" 2>/dev/null || true
 	done
 	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
+	command -v iw >/dev/null 2>&1 && iw reg set BR 2>/dev/null || true
+	# Clean stale *.tmp files left by abrupt power cuts
+	rm -f /var/lib/pu2pny/*.tmp 2>/dev/null || true
 }
 
 start() {
@@ -39,6 +42,10 @@ start() {
 	if [ -f /var/lib/pu2pny/ssh-enabled ] && command -v dropbear >/dev/null 2>&1; then
 		dropbear -R -p 22 2>/dev/null || true
 	fi
+	# Keep Raspberry Pi green ACT LED pulsing so operator always knows Linux + PU2PNY-V2 is alive
+	for led in /sys/class/leds/ACT /sys/class/leds/led0; do
+		[ -w "$led/trigger" ] && echo heartbeat > "$led/trigger" 2>/dev/null || true
+	done
 	echo "OK"
 }
 

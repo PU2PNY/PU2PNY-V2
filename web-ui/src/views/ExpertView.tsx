@@ -29,9 +29,6 @@ export function ExpertView() {
   const [histIdx, setHistIdx] = useState(-1);
   const termOutRef = useRef<HTMLDivElement>(null);
 
-  // Public QRZ 7-day photo cache info (NO QRZ login required)
-  const [photoCache, setPhotoCache] = useState<{ cached_photos: number; cache_days: number }>({ cached_photos: 0, cache_days: 7 });
-
   // Diagnostics & SSH
   const [reportText, setReportText] = useState('');
   const [sshActive, setSshActive] = useState(false);
@@ -48,16 +45,8 @@ export function ExpertView() {
     setOtaChecking(false);
   }
 
-  async function loadPhotoCache() {
-    try {
-      const d = await api('/api/expert/qrz');
-      setPhotoCache({ cached_photos: Number(d.cached_photos || 0), cache_days: Number(d.cache_days || 7) });
-    } catch {}
-  }
-
   useEffect(() => {
     loadOta(false);
-    loadPhotoCache();
   }, []);
 
   useEffect(() => {
@@ -141,15 +130,6 @@ export function ExpertView() {
       const r = await postJSON('/api/update', { action: 'rollback', backup });
       if (r.ok === false) throw new Error(r.error);
       await waitRebootAndReload(op, backup);
-    } catch (e: any) { op.error(e.message); }
-  }
-
-  async function clearPhotoCache() {
-    const op = startOp('Limpando cache de fotos', 'Removendo cache temporário para buscar fotos atualizadas do QRZ público...');
-    try {
-      const r = await postJSON('/api/expert/qrz', { action: 'clear-cache' });
-      op.done(r.message || 'Cache limpo.');
-      loadPhotoCache();
     } catch (e: any) { op.error(e.message); }
   }
 
@@ -295,9 +275,9 @@ export function ExpertView() {
           )}
         </section>
 
-        {/* 3. Backup / Reset / SSH / Public QRZ 7-day photo cache */}
+        {/* 3. Backup / Reset / SSH */}
         <section class="panel">
-          <div class="panel-head"><h2>Backup, Reset, SSH & Fotos</h2></div>
+          <div class="panel-head"><h2>Backup, Diagnóstico, SSH & Reset</h2></div>
           <div class="btn-row" style="margin-bottom:10px">
             <a class="btn" href="/api/config/export">Exportar backup (.tar.gz)</a>
             <input type="file" ref={fileRef} accept=".tar.gz,.tgz" style="font-size:11.5px;max-inline-size:190px" />
@@ -308,50 +288,6 @@ export function ExpertView() {
             <a class="btn" href="/api/diagnostics/download">Baixar .txt</a>
             <button type="button" class="btn" onClick={() => toggleSsh(!sshActive)}>{sshActive ? 'Desativar SSH' : 'Ativar SSH (22)'}</button>
             <button type="button" class="btn danger" onClick={factoryReset}>Reset de fábrica</button>
-          </div>
-
-          <div style="padding-top:10px;border-top:1px solid var(--border)">
-            <div class="kv-list" style="margin-bottom:10px">
-              <div class="kv">
-                <span>Fotos dos operadores (QRZ público)</span>
-                <b class="ok">Automático · sem login ({photoCache.cache_days} dias de cache)</b>
-              </div>
-              <div class="kv">
-                <span>Fotos em cache no cartão</span>
-                <b class="mono">{photoCache.cached_photos} foto(s)</b>
-              </div>
-              <div class="kv">
-                <span>Dados de nome e cidade</span>
-                <b class="ok">API RadioID.net + DMRIds.dat (12h)</b>
-              </div>
-            </div>
-            <div class="btn-row" style="margin-bottom:10px">
-              <button type="button" class="btn sm" onClick={clearPhotoCache}>Limpar cache de fotos</button>
-            </div>
-            <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">
-              FOTO PERSONALIZADA DA SUA ESTAÇÃO (OPCIONAL · JPG / PNG / WEBP)
-            </div>
-            <div class="btn-row">
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                style="font-size:11.5px;max-inline-size:240px"
-                onChange={async (e: any) => {
-                  const f = e.currentTarget.files?.[0];
-                  if (!f) return;
-                  const op = startOp('Enviando foto', 'Salvando foto personalizada da estação...');
-                  try {
-                    const fd = new FormData();
-                    fd.append('photo', f);
-                    const res = await fetch('/api/operator/photo/upload', { method: 'POST', body: fd });
-                    const j = await res.json().catch(() => ({}));
-                    if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
-                    op.done(j.message || 'Foto salva!');
-                    loadPhotoCache();
-                  } catch (err: any) { op.error(err.message); }
-                }}
-              />
-            </div>
           </div>
         </section>
       </div>

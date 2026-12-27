@@ -37,6 +37,16 @@ type ProtocolProfile struct {
 	DStarLocalMod  string `json:"dstar_local_module,omitempty"`
 	ColorCode      int    `json:"color_code,omitempty"`
 	DMRSlot        string `json:"dmr_slot,omitempty"`
+	DMRSlot1TGs    string `json:"dmr_slot1_tgs,omitempty"`
+	DMRSlot2TGs    string `json:"dmr_slot2_tgs,omitempty"`
+	DMRNet2Enabled bool   `json:"dmr_net2_enabled,omitempty"`
+	DMRNet2Name    string `json:"dmr_net2_name,omitempty"`
+	DMRNet2Address string `json:"dmr_net2_address,omitempty"`
+	DMRNet2Port    int    `json:"dmr_net2_port,omitempty"`
+	DMRNet2Pass    string `json:"dmr_net2_password,omitempty"`
+	DMRNet2Kind    string `json:"dmr_net2_kind,omitempty"`
+	DMRNet2Module  string `json:"dmr_net2_module,omitempty"`
+	DMRNet2ESSID   string `json:"dmr_net2_essid,omitempty"`
 	ESSID          string `json:"essid,omitempty"`
 	DGID           int    `json:"dgid,omitempty"`
 	NAC            int    `json:"nac,omitempty"`
@@ -58,6 +68,16 @@ type Config struct {
 	DStarLocalMod  string                     `json:"dstar_local_module,omitempty"`
 	ColorCode      int                        `json:"color_code"`
 	DMRSlot        string                     `json:"dmr_slot"`
+	DMRSlot1TGs    string                     `json:"dmr_slot1_tgs,omitempty"`
+	DMRSlot2TGs    string                     `json:"dmr_slot2_tgs,omitempty"`
+	DMRNet2Enabled bool                       `json:"dmr_net2_enabled,omitempty"`
+	DMRNet2Name    string                     `json:"dmr_net2_name,omitempty"`
+	DMRNet2Address string                     `json:"dmr_net2_address,omitempty"`
+	DMRNet2Port    int                        `json:"dmr_net2_port,omitempty"`
+	DMRNet2Pass    string                     `json:"dmr_net2_password,omitempty"`
+	DMRNet2Kind    string                     `json:"dmr_net2_kind,omitempty"`
+	DMRNet2Module  string                     `json:"dmr_net2_module,omitempty"`
+	DMRNet2ESSID   string                     `json:"dmr_net2_essid,omitempty"`
 	ESSID          string                     `json:"essid,omitempty"`
 	DGID           int                        `json:"dgid,omitempty"`
 	NAC            int                        `json:"nac,omitempty"`
@@ -164,18 +184,11 @@ func loadConfig() Config {
 func saveConfig(c Config) error {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
-	if err := os.MkdirAll(setupDataDir, 0o755); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := configPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, configPath()); err != nil {
+	if err := writeFileAtomicSync(configPath(), b, 0o600); err != nil {
 		return err
 	}
 	return writeAllRadioConfigs(c)
@@ -184,35 +197,45 @@ func saveConfig(c Config) error {
 func configAsMap() map[string]any {
 	c := loadConfig()
 	return map[string]any{
-		"callsign":           c.Callsign,
-		"operator_name":      c.OperatorName,
-		"dmr_id":             c.DMRID,
-		"protocol":           c.Protocol,
-		"server_name":        c.ServerName,
-		"server_address":     c.ServerAddress,
-		"server_port":        c.ServerPort,
-		"password_set":       c.ServerPassword != "",
-		"network_kind":       c.NetworkKind,
-		"module":             c.Module,
-		"dstar_local_module": nonEmpty(c.DStarLocalMod, "B"),
-		"color_code":         c.ColorCode,
-		"dmr_slot":           c.DMRSlot,
-		"essid":              c.ESSID,
-		"dgid":               c.DGID,
-		"nac":                nonZeroInt(c.NAC, 293),
-		"ran":                nonZeroInt(c.RAN, 1),
-		"rx_hz":              c.RXHz,
-		"tx_hz":              c.TXHz,
-		"use_mode":           c.UseMode,
-		"public":             c.Public,
-		"rx_offset":          c.RXOffset,
-		"tx_offset":          c.TXOffset,
-		"rf_level":           c.RFLevel,
-		"rx_level":           c.RXLevel,
-		"tx_level":           c.TXLevel,
-		"dmr_jitter":         c.DMRJitter,
-		"modem_port":         effectiveModemPort(c),
-		"talker_alias":       c.TalkerAlias,
+		"callsign":            c.Callsign,
+		"operator_name":       c.OperatorName,
+		"dmr_id":              c.DMRID,
+		"protocol":            c.Protocol,
+		"server_name":         c.ServerName,
+		"server_address":      c.ServerAddress,
+		"server_port":         c.ServerPort,
+		"password_set":        c.ServerPassword != "",
+		"network_kind":        c.NetworkKind,
+		"module":              c.Module,
+		"dstar_local_module":  nonEmpty(c.DStarLocalMod, "B"),
+		"color_code":          c.ColorCode,
+		"dmr_slot":            c.DMRSlot,
+		"dmr_slot1_tgs":       c.DMRSlot1TGs,
+		"dmr_slot2_tgs":       c.DMRSlot2TGs,
+		"dmr_net2_enabled":    c.DMRNet2Enabled,
+		"dmr_net2_name":       c.DMRNet2Name,
+		"dmr_net2_address":    c.DMRNet2Address,
+		"dmr_net2_port":       c.DMRNet2Port,
+		"dmr_net2_pass_set":   c.DMRNet2Pass != "",
+		"dmr_net2_kind":       c.DMRNet2Kind,
+		"dmr_net2_module":     c.DMRNet2Module,
+		"dmr_net2_essid":      c.DMRNet2ESSID,
+		"essid":               c.ESSID,
+		"dgid":                c.DGID,
+		"nac":                 nonZeroInt(c.NAC, 293),
+		"ran":                 nonZeroInt(c.RAN, 1),
+		"rx_hz":               c.RXHz,
+		"tx_hz":               c.TXHz,
+		"use_mode":            c.UseMode,
+		"public":              c.Public,
+		"rx_offset":           c.RXOffset,
+		"tx_offset":           c.TXOffset,
+		"rf_level":            c.RFLevel,
+		"rx_level":            c.RXLevel,
+		"tx_level":            c.TXLevel,
+		"dmr_jitter":          c.DMRJitter,
+		"modem_port":          effectiveModemPort(c),
+		"talker_alias":        c.TalkerAlias,
 	}
 }
 
@@ -251,6 +274,74 @@ func touchFlag(name string) {
 	_ = os.WriteFile(filepath.Join(mmdvmDir, name), []byte("1\n"), 0o644)
 }
 
+func parseTGList(raw string) []int {
+	sep := func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}
+	seen := map[int]bool{}
+	var out []int
+	for _, tok := range strings.FieldsFunc(raw, sep) {
+		n, err := strconv.Atoi(strings.TrimSpace(tok))
+		if err != nil || n <= 0 || n > 16777215 || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
+}
+
+func joinTGList(tgs []int) string {
+	parts := make([]string, len(tgs))
+	for i, n := range tgs {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
+}
+
+func effectiveDuplex(c Config) bool {
+	if !strings.EqualFold(c.UseMode, "repeater") {
+		return false
+	}
+	if c.RXHz <= 0 || c.TXHz <= 0 || c.RXHz == c.TXHz {
+		return false
+	}
+	variant, _, _ := detectedModemVariant()
+	return variant != "simplex"
+}
+
+func dmrSupportsRPTOOptions(kind string) bool {
+	switch strings.ToUpper(strings.TrimSpace(kind)) {
+	case "FREEDMR", "DMR+", "HBLINK", "DMR":
+		return true
+	default:
+		return false
+	}
+}
+
+func buildDMROptions(kind string, slot1TGs, slot2TGs []int) string {
+	if !dmrSupportsRPTOOptions(kind) {
+		return ""
+	}
+	var parts []string
+	for i, tg := range slot1TGs {
+		if i >= 5 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("TS1_%d=%d", i+1, tg))
+	}
+	for i, tg := range slot2TGs {
+		if i >= 5 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("TS2_%d=%d", i+1, tg))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ";") + ";"
+}
+
 // renderMMDVMHostINI produces a strictly upstream-compliant g4klx/MMDVM-Host.ini.
 func renderMMDVMHostINI(c Config) string {
 	cs := c.Callsign
@@ -261,10 +352,7 @@ func renderMMDVMHostINI(c Config) string {
 	if id == "" {
 		id = "0000000"
 	}
-	duplex := 0
-	if strings.EqualFold(c.UseMode, "repeater") {
-		duplex = 1
-	}
+	duplex := boolInt(effectiveDuplex(c))
 	selfOnly := boolInt(!c.Public)
 	rxHz := c.RXHz
 	if rxHz == 0 {
@@ -285,13 +373,46 @@ func renderMMDVMHostINI(c Config) string {
 	nacVal := nonZeroInt(c.NAC, 293)
 	ranVal := nonZeroInt(c.RAN, 1)
 	port := effectiveModemPort(c)
-	slot1 := 1
-	slot2 := 1
-	if duplex == 0 {
-		if c.DMRSlot == "1" {
+	// Upstream g4klx/MMDVM-Host DMRNetwork.cpp drops slotNo == 1 in DMO (Duplex=0),
+	// so Simplex MUST always keep Slot1=0, Slot2=1 on the local host<->gateway link.
+	slot1, slot2 := 0, 1
+	if duplex == 1 {
+		switch c.DMRSlot {
+		case "1":
 			slot1, slot2 = 1, 0
-		} else {
+		case "both":
+			slot1, slot2 = 1, 1
+		default:
 			slot1, slot2 = 0, 1
+		}
+	}
+	tgs1 := parseTGList(c.DMRSlot1TGs)
+	tgs2 := parseTGList(c.DMRSlot2TGs)
+	dmrTGWhitelist := ""
+	if duplex == 1 {
+		if len(tgs1) > 0 {
+			dmrTGWhitelist += "Slot1TGWhiteList=" + joinTGList(tgs1) + "\n"
+		}
+		if len(tgs2) > 0 {
+			dmrTGWhitelist += "Slot2TGWhiteList=" + joinTGList(tgs2) + "\n"
+		}
+	} else if !c.DMRNet2Enabled {
+		var simpTGs []int
+		if c.DMRSlot == "1" {
+			simpTGs = tgs1
+		} else if c.DMRSlot == "both" {
+			seen := map[int]bool{}
+			for _, tg := range append(append([]int{}, tgs1...), tgs2...) {
+				if !seen[tg] {
+					seen[tg] = true
+					simpTGs = append(simpTGs, tg)
+				}
+			}
+		} else {
+			simpTGs = tgs2
+		}
+		if len(simpTGs) > 0 {
+			dmrTGWhitelist += "Slot2TGWhiteList=" + joinTGList(simpTGs) + "\n"
 		}
 	}
 
@@ -368,7 +489,7 @@ DumpTAData=%d
 CallHang=3
 TXHang=4
 Protect=0
-
+%s
 [DMR Trunking]
 Enable=0
 
@@ -500,6 +621,7 @@ Port=7642
 		boolInt(nextionNeedsTransparentData(loadDisplayConfig())),
 		protoOn(c.Protocol, "DSTAR"), mod, selfOnly,
 		protoOn(c.Protocol, "DMR"), ccVal, selfOnly, boolInt(c.TalkerAlias),
+		dmrTGWhitelist,
 		protoOn(c.Protocol, "YSF"), selfOnly,
 		protoOn(c.Protocol, "P25"), nacVal, selfOnly,
 		protoOn(c.Protocol, "NXDN"), ranVal, selfOnly,
@@ -523,7 +645,7 @@ func writeAllRadioConfigs(c Config) error {
 	if err := os.MkdirAll(mmdvmDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini"), []byte(renderMMDVMHostINI(c)), 0o644); err != nil {
+	if err := writeFileAtomicSync(filepath.Join(mmdvmDir, "MMDVM-Host.ini"), []byte(renderMMDVMHostINI(c)), 0o644); err != nil {
 		return err
 	}
 	cleanFlagFiles()
@@ -595,40 +717,7 @@ func writeAllRadioConfigs(c Config) error {
 	return nil
 }
 
-func writeDMRGatewayINI(c Config) error {
-	baseID := strings.TrimSpace(c.DMRID)
-	if baseID == "" {
-		baseID = "0000000"
-	}
-	netID := baseID
-	isXLX := strings.EqualFold(c.NetworkKind, "XLX") || strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.ServerName)), "XLX")
-	// Only append 2-digit ESSID when operator entered a 7-digit base DMR ID (avoid 11-digit login rejection)
-	if len(netID) == 7 && len(c.ESSID) == 2 && !isXLX {
-		netID = netID + c.ESSID
-	}
-	pw := c.ServerPassword
-	if pw == "" {
-		pw = "passw0rd"
-	}
-	name := nonEmpty(c.ServerName, "DMR_Network_1")
-	cs := nonEmpty(c.Callsign, "N0CALL")
-	duplex := 0
-	if strings.EqualFold(c.UseMode, "repeater") {
-		duplex = 1
-	}
-	slot1, slot2 := 1, 1
-	xlxSlot := 2
-	if duplex == 0 {
-		if c.DMRSlot == "1" {
-			slot1, slot2, xlxSlot = 1, 0, 1
-		} else {
-			slot1, slot2, xlxSlot = 0, 1, 2
-		}
-	}
-	ccVal := c.ColorCode
-	if ccVal < 0 || ccVal > 15 {
-		ccVal = 1
-	}
+func xlxStartupFromName(name string) string {
 	xlxStartup := "026"
 	if m := digitsRx.FindString(name); m != "" {
 		if len(m) > 3 {
@@ -639,21 +728,233 @@ func writeDMRGatewayINI(c Config) error {
 		}
 		xlxStartup = m
 	}
+	return xlxStartup
+}
+
+func formatDMRNetworkSection(index int, name, netID, addr string, port, localPort int, pw, kind string, rules []string, opts string) string {
+	loc := 0
+	if strings.EqualFold(kind, "BrandMeister") {
+		loc = 1
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n[DMR Network %d]\n", index)
+	fmt.Fprintf(&b, "Enabled=1\n")
+	fmt.Fprintf(&b, "Name=%s\n", nonEmpty(name, fmt.Sprintf("DMR_Network_%d", index)))
+	fmt.Fprintf(&b, "Id=%s\n", netID)
+	fmt.Fprintf(&b, "Address=%s\n", addr)
+	fmt.Fprintf(&b, "Port=%d\n", port)
+	fmt.Fprintf(&b, "Local=%d\n", localPort)
+	fmt.Fprintf(&b, "Password=%s\n", pw)
+	if opts != "" {
+		fmt.Fprintf(&b, "Options=%s\n", opts)
+	}
+	fmt.Fprintf(&b, "Location=%d\n", loc)
+	fmt.Fprintf(&b, "Debug=0\n")
+	for _, r := range rules {
+		fmt.Fprintf(&b, "%s\n", r)
+	}
+	return b.String()
+}
+
+func dmrNetRulesForSlot(kind string, rfSlot int, duplex bool) []string {
+	isTGIF := strings.EqualFold(kind, "TGIF")
+	if rfSlot == 1 {
+		if isTGIF {
+			return []string{"TGRewrite0=1,1,2,1,9999998", "SrcRewrite0=2,1,1,1,9999998"}
+		}
+		if !duplex {
+			// Simplex local RF is always Slot 2; bridge bidirectionally to Network Slot 1.
+			return []string{"TGRewrite0=2,1,1,1,9999998", "PCRewrite0=2,1,1,1,16777214", "SrcRewrite0=1,1,2,1,9999998"}
+		}
+		return []string{"PassAllPC=1", "PassAllTG=1"}
+	}
+	return []string{"PassAllPC=2", "PassAllTG=2"}
+}
+
+func writeDMRGatewayINI(c Config) error {
+	baseID := strings.TrimSpace(c.DMRID)
+	if baseID == "" {
+		baseID = "0000000"
+	}
+	pw := c.ServerPassword
+	if pw == "" {
+		pw = "passw0rd"
+	}
+	name := nonEmpty(c.ServerName, "DMR_Network_1")
+	cs := nonEmpty(c.Callsign, "N0CALL")
+	isDuplex := effectiveDuplex(c)
+	duplex := boolInt(isDuplex)
+	slot1, slot2 := 0, 1
+	if isDuplex {
+		switch c.DMRSlot {
+		case "1":
+			slot1, slot2 = 1, 0
+		case "both":
+			slot1, slot2 = 1, 1
+		default:
+			slot1, slot2 = 0, 1
+		}
+	}
+	ccVal := c.ColorCode
+	if ccVal < 0 || ccVal > 15 {
+		ccVal = 1
+	}
+	tgs1 := parseTGList(c.DMRSlot1TGs)
+	tgs2 := parseTGList(c.DMRSlot2TGs)
+
+	isXLX1 := strings.EqualFold(c.NetworkKind, "XLX") || strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.ServerName)), "XLX")
+	dual := c.DMRSlot == "both" && c.DMRNet2Enabled && strings.TrimSpace(c.DMRNet2Address) != ""
+	isXLX2 := dual && (strings.EqualFold(c.DMRNet2Kind, "XLX") || strings.HasPrefix(strings.ToUpper(strings.TrimSpace(c.DMRNet2Name)), "XLX"))
+
+	xlxEnabled := 0
+	xlxSlot := 2
+	xlxStartup := xlxStartupFromName(name)
 	xlxMod := strings.ToUpper(strings.TrimSpace(c.Module))
+	xlxPW := pw
 	if len(xlxMod) != 1 || xlxMod[0] < 'A' || xlxMod[0] > 'Z' {
 		xlxMod = "D"
 	}
 	xlxFile := filepath.Join(hostsDataDir(), "XLXHosts.txt")
-	dmrNetEnabled := 1
-	xlxEnabled := 0
-	if isXLX {
-		dmrNetEnabled = 0
+
+	net1ID := baseID
+	net2ID := baseID
+	if len(baseID) == 7 {
+		if !isXLX1 && len(c.ESSID) == 2 {
+			net1ID = baseID + c.ESSID
+		}
+		if dual && !isXLX2 {
+			if len(c.DMRNet2ESSID) == 2 {
+				net2ID = baseID + c.DMRNet2ESSID
+			}
+			// Avoid identical login ID collisions when connecting two non-XLX DMR networks
+			if !isXLX1 && net1ID == net2ID {
+				net1ID = baseID + "02"
+				net2ID = baseID + "01"
+			}
+		}
+	}
+
+	dmrPort := nonZeroInt(c.ServerPort, 62031)
+	net2Port := nonZeroInt(c.DMRNet2Port, 62031)
+	net2PW := nonEmpty(c.DMRNet2Pass, "passw0rd")
+	net2Name := nonEmpty(c.DMRNet2Name, "DMR_Network_2")
+	net2Kind := nonEmpty(c.DMRNet2Kind, "DMR")
+	net2Mod := strings.ToUpper(strings.TrimSpace(c.DMRNet2Module))
+	if len(net2Mod) != 1 || net2Mod[0] < 'A' || net2Mod[0] > 'Z' {
+		net2Mod = "C"
+	}
+
+	var netSections strings.Builder
+	if dual {
+		if isXLX1 && !isXLX2 {
+			xlxEnabled = 1
+			xlxSlot = 2
+			if isDuplex {
+				rules := dmrNetRulesForSlot(net2Kind, 1, true)
+				opts := buildDMROptions(net2Kind, tgs1, nil)
+				netSections.WriteString(formatDMRNetworkSection(1, net2Name, net2ID, c.DMRNet2Address, net2Port, 62033, net2PW, net2Kind, rules, opts))
+			} else if len(tgs1) > 0 {
+				var rules []string
+				toSlot := 1
+				if strings.EqualFold(net2Kind, "TGIF") {
+					toSlot = 2
+				}
+				for i, tg := range tgs1 {
+					rules = append(rules, fmt.Sprintf("TGRewrite%d=2,%d,%d,%d,1", i, tg, toSlot, tg))
+				}
+				opts := buildDMROptions(net2Kind, tgs1, nil)
+				netSections.WriteString(formatDMRNetworkSection(1, net2Name, net2ID, c.DMRNet2Address, net2Port, 62033, net2PW, net2Kind, rules, opts))
+			}
+		} else if isXLX2 && !isXLX1 {
+			xlxEnabled = 1
+			xlxStartup = xlxStartupFromName(net2Name)
+			xlxMod = net2Mod
+			xlxPW = net2PW
+			if isDuplex {
+				xlxSlot = 1
+			} else {
+				xlxSlot = 2
+			}
+			rules := []string{"PassAllPC=2", "PassAllTG=2"}
+			opts := buildDMROptions(c.NetworkKind, nil, tgs2)
+			netSections.WriteString(formatDMRNetworkSection(1, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, 62033, pw, c.NetworkKind, rules, opts))
+		} else {
+			// Two independent non-XLX DMR systems (Primary on TS2, Network 2 on TS1)
+			opts1 := buildDMROptions(c.NetworkKind, nil, tgs2)
+			opts2 := buildDMROptions(net2Kind, tgs1, nil)
+			rules1 := []string{"PassAllPC=2", "PassAllTG=2"}
+			var rules2 []string
+			if isDuplex {
+				rules2 = dmrNetRulesForSlot(net2Kind, 1, true)
+			} else if len(tgs1) > 0 {
+				toSlot := 1
+				if strings.EqualFold(net2Kind, "TGIF") {
+					toSlot = 2
+				}
+				for i, tg := range tgs1 {
+					rules2 = append(rules2, fmt.Sprintf("TGRewrite%d=2,%d,%d,%d,1", i, tg, toSlot, tg))
+				}
+			} else {
+				rules2 = dmrNetRulesForSlot(net2Kind, 1, false)
+			}
+			// Put specific TG rewrite network FIRST on Simplex so matching TGs route cleanly before PassAllTG=2.
+			if !isDuplex && len(tgs1) > 0 {
+				netSections.WriteString(formatDMRNetworkSection(1, net2Name, net2ID, c.DMRNet2Address, net2Port, 62034, net2PW, net2Kind, rules2, opts2))
+				netSections.WriteString(formatDMRNetworkSection(2, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, 62033, pw, c.NetworkKind, rules1, opts1))
+			} else {
+				netSections.WriteString(formatDMRNetworkSection(1, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, 62033, pw, c.NetworkKind, rules1, opts1))
+				netSections.WriteString(formatDMRNetworkSection(2, net2Name, net2ID, c.DMRNet2Address, net2Port, 62034, net2PW, net2Kind, rules2, opts2))
+			}
+		}
+	} else if isXLX1 {
 		xlxEnabled = 1
+		if isDuplex && c.DMRSlot == "1" {
+			xlxSlot = 1
+		} else {
+			xlxSlot = 2
+		}
+		netSections.WriteString(fmt.Sprintf(`
+[DMR Network 1]
+Enabled=0
+Name=%s
+Id=%s
+Address=%s
+Port=%d
+Local=62033
+Password=%s
+Location=1
+Debug=0
+PassAllPC=2
+PassAllTG=2
+`, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, pw))
+	} else {
+		var rules []string
+		if strings.EqualFold(c.NetworkKind, "TGIF") {
+			if isDuplex && c.DMRSlot == "both" {
+				rules = []string{"TGRewrite0=1,1,2,1,9999998", "SrcRewrite0=2,1,1,1,9999998", "PassAllPC=2", "PassAllTG=2"}
+			} else if isDuplex && c.DMRSlot == "1" {
+				rules = []string{"TGRewrite0=1,1,2,1,9999998", "SrcRewrite0=2,1,1,1,9999998"}
+			} else {
+				rules = []string{"PassAllPC=2", "PassAllTG=2"}
+			}
+		} else if !isDuplex {
+			if c.DMRSlot == "1" {
+				rules = dmrNetRulesForSlot(c.NetworkKind, 1, false)
+			} else {
+				rules = []string{"PassAllPC=2", "PassAllTG=2"}
+			}
+		} else {
+			if c.DMRSlot == "1" || c.DMRSlot == "both" {
+				rules = append(rules, "PassAllPC=1", "PassAllTG=1")
+			}
+			if c.DMRSlot == "2" || c.DMRSlot == "both" {
+				rules = append(rules, "PassAllPC=2", "PassAllTG=2")
+			}
+		}
+		opts := buildDMROptions(c.NetworkKind, tgs1, tgs2)
+		netSections.WriteString(formatDMRNetworkSection(1, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, 62033, pw, c.NetworkKind, rules, opts))
 	}
-	dmrPort := c.ServerPort
-	if dmrPort <= 0 {
-		dmrPort = 62031
-	}
+
 	ini := fmt.Sprintf(`[General]
 Id=%s
 RptAddress=127.0.0.1
@@ -671,7 +972,7 @@ MQTTLevel=1
 DisplayLevel=1
 
 [MQTT]
-Host=127.0.0.1
+Address=127.0.0.1
 Port=1883
 Keepalive=60
 Name=dmr-gateway
@@ -712,26 +1013,17 @@ Module=%s
 Relink=10
 UserControl=1
 Debug=0
+%s
+[Dynamic TG Control]
+Enable=1
 
-[DMR Network 1]
-Enabled=%d
-Name=%s
-Id=%s
-Address=%s
-Port=%d
-Local=62033
-Password=%s
-Location=1
-Debug=0
-PassAllPC=1
-PassAllPC=2
-PassAllTG=1
-PassAllTG=2
+[Remote Commands]
+Enable=0
 `, baseID, voiceLangCode("dmr"), cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
 		c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		xlxEnabled, baseID, xlxFile, pw, xlxSlot, xlxStartup, xlxMod,
-		dmrNetEnabled, name, netID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, pw)
-	return os.WriteFile(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
+		xlxEnabled, baseID, xlxFile, xlxPW, xlxSlot, xlxStartup, xlxMod,
+		netSections.String())
+	return writeFileAtomicSync(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
 }
 
 func voiceLangCode(mode string) string {
@@ -1278,6 +1570,16 @@ func sanitizeProfile(p ProtocolProfile) map[string]any {
 		"dstar_local_module": nonEmpty(p.DStarLocalMod, "B"),
 		"color_code":         p.ColorCode,
 		"dmr_slot":           nonEmpty(p.DMRSlot, "2"),
+		"dmr_slot1_tgs":      p.DMRSlot1TGs,
+		"dmr_slot2_tgs":      p.DMRSlot2TGs,
+		"dmr_net2_enabled":   p.DMRNet2Enabled,
+		"dmr_net2_name":      p.DMRNet2Name,
+		"dmr_net2_address":   p.DMRNet2Address,
+		"dmr_net2_port":      p.DMRNet2Port,
+		"dmr_net2_pass_set":  p.DMRNet2Pass != "",
+		"dmr_net2_kind":      p.DMRNet2Kind,
+		"dmr_net2_module":    p.DMRNet2Module,
+		"dmr_net2_essid":     p.DMRNet2ESSID,
 		"essid":              p.ESSID,
 		"dgid":               p.DGID,
 		"nac":                nonZeroInt(p.NAC, 293),
@@ -1300,6 +1602,10 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 					ServerName: c.ServerName, ServerAddress: c.ServerAddress, ServerPort: c.ServerPort,
 					ServerPassword: c.ServerPassword, NetworkKind: c.NetworkKind, Module: c.Module,
 					DStarLocalMod: c.DStarLocalMod, ColorCode: c.ColorCode, DMRSlot: c.DMRSlot,
+					DMRSlot1TGs: c.DMRSlot1TGs, DMRSlot2TGs: c.DMRSlot2TGs,
+					DMRNet2Enabled: c.DMRNet2Enabled, DMRNet2Name: c.DMRNet2Name, DMRNet2Address: c.DMRNet2Address,
+					DMRNet2Port: c.DMRNet2Port, DMRNet2Pass: c.DMRNet2Pass, DMRNet2Kind: c.DMRNet2Kind,
+					DMRNet2Module: c.DMRNet2Module, DMRNet2ESSID: c.DMRNet2ESSID,
 					ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias,
 				})
 			}
@@ -1338,6 +1644,16 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		DStarLocalMod  string `json:"dstar_local_module"`
 		ColorCode      int    `json:"color_code"`
 		DMRSlot        string `json:"dmr_slot"`
+		DMRSlot1TGs    string `json:"dmr_slot1_tgs"`
+		DMRSlot2TGs    string `json:"dmr_slot2_tgs"`
+		DMRNet2Enabled bool   `json:"dmr_net2_enabled"`
+		DMRNet2Name    string `json:"dmr_net2_name"`
+		DMRNet2Address string `json:"dmr_net2_address"`
+		DMRNet2Port    int    `json:"dmr_net2_port"`
+		DMRNet2Pass    string `json:"dmr_net2_password"`
+		DMRNet2Kind    string `json:"dmr_net2_kind"`
+		DMRNet2Module  string `json:"dmr_net2_module"`
+		DMRNet2ESSID   string `json:"dmr_net2_essid"`
 		ESSID          string `json:"essid"`
 		DGID           int    `json:"dgid"`
 		NAC            int    `json:"nac"`
@@ -1434,9 +1750,19 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if mode == "hotspot" {
 		txHz = rxHz
-	} else if txHz < 1000000 || txHz > 1300000000 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência TX inválida para modo repetidora"})
-		return
+	} else {
+		if variant, _, _ := detectedModemVariant(); variant == "simplex" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Sua placa MMDVM detectada é Simplex (1 receptor/transmissor) e opera apenas em modo Hotspot (Simplex)."})
+			return
+		}
+		if txHz < 1000000 || txHz > 1300000000 {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência TX inválida para modo repetidora"})
+			return
+		}
+		if txHz == rxHz {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Modo Duplex exige frequências RX e TX diferentes (ex.: RX 434.000 e TX 439.000 MHz). Para usar frequência única na placa Dual, escolha Hotspot (Simplex)."})
+			return
+		}
 	}
 	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
 	if in.ServerAddress == "" && proto != "FM" {
@@ -1481,8 +1807,8 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		if in.DMRSlot == "" {
 			in.DMRSlot = "2"
 		}
-		if in.DMRSlot != "1" && in.DMRSlot != "2" {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "slot DMR deve ser 1 ou 2"})
+		if in.DMRSlot != "1" && in.DMRSlot != "2" && in.DMRSlot != "both" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "slot DMR deve ser 1, 2 ou both (TS1 + TS2)"})
 			return
 		}
 	}
@@ -1496,6 +1822,18 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		} else if c.Protocol == proto {
 			pass = c.ServerPassword
 		}
+	}
+	net2Pass := in.DMRNet2Pass
+	if net2Pass == "" {
+		if prev, ok := c.Profiles[proto]; ok {
+			net2Pass = prev.DMRNet2Pass
+		} else if c.Protocol == proto {
+			net2Pass = c.DMRNet2Pass
+		}
+	}
+	net2Mod := strings.ToUpper(strings.TrimSpace(in.DMRNet2Module))
+	if net2Mod != "" && (len(net2Mod) != 1 || net2Mod[0] < 'A' || net2Mod[0] > 'Z') {
+		net2Mod = "C"
 	}
 	ta := c.TalkerAlias
 	if in.TalkerAlias != nil {
@@ -1516,11 +1854,18 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	if in.DMRJitter != nil && *in.DMRJitter >= 180 && *in.DMRJitter <= 600 {
 		c.DMRJitter = *in.DMRJitter
 	}
+	slot1TGs := joinTGList(parseTGList(in.DMRSlot1TGs))
+	slot2TGs := joinTGList(parseTGList(in.DMRSlot2TGs))
 	prof := ProtocolProfile{
 		Protocol: proto, RXHz: rxHz, TXHz: txHz, UseMode: mode,
 		ServerName: in.ServerName, ServerAddress: in.ServerAddress, ServerPort: in.ServerPort,
 		ServerPassword: pass, NetworkKind: in.NetworkKind, Module: in.Module,
 		DStarLocalMod: localMod, ColorCode: in.ColorCode, DMRSlot: in.DMRSlot,
+		DMRSlot1TGs: slot1TGs, DMRSlot2TGs: slot2TGs,
+		DMRNet2Enabled: in.DMRNet2Enabled, DMRNet2Name: strings.TrimSpace(in.DMRNet2Name),
+		DMRNet2Address: strings.TrimSpace(in.DMRNet2Address), DMRNet2Port: in.DMRNet2Port,
+		DMRNet2Pass: net2Pass, DMRNet2Kind: strings.TrimSpace(in.DMRNet2Kind),
+		DMRNet2Module: net2Mod, DMRNet2ESSID: strings.TrimSpace(in.DMRNet2ESSID),
 		ESSID: strings.TrimSpace(in.ESSID), DGID: in.DGID,
 		NAC: nonZeroInt(in.NAC, 293), RAN: nonZeroInt(in.RAN, 1), TalkerAlias: ta,
 	}
@@ -1579,6 +1924,18 @@ func applyProfileToConfig(c *Config, p ProtocolProfile) {
 	if p.DMRSlot != "" {
 		c.DMRSlot = p.DMRSlot
 	}
+	c.DMRSlot1TGs = p.DMRSlot1TGs
+	c.DMRSlot2TGs = p.DMRSlot2TGs
+	c.DMRNet2Enabled = p.DMRNet2Enabled
+	c.DMRNet2Name = p.DMRNet2Name
+	c.DMRNet2Address = p.DMRNet2Address
+	c.DMRNet2Port = p.DMRNet2Port
+	if p.DMRNet2Pass != "" {
+		c.DMRNet2Pass = p.DMRNet2Pass
+	}
+	c.DMRNet2Kind = p.DMRNet2Kind
+	c.DMRNet2Module = p.DMRNet2Module
+	c.DMRNet2ESSID = p.DMRNet2ESSID
 	c.ESSID = p.ESSID
 	c.DGID = p.DGID
 	if p.NAC > 0 {

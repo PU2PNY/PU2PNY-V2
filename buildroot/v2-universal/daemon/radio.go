@@ -15,10 +15,72 @@ import (
 // fixed Ethernet bring-up (brings eth0 UP before reading carrier), and connectivity.
 
 var (
-	hwMu      sync.Mutex
-	hwCache   map[string]any
-	hwCacheAt time.Time
+	hwMu             sync.Mutex
+	hwCache          map[string]any
+	hwCacheAt        time.Time
+	modemFWCacheFile = "/run/pu2pny/modem-fw.txt"
 )
+
+func classifyModemFirmware(raw string) (cleanModel string, variant string, duplexCapable bool, boardLabel string) {
+	clean := strings.TrimSpace(raw)
+	if idx := strings.Index(clean, "description:"); idx >= 0 {
+		clean = strings.TrimSpace(clean[idx+len("description:"):])
+	}
+	clean = strings.Trim(clean, "\x00\r\n ")
+	low := strings.ToLower(clean)
+	switch {
+	case strings.Contains(low, "dual_hat") || strings.Contains(low, "dual hat") ||
+		strings.Contains(low, "dual-hat") || strings.Contains(low, "dual adf7021") ||
+		strings.Contains(low, "duplex") || strings.Contains(low, "mmdvm_rpt") ||
+		strings.Contains(low, "repeater"):
+		return clean, "duplex", true, "MMDVM Dual (Simplex / Duplex 2 Slots)"
+	case strings.Contains(low, "mmdvm_hs") || strings.Contains(low, "zumspot") ||
+		strings.Contains(low, "nano_hotspot") || strings.Contains(low, "nano_dv") ||
+		strings.Contains(low, "dvmega") || strings.Contains(low, "skybridge") ||
+		strings.Contains(low, "simplex"):
+		return clean, "simplex", false, "MMDVM Simplex"
+	default:
+		return clean, "auto", true, "MMDVM"
+	}
+}
+
+func saveModemFWCache(fw string) {
+	fw = strings.TrimSpace(fw)
+	if fw == "" {
+		return
+	}
+	_ = os.MkdirAll("/run/pu2pny", 0o755)
+	_ = os.WriteFile(modemFWCacheFile, []byte(fw+"\n"), 0o644)
+}
+
+func detectedModemVariant() (variant string, duplexCapable bool, boardLabel string) {
+	hwMu.Lock()
+	if hwCache != nil {
+		if m, ok := hwCache["mmdvm"].(map[string]any); ok {
+			v, _ := m["variant"].(string)
+			dc, hasDC := m["duplex_capable"].(bool)
+			lbl, _ := m["board_label"].(string)
+			if v != "" && v != "auto" && hasDC {
+				hwMu.Unlock()
+				return v, dc, lbl
+			}
+		}
+	}
+	hwMu.Unlock()
+
+	if cached := strings.TrimSpace(readFile(modemFWCacheFile)); cached != "" {
+		_, v, dc, lbl := classifyModemFirmware(cached)
+		return v, dc, lbl
+	}
+	logText := readFile("/var/log/mmdvmhost.log")
+	for _, line := range strings.Split(logText, "\n") {
+		if strings.Contains(line, "MMDVM protocol version:") || strings.Contains(line, "MMDVM_HS") || strings.Contains(line, "ZUMspot") {
+			_, v, dc, lbl := classifyModemFirmware(line)
+			return v, dc, lbl
+		}
+	}
+	return "auto", true, "MMDVM"
+}
 
 func procAlive(name string) bool {
 	_, err := run(2*time.Second, "pidof", name)
@@ -59,8 +121,13 @@ func probeModemVersion(port string) (detected bool, fw string, note string) {
 		logText := readFile("/var/log/mmdvmhost.log")
 		for _, line := range strings.Split(logText, "\n") {
 			if strings.Contains(line, "MMDVM protocol version:") || strings.Contains(line, "MMDVM_HS") || strings.Contains(line, "ZUMspot") {
-				return true, strings.TrimSpace(line), "confirmado pelo MMDVM-Host ativo"
+				clean := strings.TrimSpace(line)
+				saveModemFWCache(clean)
+				return true, clean, "confirmado pelo MMDVM-Host ativo"
 			}
+		}
+		if cached := strings.TrimSpace(readFile(modemFWCacheFile)); cached != "" {
+			return true, cached, "confirmado pelo cache do modem"
 		}
 		return true, "MMDVM-Host ativo em " + port, "porta em uso pelo MMDVM-Host"
 	}
@@ -81,6 +148,7 @@ func probeModemVersion(port string) (detected bool, fw string, note string) {
 		if desc == "" {
 			desc = "MMDVM (UART confirmado)"
 		}
+		saveModemFWCache(desc)
 		return true, desc, "handshake MMDVM confirmado"
 	}
 	return false, "", "nenhuma resposta MMDVM em " + port + " (verifique HAT/jumper/baud)"
@@ -97,6 +165,7 @@ func hardwareScan(force bool) map[string]any {
 
 	port := detectModemPortPath()
 	detected, fw, note := probeModemVersion(port)
+	cleanModel, variant, duplexCapable, boardLabel := classifyModemFirmware(fw)
 	disp := detectDisplays()
 	res := map[string]any{
 		"raspberry_model": raspberryModel(),
@@ -104,11 +173,15 @@ func hardwareScan(force bool) map[string]any {
 		"arch":            strings.TrimSpace(runOut("uname -m")),
 		"kernel":          strings.TrimSpace(readFile("/proc/sys/kernel/osrelease")),
 		"mmdvm": map[string]any{
-			"detected": detected,
-			"port":     port,
-			"baud":     modemBaud,
-			"model":    fw,
-			"note":     note,
+			"detected":       detected,
+			"port":           port,
+			"baud":           modemBaud,
+			"model":          fw,
+			"clean_model":    cleanModel,
+			"variant":        variant,
+			"duplex_capable": duplexCapable,
+			"board_label":    boardLabel,
+			"note":           note,
 		},
 		"displays": disp,
 		"scanned":  time.Now().UTC().Format(time.RFC3339),

@@ -5,8 +5,52 @@ export PATH
 
 trap 'killall pu2pnyd 2>/dev/null || true; exit 0' TERM INT
 
+BACKUP_DIR=/var/lib/pu2pny/ota-backup
+fast_crashes=0
+
+rollback_latest() {
+	[ -d "$BACKUP_DIR" ] || return 1
+	latest=""
+	for d in $(ls -1r "$BACKUP_DIR" 2>/dev/null); do
+		if [ -f "$BACKUP_DIR/$d/usr/local/bin/pu2pnyd" ]; then
+			latest="$BACKUP_DIR/$d"
+			break
+		fi
+	done
+	[ -n "$latest" ] || return 1
+	echo "pu2pny-supervisor: crash-loop detected, rolling back from $latest" >> /var/log/pu2pnyd.log
+	if [ -d "$latest/usr/local/bin" ]; then
+		cp -f "$latest/usr/local/bin/"* /usr/local/bin/ 2>/dev/null || true
+		chmod 0755 /usr/local/bin/* 2>/dev/null || true
+	fi
+	if [ -d "$latest/usr/local/sbin" ]; then
+		cp -f "$latest/usr/local/sbin/"* /usr/local/sbin/ 2>/dev/null || true
+		chmod 0755 /usr/local/sbin/* 2>/dev/null || true
+	fi
+	if [ -d "$latest/www" ]; then
+		cp -rf "$latest/www/." /www/ 2>/dev/null || true
+	fi
+	sync
+	return 0
+}
+
 while true; do
 	pidof mosquitto >/dev/null 2>&1 || mosquitto -d -c /etc/mosquitto.conf 2>/dev/null || true
-	PU2PNY_WWW=/www /usr/local/bin/pu2pnyd >/var/log/pu2pnyd.log 2>&1
+	t0=$(date +%s 2>/dev/null || echo 0)
+	PU2PNY_WWW=/www /usr/local/bin/pu2pnyd >>/var/log/pu2pnyd.log 2>&1
+	t1=$(date +%s 2>/dev/null || echo 0)
+	elapsed=$((t1 - t0))
+	if [ "$elapsed" -lt 5 ]; then
+		fast_crashes=$((fast_crashes + 1))
+	else
+		fast_crashes=0
+	fi
+	if [ "$fast_crashes" -ge 3 ]; then
+		rollback_latest || true
+		fast_crashes=0
+		if ! pidof wpa_supplicant >/dev/null 2>&1 && ! pidof hostapd >/dev/null 2>&1; then
+			/usr/local/sbin/pu2pny-ap start >>/var/log/pu2pny-ap.log 2>&1 || true
+		fi
+	fi
 	sleep 2
 done

@@ -298,8 +298,22 @@ func unpackVerified(raw []byte, sha string) ([]otaFile, error) {
 	return files, nil
 }
 
+func pruneOldBackups(keep int) {
+	if keep < 0 {
+		keep = 0
+	}
+	bs := listBackups()
+	if len(bs) <= keep {
+		return
+	}
+	for _, old := range bs[keep:] {
+		_ = os.RemoveAll(filepath.Join(otaBackupDir, filepath.Base(old)))
+	}
+}
+
 // backupAndApply preserves EXACT file permissions (modes.json) so rollback NEVER bricks executables!
 func backupAndApply(files []otaFile, version string, rootPrefix string) (string, error) {
+	pruneOldBackups(1)
 	ts := time.Now().UTC().Format("20060102T150405Z")
 	bdir := filepath.Join(otaBackupDir, ts)
 	if err := os.MkdirAll(bdir, 0o700); err != nil {
@@ -319,7 +333,7 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 				dst := filepath.Join(bdir, strings.TrimPrefix(f.target, "/"))
 				_ = os.MkdirAll(filepath.Dir(dst), 0o755)
 				perm := info.Mode().Perm()
-				if err := os.WriteFile(dst, cur, perm); err != nil {
+				if err := writeFileAtomicSync(dst, cur, perm); err != nil {
 					return "", fmt.Errorf("backup falhou em %s: %w", f.target, err)
 				}
 				modes[f.target] = uint32(perm)
@@ -343,7 +357,7 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 				if cur, rerr := os.ReadFile(full); rerr == nil {
 					dst := filepath.Join(bdir, "www", "assets", e.Name())
 					_ = os.MkdirAll(filepath.Dir(dst), 0o755)
-					_ = os.WriteFile(dst, cur, 0o644)
+					_ = writeFileAtomicSync(dst, cur, 0o644)
 					modes[relTarget] = 0o644
 				}
 				staleAssets = append(staleAssets, full)
@@ -351,26 +365,14 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 		}
 	}
 	if mb, err := json.MarshalIndent(modes, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(bdir, ".modes.json"), mb, 0o600)
+		_ = writeFileAtomicSync(filepath.Join(bdir, ".modes.json"), mb, 0o600)
 	}
 
 	apply := func() error {
 		for _, f := range files {
 			fullTarget := filepath.Join(rootPrefix, f.target)
-			if err := os.MkdirAll(filepath.Dir(fullTarget), 0o755); err != nil {
-				return err
-			}
 			mode := otaDefaultMode(f.target, f.mode)
-			tmp := fullTarget + ".pny-ota.tmp"
-			if err := os.WriteFile(tmp, f.data, mode); err != nil {
-				return err
-			}
-			if err := os.Chmod(tmp, mode); err != nil {
-				_ = os.Remove(tmp)
-				return err
-			}
-			if err := os.Rename(tmp, fullTarget); err != nil {
-				_ = os.Remove(tmp)
+			if err := writeFileAtomicSync(fullTarget, f.data, mode); err != nil {
 				return err
 			}
 		}
@@ -384,8 +386,8 @@ func backupAndApply(files []otaFile, version string, rootPrefix string) (string,
 		return "", fmt.Errorf("instalação falhou e foi revertida: %w", err)
 	}
 	verPath := filepath.Join(rootPrefix, otaVersionFile)
-	_ = os.MkdirAll(filepath.Dir(verPath), 0o755)
-	_ = os.WriteFile(verPath, []byte(version+"\n"), 0o644)
+	_ = writeFileAtomicSync(verPath, []byte(version+"\n"), 0o644)
+	_, _ = run(4*time.Second, "sync")
 	return bdir, nil
 }
 
@@ -429,22 +431,14 @@ func restoreBackupAt(name string, rootPrefix string) error {
 		perm = otaDefaultMode(target, perm)
 
 		fullTarget := filepath.Join(rootPrefix, target)
-		_ = os.MkdirAll(filepath.Dir(fullTarget), 0o755)
-		tmp := fullTarget + ".pny-ota.tmp"
-		if err := os.WriteFile(tmp, data, perm); err != nil {
-			return err
-		}
-		if err := os.Chmod(tmp, perm); err != nil {
-			_ = os.Remove(tmp)
-			return err
-		}
-		return os.Rename(tmp, fullTarget)
+		return writeFileAtomicSync(fullTarget, data, perm)
 	})
 }
 
 func scheduleReboot() {
 	go func() {
 		time.Sleep(800 * time.Millisecond)
+		_, _ = run(4*time.Second, "sync")
 		_, _ = run(5*time.Second, "reboot")
 	}()
 }

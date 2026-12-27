@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { fmtTime } from '../api';
 import { Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
+import { normalizeCall, useQrzPhotoMap } from '../qrzPhoto';
 
 const FILTERS = ['ALL', 'DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const FLABELS: Record<string, string> = {
@@ -38,6 +39,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
     return true;
   });
 
+  const qrzPhotos = useQrzPhotoMap(rows.slice(0, 24).map((r) => r.callsign || ''));
   const uniqueCalls = new Set(rows.map((r) => r.callsign).filter(Boolean)).size;
   const activeCall = String(live?.active?.callsign || '').toUpperCase();
 
@@ -47,7 +49,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
         <div>
           <h2 style="font-size:15px">{tr(lang, 'recentQso')}</h2>
           <div class="dim" style="font-size:11.5px;margin-top:2px">
-            {rows.length} transmissões · {uniqueCalls} indicativos · dados enriquecidos via RadioID.net e foto pública QRZ (cache 7 dias)
+            {rows.length} transmissões · {uniqueCalls} indicativos
           </div>
         </div>
         <input
@@ -102,6 +104,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                 const gwDiff = Boolean(gwBase && callBase && gwBase !== callBase);
                 const isLiveNow = activeCall && activeCall === String(ev.callsign || '').toUpperCase() && i === 0;
                 const cityStr = [ev.city, ev.state_region].filter(Boolean).join(', ');
+                const avUrl = qrzPhotos[normalizeCall(ev.callsign)] || ev.photo_url || '';
                 return (
                   <tr key={`${ev.timestamp}-${i}`}>
                     <td><span class="row-num">{i + 1}</span></td>
@@ -112,10 +115,10 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                       </span>
                     </td>
                     <td>
-                      {ev.photo_url && (
+                      {avUrl && (
                         <img
                           class="mini-av"
-                          src={ev.photo_url}
+                          src={avUrl}
                           alt=""
                           onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
                         />

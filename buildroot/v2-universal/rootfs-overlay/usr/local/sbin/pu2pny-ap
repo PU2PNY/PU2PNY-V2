@@ -15,6 +15,11 @@ stop_ap() {
 	fi
 	killall hostapd 2>/dev/null || true
 	killall dnsmasq 2>/dev/null || true
+	_w=0
+	while [ "$_w" -lt 10 ] && { pidof hostapd >/dev/null 2>&1 || pidof dnsmasq >/dev/null 2>&1; }; do
+		sleep 0.2 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
 }
 
 start_ap() {
@@ -29,6 +34,11 @@ start_ap() {
 
 	# Stop STA processes cleanly without pkill -f (safe in BusyBox)
 	killall wpa_supplicant 2>/dev/null || true
+	_w=0
+	while [ "$_w" -lt 10 ] && pidof wpa_supplicant >/dev/null 2>&1; do
+		sleep 0.2 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
 	if [ -f /run/pu2pny/udhcpc-wlan0.pid ]; then
 		kill "$(cat /run/pu2pny/udhcpc-wlan0.pid)" 2>/dev/null || true
 		rm -f /run/pu2pny/udhcpc-wlan0.pid
@@ -36,8 +46,11 @@ start_ap() {
 	stop_ap
 
 	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
-	ip link set "$AP_IF" up || exit 1
+	command -v iw >/dev/null 2>&1 && iw reg set BR 2>/dev/null || true
+	ip link set "$AP_IF" down 2>/dev/null || true
+	sleep 0.4 2>/dev/null || sleep 1
 	ip addr flush dev "$AP_IF" 2>/dev/null || true
+	ip link set "$AP_IF" up || exit 1
 	ip addr add 10.43.0.1/24 dev "$AP_IF" || true
 
 	hostapd -B -P /run/pu2pny/hostapd.pid /etc/hostapd/hostapd.conf || exit 1

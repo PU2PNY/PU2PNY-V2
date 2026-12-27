@@ -20,6 +20,11 @@ stop_sta() {
 		rm -f "$WPA_PID"
 	fi
 	killall wpa_supplicant 2>/dev/null || true
+	_w=0
+	while [ "$_w" -lt 10 ] && pidof wpa_supplicant >/dev/null 2>&1; do
+		sleep 0.2 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
 	rm -f "/var/run/wpa_supplicant/$IFACE" 2>/dev/null || true
 }
 
@@ -41,8 +46,11 @@ connect_sta() {
 	/usr/local/sbin/pu2pny-ap stop 2>/dev/null || true
 	stop_sta
 
+	REG=$(sed -n 's/^country=//p' "$CONF" | head -n1)
 	command -v rfkill >/dev/null 2>&1 && rfkill unblock all 2>/dev/null || true
+	command -v iw >/dev/null 2>&1 && iw reg set "${REG:-BR}" 2>/dev/null || true
 	ip link set "$IFACE" down 2>/dev/null || true
+	sleep 0.4 2>/dev/null || sleep 1
 	ip addr flush dev "$IFACE" 2>/dev/null || true
 	ip link set "$IFACE" up || { echo "FAIL:link_up"; exit 4; }
 

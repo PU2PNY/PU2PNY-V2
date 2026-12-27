@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, fmtTime, hzToMHz, postJSON, startOp } from '../api';
 import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
+import { normalizeCall, useQrzPhoto, useQrzPhotoMap } from '../qrzPhoto';
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const LABELS: Record<string, string> = {
@@ -196,7 +197,9 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
 
   const shownOp = active ? (activeOp || { callsign: active.callsign, name: active.name || active.talker_alias, photo_url: active.photo_url }) : ownOp;
   const shownCall = active?.callsign || cfg.callsign || 'PU2PNY';
-  const shownPhoto = active?.photo_url || shownOp?.photo_url || '';
+  const xlxPhoto = useQrzPhoto(shownCall);
+  const rowPhotos = useQrzPhotoMap(history.slice(0, 12).map((ev) => ev.callsign || ''));
+  const shownPhoto = xlxPhoto || active?.photo_url || shownOp?.photo_url || '';
   const photoVisible = Boolean(shownPhoto) && shownPhoto !== imgErrUrl;
   const shownName = active?.name || shownOp?.name || active?.talker_alias || cfg.operator_name || '';
   const shownCityState = [active?.city || shownOp?.city, active?.state_region || shownOp?.state].filter(Boolean).join(', ');
@@ -206,6 +209,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const isRF = Boolean(active && String(active.direction || '').toUpperCase() === 'RF');
   const ownerCall = String(cfg.callsign || '').toUpperCase().trim();
   const isOwnerTX = Boolean(isRF && ownerCall && String(active?.callsign || '').toUpperCase().trim() === ownerCall);
+  const boardLabel = dash?.hardware?.mmdvm?.board_label || '';
 
   // TOT 180s neon escalation strictly for hotspot owner's RF TX:
   // 150-169s: amarelo neon | 170-174s: vermelho neon aceso | 175-180s: piscando vermelho neon
@@ -279,20 +283,30 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </span>
           </div>
 
-          <div class="op-hero-grid">
-            <div class="op-avatar-ring">
-              <div class="op-avatar-inner">
-                {photoVisible ? (
-                  <img
-                    key={shownPhoto}
-                    src={shownPhoto}
-                    alt={shownCall}
-                    onError={() => setImgErrUrl(shownPhoto)}
-                  />
-                ) : (
-                  <span>{shownCall.slice(0, 6)}</span>
-                )}
-              </div>
+          <div class="op-hero-grid xlx-hero">
+            <div class={`operator-visual ${photoVisible ? 'qrz-photo-active' : ''}`}>
+              {photoVisible ? (
+                <img
+                  key={shownPhoto}
+                  class="tx-qrz-photo-target is-qrz-photo"
+                  src={shownPhoto}
+                  alt={shownCall}
+                  loading="eager"
+                  decoding="async"
+                  onError={() => setImgErrUrl(shownPhoto)}
+                />
+              ) : active ? (
+                <img
+                  class="tx-qrz-photo-target"
+                  src="/talking-radio.gif"
+                  alt="Transmitindo agora"
+                  loading="eager"
+                  decoding="async"
+                />
+              ) : (
+                <span class="operator-visual-fallback">{shownCall.slice(0, 6)}</span>
+              )}
+              <span class="signal-ring" />
             </div>
             <div style="min-inline-size:0">
               <div class="op-call">{shownCall}</div>
@@ -394,6 +408,12 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
                 <span>Endereço IP / Listas</span>
                 <b class="mono">{(conn.ipv4 || [])[0] || '—'}{dash?.hosts_last_sync ? ` · Sync ${fmtTime(dash.hosts_last_sync)}` : ''}</b>
               </div>
+              {boardLabel && (
+                <div class="kv">
+                  <span>Placa MMDVM</span>
+                  <b class="mono ok">{boardLabel}</b>
+                </div>
+              )}
             </div>
           </div>
 
@@ -434,6 +454,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
                   const callBase = String(ev.callsign || '').split('/')[0].toUpperCase();
                   const gwDiff = Boolean(gwBase && callBase && gwBase !== callBase);
                   const cityStr = [ev.city, ev.state_region].filter(Boolean).join(', ');
+                  const avUrl = rowPhotos[normalizeCall(ev.callsign)] || ev.photo_url || '';
                   return (
                     <tr key={`${ev.timestamp}-${i}`}>
                       <td><span class="row-num">{i + 1}</span></td>
@@ -444,7 +465,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
                         </span>
                       </td>
                       <td>
-                        {ev.photo_url && <img class="mini-av" src={ev.photo_url} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
+                        {avUrl && <img class="mini-av" src={avUrl} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
                         <b class="mono">{ev.callsign}</b>
                       </td>
                       <td class="mono dim">{ev.suffix || ev.mode || '—'}</td>

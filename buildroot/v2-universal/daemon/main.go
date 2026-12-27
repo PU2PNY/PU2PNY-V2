@@ -381,10 +381,18 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		_, _ = run(5*time.Second, "killall", "dropbear")
 		writeJSON(w, 200, map[string]any{"ok": true, "ssh_active": false, "message": "Acesso remoto SSH desativado."})
 	case "reboot":
-		go func() { time.Sleep(600 * time.Millisecond); _, _ = run(5*time.Second, "reboot") }()
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			_, _ = run(4*time.Second, "sync")
+			_, _ = run(5*time.Second, "reboot")
+		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Reiniciando hotspot..."})
 	case "poweroff":
-		go func() { time.Sleep(600 * time.Millisecond); _, _ = run(5*time.Second, "poweroff") }()
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			_, _ = run(4*time.Second, "sync")
+			_, _ = run(5*time.Second, "poweroff")
+		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Desligando hotspot..."})
 	default:
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação desconhecida: " + in.Action})
@@ -469,6 +477,8 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/live/events", liveEventsHandler)
 	mux.HandleFunc("/api/operator/lookup", operatorLookupHandler)
 	mux.HandleFunc("/api/operator/photo/", operatorPhotoHandler)
+	mux.HandleFunc("/api/qrz-photo", qrzPhotoAPIHandler)
+	mux.HandleFunc("/api/qrz-photo.php", qrzPhotoAPIHandler)
 	mux.HandleFunc("/api/expert/qrz", qrzCredsHandler)
 	mux.HandleFunc("/api/expert/terminal", expertTerminalHandler)
 	mux.HandleFunc("/api/history/summary", historySummaryHandler)
@@ -523,8 +533,10 @@ func main() {
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
 	go func() {
-		// Start radio stack once boot settles if already configured
+		// Start radio stack once boot settles if already configured.
+		// Probe modem hardware FIRST (before MMDVM-Host holds UART) so Simplex vs Dual is known.
 		time.Sleep(3 * time.Second)
+		hardwareScan(true)
 		c := loadConfig()
 		if c.Callsign != "" {
 			_ = writeAllRadioConfigs(c)
