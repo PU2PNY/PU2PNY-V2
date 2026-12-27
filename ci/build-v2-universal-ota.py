@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build OTA update bundle (tar.gz + manifest.json) for PU2PNY-V2 Universal."""
+"""Build OTA update bundle (tar.gz + manifest.json) for PU2PNY-V2.
+
+The text shown to operators comes from ota-notas.json: plain language, no technical terms.
+Each version has its own package file, so an update already on someone's screen stays valid
+after a newer one is published.
+"""
 import argparse
 import hashlib
 import io
@@ -11,8 +16,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOTS = ("/www/", "/usr/local/bin/", "/usr/local/sbin/", "/etc/pu2pny/", "/etc/init.d/")
 EXEC_ROOTS = ("/usr/local/bin/", "/usr/local/sbin/", "/etc/init.d/")
-PACKAGE_NAME = "pu2pny-v2-universal-update.tar.gz"
-PACKAGE_URL = "https://github.com/PU2PNY/PU2PNY-V2/releases/download/v2-universal-ota/" + PACKAGE_NAME
+BASE_URL = "https://github.com/PU2PNY/PU2PNY-V2/releases/download/v2-universal-ota/"
+NOTES = ROOT / "ota-notas.json"
+KINDS = ("Novo", "Corrigido", "Melhorado")
+
+
+def load_notes(previous: Path | None, version: str) -> tuple[str, list[dict]]:
+    data = json.loads(NOTES.read_text(encoding="utf-8"))
+    title = data["titulo"].strip()
+    changes = [{"kind": c["tipo"], "text": c["texto"].strip()} for c in data["mudancas"]]
+    assert 0 < len(title) <= 90, "titulo: 1 a 90 letras"
+    assert changes, "liste pelo menos uma mudança em ota-notas.json"
+    for c in changes:
+        assert c["kind"] in KINDS, f"tipo deve ser um de {KINDS}"
+        assert 0 < len(c["text"]) <= 140, "texto: 1 a 140 letras"
+    if previous and previous.is_file():
+        old = json.loads(previous.read_text(encoding="utf-8"))
+        assert old.get("version") == version or old.get("changes") != changes, \
+            "ota-notas.json ainda descreve a atualização anterior; escreva o que mudou agora"
+    return title, changes
 
 
 def allowed(target: str) -> bool:
@@ -43,8 +65,10 @@ def main() -> None:
     ap.add_argument("--overlay", type=Path, required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--notes", default="Atualização de software PU2PNY-V2 Universal.")
+    ap.add_argument("--previous", type=Path, help="manifest.json publicado hoje")
     args = ap.parse_args()
+    title, changes = load_notes(args.previous, args.version)
+    package_name = f"pu2pny-v2-{args.version}.tar.gz"
 
     base_overlay = ROOT / "buildroot/v2-universal/rootfs-overlay"
     files = collect(args.overlay.resolve(), base_overlay, args.version)
@@ -63,7 +87,7 @@ def main() -> None:
             ti.uname = ti.gname = "root"
             tar.addfile(ti, io.BytesIO(data))
     blob = raw.getvalue()
-    pkg = args.out / PACKAGE_NAME
+    pkg = args.out / package_name
     pkg.write_bytes(blob)
     sha = hashlib.sha256(blob).hexdigest()
 
@@ -71,9 +95,10 @@ def main() -> None:
         "schema": 1,
         "version": args.version,
         "kind": "Atualização",
-        "package": PACKAGE_URL,
+        "package": BASE_URL + package_name,
         "sha256": sha,
-        "notes": args.notes,
+        "notes": title,
+        "changes": changes,
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OTA_BUNDLE_OK files={len(files)} bytes={len(blob)} sha256={sha}")

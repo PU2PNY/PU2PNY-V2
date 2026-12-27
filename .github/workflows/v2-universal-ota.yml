@@ -1,4 +1,4 @@
-name: PU2PNY-V2 Universal — Publicar pacote OTA rápido
+name: PU2PNY-V2 — Publicar atualização
 # Compila apenas o daemon Go + painel + scripts + helpers Python e atualiza o canal
 # rolante `v2-universal-ota` em ~30 segundos (sem recompilar Buildroot).
 on:
@@ -13,13 +13,9 @@ on:
       - 'src/2pny-config-tool-0.3.0.py'
       - 'ci/stage-v2-universal.py'
       - 'ci/build-v2-universal-ota.py'
+      - 'ota-notas.json'
       - '.github/workflows/v2-universal-ota.yml'
   workflow_dispatch:
-    inputs:
-      notes:
-        description: "Notas desta atualização OTA"
-        required: false
-        default: "Atualização OTA PU2PNY-V2 Universal (Console RF Preact + Terminal + Mapa APRS.fi + Fotos QRZ)."
 permissions:
   contents: write
 concurrency:
@@ -50,13 +46,11 @@ jobs:
           python3 ci/test-aprs-position.py
           python3 ci/test-config-tool.py
       - name: Build static ARMv6hf daemon and package OTA bundle
-        env:
-          INPUT_NOTES: ${{ github.event.inputs.notes }}
         run: |
           set -euo pipefail
-          VER="v2-universal-$(git rev-parse --short HEAD)"
-          # Texto mostrado no aviso do painel: o que mudou, tirado do próprio commit
-          NOTES="${INPUT_NOTES:-$(git log -1 --format=%s | sed 's/^[a-z]*([^)]*): *//')}"
+          VER="$(git rev-parse --short=7 HEAD)"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          curl -fsSL -o previous.json "https://github.com/$GITHUB_REPOSITORY/releases/download/v2-universal-ota/manifest.json" || rm -f previous.json
           export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
           (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
           file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
@@ -65,7 +59,7 @@ jobs:
             --overlay "$RUNNER_TEMP/v2-overlay" \
             --version "$VER" \
             --out out-ota \
-            --notes "$NOTES"
+            --previous previous.json
           cat out-ota/manifest.json
       - name: Publish rolling OTA release v2-universal-ota
         env:
@@ -76,6 +70,10 @@ jobs:
           gh release view v2-universal-ota -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create v2-universal-ota -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal — Canal OTA" \
+                 --title "PU2PNY-V2 — Atualizações" \
                  --notes "Canal rolante de atualizações OTA (SHA-256 + rollback com preservação de permissões)."
-          gh release upload v2-universal-ota manifest.json pu2pny-v2-universal-update.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          # O pacote primeiro; o aviso só muda quando o pacote já pode ser baixado.
+          gh release upload v2-universal-ota "pu2pny-v2-$VER.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v2-universal-ota/pu2pny-v2-$VER.tar.gz" | cmp - "pu2pny-v2-$VER.tar.gz"
+          gh release upload v2-universal-ota manifest.json -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit v2-universal-ota -R "$GITHUB_REPOSITORY" --title "PU2PNY-V2 — Atualizações"

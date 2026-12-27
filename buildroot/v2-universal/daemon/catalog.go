@@ -563,7 +563,7 @@ func refreshHostfiles() (okCount, failCount int) {
 			failCount++
 			continue
 		}
-		req.Header.Set("User-Agent", "PU2PNY-V2/universal")
+		req.Header.Set("User-Agent", "PU2PNY-V2")
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()

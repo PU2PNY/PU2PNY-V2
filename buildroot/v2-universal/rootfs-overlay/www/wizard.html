@@ -353,6 +353,8 @@ p{color:var(--muted);margin:0 0 16px}
     try{
       var response=await fetch(path,o);
       var data=await response.json().catch(function(){return {}});
+      // Já configurado e com senha: a troca de Wi-Fi continua na página Internet, que pede a senha
+      if(response.status===401&&data.auth&&path!=="/api/setup/complete")location.replace("/internet");
       if(!response.ok)throw new Error(data.error||("HTTP "+response.status));
       return data;
     }finally{if(timer)clearTimeout(timer)}

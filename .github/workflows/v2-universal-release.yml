@@ -1,4 +1,4 @@
-name: PU2PNY-V2 Universal (32+64-bit Single Image / Pi Zero + Pi 4 + All Protocols)
+name: PU2PNY-V2 — imagem completa
 on:
   push:
     branches: [build/v2-universal]
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VER="v2-universal-$(git rev-parse --short HEAD)"
+          VER="$(git rev-parse --short=7 HEAD)"
           echo "V2_VERSION=$VER" >> "$GITHUB_ENV"
           export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
           (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
@@ -225,13 +225,13 @@ jobs:
           gh release create "$tag" \
             pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \
             --target "$SOURCE_COMMIT" --prerelease \
-            --title "PU2PNY-V2 Universal (32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+            --title "PU2PNY-V2 — imagem completa (TESTE)" \
             --notes "Imagem única universal Buildroot (32-bit Pi Zero/Zero W + 64-bit kernel8.img com CONFIG_COMPAT para Pi 3/Zero 2W/Pi 4/Pi 5). Inclui todas as correções de UART/MMDVM-Host/Wi-Fi backup/mDNS pu2pny.local/OTA sem brick/painel completo + DMR/D-Star/YSF/P25/NXDN/DAPNET/M17/FM/APRS + Nextion/OLED/LCDproc/TFT + xombe. SW validado em CI; validação física em hardware pendente."
           # Publish rolling OTA channel for in-panel updates
           cd ../ota-out
           gh release view v2-universal-ota -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create v2-universal-ota -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$SOURCE_COMMIT" \
-                 --title "PU2PNY-V2 Universal — Canal OTA" \
+                 --title "PU2PNY-V2 — Atualizações" \
                  --notes "Canal rolante de atualizações OTA (SHA-256 + rollback com preservação de permissões)."
-          gh release upload v2-universal-ota manifest.json pu2pny-v2-universal-update.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload v2-universal-ota pu2pny-v2-*.tar.gz manifest.json -R "$GITHUB_REPOSITORY" --clobber

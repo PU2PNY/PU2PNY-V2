@@ -342,7 +342,8 @@
     color: #1b1a12;
     animation: updBlink 1.3s ease-in-out infinite;
   }
-  .update-banner.blink .dim { color: #3a3722; }
+  .upd-text { flex: 1; min-inline-size: 240px; }
+  .upd-text strong { font-size: 15px; }
   .update-banner.blink .nav-badge { background: #1b1a12; color: #ffd21f; }
   .update-banner.blink .btn { background: transparent; border-color: #1b1a12; color: #1b1a12; }
   .update-banner.blink .btn.primary { background: #1b1a12; color: #ffd21f; }
@@ -352,6 +353,23 @@
   .op-links { display: inline-flex; gap: 4px; }
   .op-links a { display: inline-grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 4px; color: var(--text-dim); }
   .op-links a:hover, .op-links a:focus-visible { color: var(--text); background: var(--surface-3); }
+
+  .chg-list { margin: 5px 0 0; padding-inline-start: 18px; font-size: 13px; line-height: 1.5; }
+  .btn-row.end { justify-content: flex-end; }
+  .pny-dialog.upd .mono { font-size: 22px; font-weight: 700; color: var(--text); }
+  dialog.pny-dialog .upd-warn { background: #ffd21f; color: #1b1a12; font-weight: 700; padding: 9px 12px; border-radius: var(--radius); }
+  .upd-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 9px; font-size: 14px; color: var(--text-dim); }
+  .upd-steps li { display: flex; align-items: center; gap: 10px; }
+  .upd-steps li::before { content: ''; inline-size: 14px; block-size: 14px; border-radius: 50%; border: 2px solid var(--border-strong); flex-shrink: 0; }
+  .upd-steps li.ok { color: var(--text); }
+  .upd-steps li.ok::before { background: var(--green); border-color: var(--green); }
+  .upd-steps li.now { color: var(--text); font-weight: 700; }
+  .upd-steps li.now::before { border-color: var(--accent); border-inline-start-color: transparent; animation: updSpin 1s linear infinite; }
+  .notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .auth-card { max-inline-size: 460px; }
+  .auth-form { display: grid; gap: 11px; }
+  .auth-form p { margin: 0; }
+  .check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
 
   .wifi-card { display: flex; flex-direction: column; gap: 10px; }
 
@@ -862,9 +880,10 @@
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
   }
+  @keyframes updSpin { to { transform: rotate(360deg); } }
   @keyframes updBlink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.45; }
+    0%, 100% { background: #ffd21f; }
+    50% { background: #c79a00; }
   }
   @keyframes pnyindet { from { transform: translateX(-80%); } to { transform: translateX(220%); } }
   @keyframes totFlash {

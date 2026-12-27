@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, closeOp, hzToMHz, OpState, postJSON, startOp, subscribeOp } from './api';
+import { api, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
 import { Lang, tr } from './i18n';
 import { LiveView } from './views/LiveView';
 import { InternetView } from './views/InternetView';
@@ -10,7 +10,11 @@ import { HistoryView } from './views/HistoryView';
 import { DisplayView } from './views/DisplayView';
 import { SystemView } from './views/SystemView';
 import { ExpertView } from './views/ExpertView';
+import { AuthDialog, AuthForm, useAuth } from './components/Auth';
 import { ConnectionDialog } from './components/ConnectionDialog';
+import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
+import { askAuth, authLoaded, refreshAuth } from './auth';
+import { checkUpdate, updateBusy } from './update';
 
 type RouteId = 'live' | 'internet' | 'protocols' | 'direct' | 'aprs' | 'history' | 'display' | 'system' | 'expert';
 
@@ -109,8 +113,8 @@ export function App() {
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [dashFails, setDashFails] = useState(0);
   const [clock, setClock] = useState('--:--:--');
-  const [updBanner, setUpdBanner] = useState<{ version: string; notes: string; url: string; sha256: string } | null>(null);
-  const [updDismissed, setUpdDismissed] = useState('');
+  const auth = useAuth();
+  const upd = useUpdate();
   const initialVersionRef = useRef<string>('');
 
   function navigate(target: string) {
@@ -141,39 +145,25 @@ export function App() {
       if (d?.version) {
         if (!initialVersionRef.current) {
           initialVersionRef.current = d.version;
-        } else if (initialVersionRef.current !== d.version) {
+        } else if (initialVersionRef.current !== d.version && !updateBusy()) {
           location.replace(`${location.pathname}?v=${encodeURIComponent(d.version)}`);
           return;
         }
       }
       setDash(d);
+      if (!authLoaded()) refreshAuth();
       setDashFails(0);
     }).catch(() => setDashFails((n) => n + 1));
   };
 
-  const checkUpdatesSilently = () => {
-    api('/api/update', { timeoutMs: 12000 })
-      .then((d) => {
-        const rel = (d.releases || [])[0] || {};
-        if (d.available && rel.version && rel.version !== d.current) {
-          setUpdBanner({
-            version: rel.version,
-            notes: rel.notes || '',
-            url: rel.bundle_url || '',
-            sha256: rel.bundle_sha256 || '',
-          });
-        } else {
-          setUpdBanner(null);
-        }
-      })
-      .catch(() => {});
-  };
+  const checkUpdatesSilently = () => { if (!updateBusy()) checkUpdate(); };
 
   useEffect(() => {
     api('/api/language')
       .then((d) => { if (d.language === 'pt' || d.language === 'en' || d.language === 'es') setLang(d.language); })
       .catch(() => {});
     refreshDash();
+    refreshAuth();
     api('/api/live').then((d) => setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] })).catch(() => {});
 
     // Silently check for updates so a banner appears whenever fixes are published
@@ -214,65 +204,16 @@ export function App() {
     };
   }, []);
 
-  async function applyBannerUpdate() {
-    if (!updBanner) return;
-    const op = startOp(`Atualizando para ${updBanner.version}`, 'Baixando pacote e validando SHA-256...');
-    try {
-      const r1 = await postJSON('/api/update', {
-        action: 'download', url: updBanner.url, sha256: updBanner.sha256, version: updBanner.version,
-      }, 15000);
-      if (r1.ok === false) throw new Error(r1.error || 'Falha ao iniciar download');
-      for (let i = 0; i < 180; i++) {
-        await new Promise((res) => setTimeout(res, 1000));
-        const st = await api('/api/update').catch(() => null);
-        if (!st) continue;
-        const up = st.updater || {};
-        op.step(up.message || 'Baixando atualização...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
-        if (up.state === 'downloaded') break;
-        if (up.state === 'error' || up.state === 'rolled_back') throw new Error(up.message || 'Falha no download');
-      }
-      op.step('Criando ponto de retorno e aplicando atualização...', 75);
-      const r2 = await postJSON('/api/update', {
-        action: 'install-staged', url: updBanner.url, sha256: updBanner.sha256, version: updBanner.version,
-      }, 15000);
-      if (r2.ok === false) throw new Error(r2.error || 'Falha ao aplicar atualização');
-      for (let i = 0; i < 120; i++) {
-        await new Promise((res) => setTimeout(res, 1000));
-        const st = await api('/api/update').catch(() => null);
-        if (!st) continue;
-        const up = st.updater || {};
-        op.step(up.message || 'Instalando...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
-        if (up.state === 'done') {
-          op.step('Hotspot reiniciando com a nova versão... Aguardando reconexão automática.', 95);
-          setUpdBanner(null);
-          await new Promise((res) => setTimeout(res, 6000));
-          for (let j = 0; j < 45; j++) {
-            const ok = await api('/healthz', { timeoutMs: 2500 }).then((h) => !!h?.ok).catch(() => false);
-            if (ok) {
-              location.replace(`${location.pathname}?v=${encodeURIComponent(updBanner.version)}`);
-              return;
-            }
-            await new Promise((res) => setTimeout(res, 2000));
-          }
-          location.replace(`${location.pathname}?v=${Date.now()}`);
-          return;
-        }
-        if (up.state === 'error' || up.state === 'rolled_back') throw new Error(up.message || 'Falha na instalação');
-      }
-      op.done('Atualização enviada. Aguarde alguns segundos e recarregue.');
-    } catch (e: any) {
-      op.error(e.message || 'Erro ao atualizar.');
-    }
-  }
-
   async function changeLang(next: Lang) {
     setLang(next);
-    try { await postJSON('/api/language', { language: next }); } catch {}
+    if (auth?.loggedIn) { try { await postJSON('/api/language', { language: next }); } catch {} }
   }
 
   const cfg = dash?.config || {};
   const conn = dash?.connectivity || {};
   const active = live?.active;
+  // Ao Vivo e Histórico são livres; o resto pede a senha
+  const locked = Boolean(auth?.loaded && !auth.loggedIn && route !== 'live' && route !== 'history');
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
 
   return (
@@ -310,7 +251,7 @@ export function App() {
           >
             <span class={`nav-dot`} />
             <span>{tr(lang, 'expert')}</span>
-            {updBanner && <span class="nav-badge">{tr(lang, 'updateBadge')}</span>}
+            {upd?.info.available && <span class="nav-badge">{tr(lang, 'updateBadge')}</span>}
           </button>
         </nav>
         <div class="nav-foot">
@@ -353,21 +294,19 @@ export function App() {
       </header>
 
       <main class="main-pane">
-        {updBanner && updDismissed !== updBanner.version && (
-          <div class="update-banner blink" role="status">
-            <div style="display:flex;align-items:center;gap:10px;font-size:13px">
-              <span class="nav-badge" style="margin:0">{tr(lang, 'updateBadge')}</span>
-              <span>
-                <b>{tr(lang, 'updateReady')}:</b> <code class="mono">{updBanner.version}</code>
-                {updBanner.notes ? <span class="dim"> — {updBanner.notes.split('\n')[0].slice(0, 90)}</span> : null}
-              </span>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn primary sm" onClick={applyBannerUpdate}>{tr(lang, 'updateNow')}</button>
-              <button type="button" class="btn sm" onClick={() => setUpdDismissed(updBanner.version)}>{tr(lang, 'updateLater')}</button>
-            </div>
+        <UpdateBanner />
+        {auth?.loaded && !auth.configured && auth.setupComplete && !locked && (
+          <div class="banner warn notice">
+            <span><b>Seu hotspot está sem senha.</b> Crie uma para que só você possa mudar as configurações.</span>
+            <button type="button" class="btn sm" onClick={askAuth}>Criar senha</button>
           </div>
         )}
+        {locked ? (
+          <section class="panel auth-card">
+            <div class="panel-head"><h2>{auth!.configured ? 'Entrar no painel' : 'Proteja seu hotspot'}</h2></div>
+            <AuthForm configured={auth!.configured} />
+          </section>
+        ) : auth?.loaded && (
         <div key={route} class="view-enter">
           {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
           {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
@@ -379,9 +318,12 @@ export function App() {
           {route === 'system' && <SystemView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'expert' && <ExpertView />}
         </div>
+        )}
       </main>
 
-      <ConnectionDialog dash={dash} fails={dashFails} refresh={refreshDash} />
+      <AuthDialog />
+      <UpdateDialog />
+      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} fails={dashFails} refresh={refreshDash} />
       <OperationDialog lang={lang} />
     </div>
   );

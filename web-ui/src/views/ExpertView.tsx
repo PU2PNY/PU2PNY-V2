@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, postJSON, startOp } from '../api';
+import { postJSON, startOp } from '../api';
+import { SecurityPanel } from '../components/Auth';
+import { ChangeList, useUpdate } from '../components/Update';
+import { checkUpdate, install, rollbackTo, shortVer, startDownload } from '../update';
 
 const QUICK_CMDS = [
   { label: 'Uptime & RAM', cmd: 'uptime && free -m' },
@@ -13,17 +16,20 @@ const QUICK_CMDS = [
   { label: 'Sync NTP', cmd: 'ntpd -nq -p 216.239.35.0 -p 162.159.200.1 && date -u' },
 ];
 
+const backupDate = (b: string) => {
+  const m = b.match(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)/);
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : b;
+};
+
 export function ExpertView() {
-  // OTA state (EXCLUSIVELY in Expert!)
-  const [ota, setOta] = useState<any>({});
-  const [otaChecking, setOtaChecking] = useState(false);
+  const upd = useUpdate();
 
   // Interactive Terminal state
   const [cwd, setCwd] = useState('/');
   const [cmdInput, setCmdInput] = useState('');
   const [termBusy, setTermBusy] = useState(false);
   const [termLines, setTermLines] = useState<{ kind: 'cmd' | 'out' | 'err'; text: string }[]>([
-    { kind: 'out', text: 'PU2PNY-V2 Expert Shell · digite um comando Linux ou use os atalhos acima.' },
+    { kind: 'out', text: 'Digite um comando ou use os atalhos acima.' },
   ]);
   const [cmdHist, setCmdHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
@@ -34,20 +40,7 @@ export function ExpertView() {
   const [sshActive, setSshActive] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  async function loadOta(force = false) {
-    setOtaChecking(true);
-    try {
-      const d = await api(`/api/update${force ? '?refresh=1' : ''}`, { timeoutMs: 18000 });
-      setOta(d);
-    } catch (e: any) {
-      setOta({ check_error: e.message });
-    }
-    setOtaChecking(false);
-  }
-
-  useEffect(() => {
-    loadOta(false);
-  }, []);
+  useEffect(() => { checkUpdate(true); }, []);
 
   useEffect(() => {
     if (termOutRef.current) termOutRef.current.scrollTop = termOutRef.current.scrollHeight;
@@ -74,67 +67,8 @@ export function ExpertView() {
     setTermBusy(false);
   }
 
-  async function waitRebootAndReload(op: ReturnType<typeof startOp>, verTag: string) {
-    op.step('Hotspot reiniciando com a nova versão... Aguardando voltar online para recarregar o painel.', 95);
-    await new Promise((res) => setTimeout(res, 6000));
-    for (let j = 0; j < 45; j++) {
-      const ok = await api('/healthz', { timeoutMs: 2500 }).then((h) => !!h?.ok).catch(() => false);
-      if (ok) {
-        location.replace(`/expert?v=${encodeURIComponent(verTag || String(Date.now()))}`);
-        return;
-      }
-      await new Promise((res) => setTimeout(res, 2000));
-    }
-    location.replace(`/expert?v=${Date.now()}`);
-  }
-
-  async function runOtaAction(action: 'download' | 'install-staged') {
-    const rel = (ota.releases || [])[0] || {};
-    const title = action === 'download' ? `Baixando atualização ${rel.version || ''}` : `Instalando atualização ${rel.version || ''}`;
-    const op = startOp(title, action === 'download' ? 'Baixando pacote e validando SHA-256...' : 'Criando backup de rollback e aplicando atualização...');
-    try {
-      const r = await postJSON('/api/update', {
-        action, url: rel.bundle_url, sha256: rel.bundle_sha256, version: rel.version,
-      }, 10000);
-      if (r.ok === false) throw new Error(r.error || 'Falha na atualização');
-      const targetStates = action === 'download' ? ['downloaded'] : ['done'];
-      for (let i = 0; i < 180; i++) {
-        await new Promise((res) => setTimeout(res, 1000));
-        const st = await api('/api/update').catch(() => null);
-        if (!st) continue;
-        const up = st.updater || {};
-        op.step(up.message || up.state || 'Processando...', up.progress_percent != null ? Number(up.progress_percent) : undefined);
-        if (targetStates.includes(up.state)) {
-          setOta(st);
-          if (action === 'install-staged') {
-            await waitRebootAndReload(op, rel.version || '');
-            return;
-          }
-          op.done(up.message || 'Concluído!', 2200);
-          return;
-        }
-        if (up.state === 'error' || up.state === 'rolled_back') {
-          op.error(up.message || 'Falha na atualização.');
-          setOta(st);
-          return;
-        }
-      }
-      op.error('Tempo limite excedido aguardando atualização.');
-    } catch (e: any) { op.error(e.message); }
-  }
-
-  async function rollbackOta(backup: string) {
-    if (!confirm(`Restaurar o ponto de retorno ${backup}? O hotspot será reiniciado.`)) return;
-    const op = startOp('Restaurando rollback', `Voltando para ${backup}...`);
-    try {
-      const r = await postJSON('/api/update', { action: 'rollback', backup });
-      if (r.ok === false) throw new Error(r.error);
-      await waitRebootAndReload(op, backup);
-    } catch (e: any) { op.error(e.message); }
-  }
-
   async function generateReport() {
-    const op = startOp('Gerando relatório completo', 'Coletando telemetria, rede, I2C, módulos e dmesg...');
+    const op = startOp('Gerando relatório completo', 'Reunindo as informações do hotspot...');
     try {
       const r = await postJSON('/api/system', { action: 'full-report' }, 60000);
       setReportText(r.report || '');
@@ -145,7 +79,7 @@ export function ExpertView() {
   async function importBackup() {
     const file = fileRef.current?.files?.[0];
     if (!file) return;
-    const op = startOp('Importando backup', 'Validando e restaurando arquivo .tar.gz...');
+    const op = startOp('Importando backup', 'Conferindo e restaurando...');
     try {
       const fd = new FormData();
       fd.append('file', file);
@@ -180,17 +114,15 @@ export function ExpertView() {
     } catch (e: any) { op.error(e.message); }
   }
 
-  const rel = (ota.releases || [])[0] || {};
-  const up = ota.updater || {};
-  const staged = up.staged && up.staged.verified && up.staged.version === rel.version;
-  const backups: string[] = Array.isArray(up.backups) ? up.backups : [];
+  const info = upd?.info;
+  const backups = info?.backups || [];
 
   return (
     <>
       {/* 1. Interactive Web Terminal */}
       <section class="panel">
         <div class="panel-head">
-          <h2>Terminal Interativo (Linux)</h2>
+          <h2>Terminal</h2>
           <div class="btn-row">
             {QUICK_CMDS.map((q) => (
               <button key={q.label} type="button" class="btn sm" disabled={termBusy} onClick={() => runTerm(q.cmd)}>{q.label}</button>
@@ -234,68 +166,63 @@ export function ExpertView() {
 
       {/* 2. Buscar atualizações + Rollback (EXCLUSIVELY in Expert!) */}
       <div class="grid-2">
-        <section class={`panel ${ota.available ? 'update-banner' : ''}`} style={ota.available ? 'display:block' : undefined}>
+        <section class="panel">
           <div class="panel-head">
-            <h2>Buscar atualizações</h2>
-            <span class={`chip mono ${ota.available ? 'live-rx' : 'live-stby'}`}>
-              {otaChecking ? 'Verificando...' : ota.available ? `Nova versão: ${ota.latest}` : `Atualizado (${ota.current || '—'})`}
-            </span>
+            <h2>Atualizações</h2>
+            <span class="dim mono" style="font-size:11px">versão {shortVer(info?.current) || '—'}</span>
           </div>
-          {ota.check_error && (
-            <div class="banner warn" style="margin-bottom:8px">
-              Não foi possível consultar atualizações: <code class="mono">{ota.check_error}</code>. Verifique Internet/NTP e clique em <b>Buscar atualizações</b>.
-            </div>
+          {info?.checkError ? (
+            <p class="warn" style="margin:0 0 10px">Não foi possível consultar agora. Confira a internet e tente de novo.</p>
+          ) : info?.available ? (
+            <>
+              <strong>Atualização {shortVer(info.latest)}</strong>
+              <ChangeList items={info.changes} />
+            </>
+          ) : (
+            <p style="margin:0 0 10px">Seu hotspot está atualizado.</p>
           )}
-          <div class="kv-list" style="margin-bottom:10px">
-            <div class="kv"><span>Versão instalada</span><b class="mono">{ota.current || '—'}</b></div>
-            <div class="kv"><span>Última versão</span><b class="mono">{ota.latest || '—'}</b></div>
-            <div class="kv"><span>Situação</span><b>{up.message || up.state || (ota.available ? 'Nova atualização disponível!' : 'Sistema atualizado')}</b></div>
-          </div>
-          <div class="btn-row">
-            <button type="button" class="btn" disabled={otaChecking} onClick={() => loadOta(true)}>↻ Buscar atualizações</button>
-            {ota.available && !staged && (
-              <button type="button" class="btn primary" onClick={() => runOtaAction('download')}>Atualizar ({rel.version})</button>
-            )}
-            {staged && (
-              <button type="button" class="btn good" onClick={() => { if (confirm(`Instalar ${rel.version} validado por SHA-256? O hotspot será reiniciado.`)) runOtaAction('install-staged'); }}>
-                Instalar {rel.version} agora
-              </button>
-            )}
+          <div class="btn-row" style="margin-top:10px">
+            {info?.available && (info.staged
+              ? <button type="button" class="btn primary" onClick={install}>Instalar agora</button>
+              : <button type="button" class="btn primary" onClick={startDownload}>Baixar</button>)}
+            <button type="button" class="btn" onClick={() => checkUpdate(true)}>Verificar agora</button>
           </div>
           {backups.length > 0 && (
-            <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border)">
-              <div class="dim" style="font-size:11px;font-weight:700;margin-bottom:6px">PONTOS DE RETORNO / ROLLBACK ({backups.length})</div>
+            <details class="fold" style="margin-top:12px">
+              <summary>Voltar para uma versão anterior</summary>
               {backups.slice(0, 4).map((b) => (
                 <div key={b} class="kv">
-                  <span class="mono">{b}</span>
-                  <button type="button" class="btn sm danger" onClick={() => rollbackOta(b)}>Restaurar</button>
+                  <span>Cópia de {backupDate(b)}</span>
+                  <button type="button" class="btn sm" onClick={() => { if (confirm(`Voltar para a cópia de ${backupDate(b)}? O hotspot vai reiniciar.`)) rollbackTo(b); }}>Restaurar</button>
                 </div>
               ))}
-            </div>
+            </details>
           )}
         </section>
 
         {/* 3. Backup / Reset / SSH */}
         <section class="panel">
-          <div class="panel-head"><h2>Backup, Diagnóstico, SSH & Reset</h2></div>
+          <div class="panel-head"><h2>Cópia das configurações e relatório</h2></div>
           <div class="btn-row" style="margin-bottom:10px">
-            <a class="btn" href="/api/config/export">Exportar backup (.tar.gz)</a>
+            <a class="btn" href="/api/config/export">Salvar cópia</a>
             <input type="file" ref={fileRef} accept=".tar.gz,.tgz" style="font-size:11.5px;max-inline-size:190px" />
             <button type="button" class="btn" onClick={importBackup}>Importar</button>
           </div>
           <div class="btn-row" style="margin-bottom:12px">
             <button type="button" class="btn" onClick={generateReport}>Gerar relatório</button>
-            <a class="btn" href="/api/diagnostics/download">Baixar .txt</a>
+            <a class="btn" href="/api/diagnostics/download">Baixar relatório</a>
             <button type="button" class="btn" onClick={() => toggleSsh(!sshActive)}>{sshActive ? 'Desativar SSH' : 'Ativar SSH (22)'}</button>
             <button type="button" class="btn danger" onClick={factoryReset}>Reset de fábrica</button>
           </div>
         </section>
       </div>
 
+      <SecurityPanel />
+
       {reportText && (
         <section class="panel">
           <div class="panel-head">
-            <h2>Relatório de Diagnóstico Completo</h2>
+            <h2>Relatório completo</h2>
             <button type="button" class="btn sm" onClick={() => setReportText('')}>Fechar</button>
           </div>
           <pre class="term-box term-out" style="margin:0;block-size:260px">{reportText}</pre>

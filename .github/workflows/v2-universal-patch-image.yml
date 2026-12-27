@@ -1,4 +1,4 @@
-name: PU2PNY-V2 Universal — Atualizar imagem pronta (~90s)
+name: PU2PNY-V2 — Gerar imagem
 # Aplica correções de boot (config.txt/cmdline.txt), daemon Go, painel e scripts
 # diretamente sobre a imagem base Buildroot já compilada (run 51603652032),
 # validando fsck.fat, e2fsck, QEMU e SHA-256 em ~90 segundos (sem recompilar Buildroot).
@@ -51,7 +51,7 @@ jobs:
             sh -n "$s"
           done
           (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
-          VER="v2-universal-$(git rev-parse --short HEAD)"
+          VER="$(git rev-parse --short=7 HEAD)"
           echo "V2_VERSION=$VER" >> "$GITHUB_ENV"
           export GOOS=linux GOARCH=arm GOARM=6 CGO_ENABLED=0
           (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
@@ -167,9 +167,9 @@ jobs:
           sudo losetup -d "$loop"
           trap - EXIT
 
-          IMG_REV="r14"
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          IMG_BASE="pu2pny-v2-universal-${IMG_REV}-${SHORT_SHA}"
+          IMG_REV="r15"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          IMG_BASE="pu2pny-v2-${IMG_REV}-${SHORT_SHA}"
           echo "IMG_REV=$IMG_REV" >> "$GITHUB_ENV"
           echo "IMG_BASE=$IMG_BASE" >> "$GITHUB_ENV"
 
@@ -200,7 +200,7 @@ jobs:
           rm -f "${IMG_BASE}.img"
 
           cat > BUILD-INFO.txt <<EOF
-          build=PU2PNY-V2-UNIVERSAL-${IMG_REV^^}
+          build=PU2PNY-V2-${IMG_REV^^}
           version=$V2_VERSION
           filename_base=$IMG_BASE
           base_buildroot_run=51603652032
@@ -223,9 +223,9 @@ jobs:
         run: |
           set -euo pipefail
           cd out
-          tag="pu2pny-v2-universal-${IMG_REV}"
+          tag="pu2pny-v2-${IMG_REV}"
           notes=$(cat <<EOF
-          ## PU2PNY-V2 Universal ${IMG_REV^^} (\`${IMG_BASE}\`)
+          ## PU2PNY-V2 ${IMG_REV^^} (\`${IMG_BASE}\`)
 
           Imagem única Buildroot 32+64 bits (Raspberry Pi Zero / Zero W / Zero 2 / Pi 3 / Pi 4) com alinhamento exato de 1 MiB (513 MiB) para máxima compatibilidade com **Rufus**, **Raspberry Pi Imager** e **Balena Etcher**.
 
@@ -242,12 +242,12 @@ jobs:
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal ${IMG_REV^^} (${IMG_BASE} · Rufus ZIP + CRC32 XZ)" \
+                 --title "PU2PNY-V2 ${IMG_REV^^}" \
                  --notes "$notes"
           gh release upload "$tag" \
             "${IMG_BASE}.img.zip" "${IMG_BASE}.img.xz" "${IMG_BASE}.sha256" BUILD-INFO.txt \
             -R "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" \
-            --title "PU2PNY-V2 Universal ${IMG_REV^^} (${IMG_BASE} · Rufus ZIP + CRC32 XZ)" \
+            --title "PU2PNY-V2 ${IMG_REV^^}" \
             --notes "$notes"
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json url,tagName,assets

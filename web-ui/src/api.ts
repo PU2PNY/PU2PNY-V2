@@ -1,3 +1,5 @@
+import { askAuth } from './auth';
+
 export interface OpState {
   open: boolean;
   title: string;
@@ -52,6 +54,7 @@ export async function api<T = any>(path: string, opts?: RequestInit & { timeoutM
   try {
     const res = await fetch(path, { cache: 'no-store', ...opts, signal: ctrl.signal });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.auth) askAuth();
     if (!res.ok) {
       throw new Error(data.error || data.message || `HTTP ${res.status}`);
     }

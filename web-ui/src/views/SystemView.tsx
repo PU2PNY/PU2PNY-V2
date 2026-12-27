@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, fmtDateTime, postJSON, startOp } from '../api';
+import { shortVer } from '../update';
 
 const TIMEZONES = [
   'America/Sao_Paulo', 'America/Manaus', 'America/Fortaleza', 'America/Belem',
@@ -56,7 +57,7 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
         <section class="panel">
           <div class="panel-head"><h2>Equipamento</h2></div>
           <div class="kv-list">
-            <div class="kv"><span>Versão</span><b class="mono">{sys.version || dash?.version || '—'}</b></div>
+            <div class="kv"><span>Versão</span><b class="mono">{shortVer(sys.version || dash?.version) || '—'}</b></div>
             <div class="kv"><span>Placa</span><b>{dash?.hardware?.model || 'Raspberry Pi'}</b></div>
             <div class="kv"><span>Processador / Temperatura</span><b class="mono">{tel.cpu_percent ?? '—'}% · {tel.temperature >= 0 ? `${tel.temperature} °C` : '—'}</b></div>
             <div class="kv">

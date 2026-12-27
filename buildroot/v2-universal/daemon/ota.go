@@ -60,12 +60,13 @@ func stampedReport() string {
 	call := nonEmpty(c.Callsign, "—")
 	name := nonEmpty(c.OperatorName, "—")
 	var b strings.Builder
-	fmt.Fprintf(&b, "=== PU2PNY-V2 UNIVERSAL — RELATÓRIO COMPLETO ===\n")
+	fmt.Fprintf(&b, "=== PU2PNY-V2 — RELATÓRIO COMPLETO ===\n")
 	fmt.Fprintf(&b, "indicativo: %s\n", call)
 	fmt.Fprintf(&b, "operador: %s\n", name)
 	fmt.Fprintf(&b, "data (UTC): %s\n", time.Now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "versão: %s\nhostname: %s\n", currentVersion(), hostname())
 	fmt.Fprintf(&b, "================================================\n\n")
+	fmt.Fprintf(&b, "[registro das atualizações: antes e depois]\n%s\n\n", nonEmpty(tailLines(updateLogPath(), 120), "nenhuma atualização registrada"))
 	b.WriteString(buildReport())
 	b.WriteString("\n")
 	for _, s := range []struct {
@@ -115,6 +116,13 @@ type otaManifest struct {
 	Sha256   string `json:"sha256"`
 	Notes    string `json:"notes"`
 	Kind     string `json:"kind,omitempty"` // Correção or Adição de serviço
+	// Plain-language list shown to the operator.
+	Changes []otaChange `json:"changes,omitempty"`
+}
+
+type otaChange struct {
+	Kind string `json:"kind"` // Novo, Corrigido or Melhorado
+	Text string `json:"text"`
 }
 
 type otaFile struct {
@@ -135,6 +143,7 @@ var (
 	otaCacheM       *otaManifest
 	otaCacheErr     string
 	otaCacheAt      time.Time
+	otaRetryWait    = 4 * time.Second
 	otaCacheTTL     = 45 * time.Second
 )
 
@@ -155,7 +164,7 @@ func httpGetProgress(ctx context.Context, url string, limit int64, onProg func(f
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "PU2PNY-V2/universal")
+	req.Header.Set("User-Agent", "PU2PNY-V2")
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -189,6 +198,36 @@ func httpGetProgress(ctx context.Context, url string, limit int64, onProg func(f
 		}
 	}
 	return buf.Bytes(), nil
+}
+
+// downloadPackage fetches and checks the package. If a newer update was published in the
+// middle, the check fails once and the current one is fetched instead.
+func downloadPackage(ctx context.Context, m *otaManifest) ([]byte, *otaManifest, error) {
+	for try := 1; ; try++ {
+		raw, err := httpGetProgress(ctx, m.Package, 64<<20, func(p float64) { setOta("downloading", "Baixando atualização...", p) })
+		if err != nil {
+			otaLog("ERRO no download (tentativa %d): %v", try, err)
+		} else {
+			sum := sha256.Sum256(raw)
+			got := hex.EncodeToString(sum[:])
+			if strings.EqualFold(got, m.Sha256) {
+				return raw, m, nil
+			}
+			err = fmt.Errorf("arquivo diferente do publicado")
+			otaLog("ERRO na conferência (tentativa %d) de %s: esperado %s, recebido %s, %d bytes", try, shortVersion(m.Version), m.Sha256, got, len(raw))
+		}
+		if try == 3 {
+			return nil, nil, fmt.Errorf("Não foi possível baixar a atualização. Confira a internet e tente de novo. Nada foi alterado.")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, fmt.Errorf("O download demorou demais. Tente de novo. Nada foi alterado.")
+		case <-time.After(otaRetryWait):
+		}
+		if n, ferr := fetchManifestCached(ctx, true); ferr == nil {
+			m = n
+		}
+	}
 }
 
 func fetchManifestCached(ctx context.Context, force bool) (*otaManifest, error) {
@@ -464,11 +503,12 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		if hasStaged {
 			up["staged"] = map[string]any{"verified": true, "version": stagedV}
 		}
-		resp := map[string]any{"current": cur, "channel": "v2-universal-ota", "updater": up}
+		resp := map[string]any{"current": cur, "updater": up}
 		if m, err := fetchManifestCached(ctx, forceCheck); err == nil {
 			resp["latest"] = m.Version
 			resp["available"] = m.Version != cur
 			resp["notes"] = m.Notes
+			resp["changes"] = m.Changes
 			resp["releases"] = []map[string]any{{
 				"version":       m.Version,
 				"notes":         m.Notes,
@@ -518,94 +558,107 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 
 	case "download":
 		if busy {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "operação OTA já está em andamento"})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Uma atualização já está em andamento."})
 			return
 		}
-		url, sha, ver := strings.TrimSpace(in.URL), strings.ToLower(strings.TrimSpace(in.Sha256)), strings.TrimSpace(in.Version)
-		if url == "" || len(sha) != 64 {
-			m, err := fetchManifestCached(ctx, true)
-			if err != nil {
-				writeJSON(w, 200, map[string]any{"ok": false, "error": "sem pacote para baixar: " + err.Error()})
-				return
-			}
-			url, sha, ver = m.Package, strings.ToLower(m.Sha256), m.Version
+		// Always the package published right now: what the browser has on screen may be
+		// older, and a page must not be able to choose what gets installed.
+		m, err := fetchManifestCached(ctx, true)
+		if err != nil {
+			otaLog("ERRO ao consultar a atualização: %v", err)
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Não foi possível consultar a atualização. Confira a internet e tente de novo."})
+			return
 		}
 		otaMu.Lock()
+		if otaBusy {
+			otaMu.Unlock()
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Uma atualização já está em andamento."})
+			return
+		}
 		otaBusy = true
 		otaStaged, otaStagedV, otaStagedH = nil, "", ""
 		otaMu.Unlock()
 		setOta("downloading", "Baixando atualização...", 0)
 		go func() {
+			defer clearOtaBusy()
 			bg, bgCancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer bgCancel()
-			raw, err := httpGetProgress(bg, url, 64<<20, func(p float64) { setOta("downloading", "Baixando atualização...", p) })
+			otaLog("BAIXANDO %s (instalada: %s)", shortVersion(m.Version), shortVersion(currentVersion()))
+			raw, got, err := downloadPackage(bg, m)
 			if err != nil {
-				setOta("error", "Falha no download: "+err.Error(), -1)
-				clearOtaBusy()
-				return
-			}
-			sum := sha256.Sum256(raw)
-			if hex.EncodeToString(sum[:]) != sha {
-				setOta("error", "SHA-256 não confere; download descartado.", -1)
-				clearOtaBusy()
+				setOta("error", err.Error(), -1)
 				return
 			}
 			otaMu.Lock()
-			otaStaged, otaStagedV, otaStagedH = raw, ver, sha
+			otaStaged, otaStagedV, otaStagedH = raw, got.Version, strings.ToLower(got.Sha256)
 			otaMu.Unlock()
-			setOta("downloaded", "Download concluído e verificado (SHA-256).", 100)
-			clearOtaBusy()
+			otaLog("BAIXADA e conferida: %s, %d KB", shortVersion(got.Version), len(raw)/1024)
+			setOta("downloaded", "Download concluído.", 100)
 		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "state": "downloading"})
 
 	case "install-staged":
 		if busy {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "operação OTA já está em andamento"})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Uma atualização já está em andamento."})
 			return
 		}
 		otaMu.Lock()
 		raw, ver, sha := otaStaged, otaStagedV, otaStagedH
 		otaMu.Unlock()
 		if raw == nil {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "nenhum pacote baixado para instalar"})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Baixe a atualização antes de instalar."})
 			return
 		}
 		if in.Version != "" && in.Version != ver {
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "versão baixada diferente da pedida"})
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Saiu uma atualização mais nova. Baixe de novo."})
 			return
 		}
 		otaMu.Lock()
 		otaBusy = true
 		otaMu.Unlock()
-		setOta("installing", "Criando ponto de retorno e aplicando...", -1)
+		setOta("installing", "Criando a cópia de segurança...", 10)
 		go func() {
+			from := currentVersion()
+			otaLog("ANTES   %s", otaSnapshot())
 			files, err := unpackVerified(raw, sha)
+			if err == nil && freeMB("/") >= 0 && freeMB("/") < 20 {
+				err = fmt.Errorf("pouco espaço no cartão (%d MB livres)", freeMB("/"))
+			}
 			if err != nil {
-				setOta("error", "Pacote inválido: "+err.Error(), -1)
+				otaLog("ERRO antes de instalar %s: %v", shortVersion(ver), err)
+				setOta("error", "A atualização não pôde ser instalada: "+err.Error()+". Nada foi alterado.", -1)
 				clearOtaBusy()
 				return
 			}
+			saveOperatorStore()
+			setOta("installing", "Instalando...", 40)
 			bdir, err := backupAndApply(files, ver, "/")
 			if err != nil {
-				setOta("rolled_back", err.Error(), -1)
+				otaLog("ERRO ao instalar %s, versão anterior restaurada: %v", shortVersion(ver), err)
+				setOta("rolled_back", "A instalação falhou e a versão anterior foi restaurada.", -1)
 				clearOtaBusy()
 				return
 			}
 			otaMu.Lock()
 			otaStaged = nil
 			otaMu.Unlock()
-			setOta("done", "Instalado "+ver+" (backup "+filepath.Base(bdir)+"). Reiniciando...", 100)
+			markUpdatePending(from, ver)
+			otaLog("INSTALADA %s (cópia de segurança %s). Reiniciando.", shortVersion(ver), filepath.Base(bdir))
+			setOta("done", "Instalada. Reiniciando...", 100)
 			clearOtaBusy()
 			scheduleReboot()
 		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "state": "installing"})
 
 	case "rollback":
+		otaLog("VOLTANDO para a cópia de segurança %s. ANTES  %s", nonEmpty(in.Backup, "mais recente"), otaSnapshot())
 		if err := restoreBackupAt(in.Backup, "/"); err != nil {
+			otaLog("ERRO ao voltar: %v", err)
 			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		setOta("rolled_back", "Ponto de retorno restaurado com permissões preservadas. Reiniciando...", -1)
+		markUpdatePending("", currentVersion())
+		setOta("rolled_back", "Versão anterior restaurada. Reiniciando...", -1)
 		writeJSON(w, 200, map[string]any{"ok": true, "rebooting": true})
 		scheduleReboot()
 

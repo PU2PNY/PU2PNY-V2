@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const appVersion = "v2-universal"
+const appVersion = "local"
 
 var (
 	wwwDir   = envOr("PU2PNY_WWW", "/www")
@@ -294,7 +294,7 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"version":  currentVersion(),
 		"hostname": hostname(),
-		"stage":    "v2-universal",
+		"stage":    "pu2pny-v2",
 		"arch":     strings.TrimSpace(runOut("uname -m")),
 	})
 }
@@ -368,6 +368,8 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			// Fallback: clean state dir directly if helper unavailable
 			_ = factoryResetFallback()
 		}
+		_ = os.Remove(authPath())
+		forgetAuthCache()
 		_ = out
 		writeJSON(w, 200, map[string]any{
 			"ok":              true,
@@ -412,7 +414,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "setup-complete", "language"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -421,7 +423,7 @@ func factoryResetFallback() error {
 func buildReport() string {
 	var b strings.Builder
 	t := telemetry()
-	fmt.Fprintf(&b, "PU2PNY-V2 Universal — relatório de diagnóstico\n")
+	fmt.Fprintf(&b, "PU2PNY-V2 — relatório de diagnóstico\n")
 	fmt.Fprintf(&b, "gerado: %s\nversão: %s\nhostname: %s\narch: %v\nkernel: %v\nuptime_s: %d\n\n",
 		time.Now().UTC().Format(time.RFC3339), currentVersion(), hostname(), t["arch"], t["kernel"], uptimeSec())
 	fmt.Fprintf(&b, "[telemetria]\ncpu_percent: %v\ntemperature_c: %v\nmemory: %v/%v MB\n\n",
@@ -479,6 +481,7 @@ func captiveHandler(w http.ResponseWriter, r *http.Request) {
 func buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthzHandler)
+	mux.HandleFunc("/api/auth/", authHandler)
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
@@ -535,6 +538,8 @@ func buildMux() *http.ServeMux {
 
 func main() {
 	ensureHostsSeeded()
+	passwordResetFromSD()
+	go finishUpdateLog(90 * time.Second)
 	go sampleCPU()
 	go syncClock()
 	go manageEthernet()
@@ -566,7 +571,7 @@ func main() {
 
 	addr := envOr("PU2PNY_ADDR", ":80")
 	fmt.Printf("pu2pnyd %s serving %s on %s\n", currentVersion(), wwwDir, addr)
-	srv := &http.Server{Addr: addr, Handler: buildMux(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: securePanel(buildMux()), ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, "pu2pnyd:", err)
 		os.Exit(1)

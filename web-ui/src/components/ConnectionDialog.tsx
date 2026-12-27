@@ -5,7 +5,7 @@ const BOOT_SEC = 180;
 
 // Janela de conexão: aparece quando o hotspot acabou de ligar, reiniciou ou perdeu a
 // internet, e fecha sozinha assim que tudo volta.
-export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: number; refresh: () => void }) {
+export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean; dash: any; fails: number; refresh: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -19,7 +19,7 @@ export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: n
   const offline = loaded && !setup && conn.internet === false;
   const linking = loaded && booting && conn.internet && ['connecting', 'disconnected'].includes(dash?.link?.state)
     && !['radio_off', 'not_configured'].includes(dash?.link?.reason);
-  const bad = unreachable || offline || linking;
+  const bad = !busy && (unreachable || offline || linking);
   const serverUp = ['connected', 'running'].includes(dash?.link?.state);
 
   useEffect(() => {
@@ -46,9 +46,9 @@ export function ConnectionDialog({ dash, fails, refresh }: { dash: any; fails: n
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
-  }, [open]);
+    if (open && !busy && !el.open) el.showModal();
+    if ((!open || busy) && el.open) el.close();
+  }, [open, busy]);
 
   let title = serverUp ? 'Conectado' : 'Internet conectada';
   let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');

@@ -1209,7 +1209,7 @@ hbPort=20010
 latitude=%.4f
 longitude=%.4f
 description1=PU2PNY-V2
-description2=Buildroot Universal
+description2=Hotspot
 url=https://pu2pny.local
 language=%s
 
