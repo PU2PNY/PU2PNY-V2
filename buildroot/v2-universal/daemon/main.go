@@ -369,8 +369,6 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			// Fallback: clean state dir directly if helper unavailable
 			_ = factoryResetFallback()
 		}
-		_ = os.Remove(authPath())
-		forgetAuthCache()
 		_ = out
 		writeJSON(w, 200, map[string]any{
 			"ok":              true,
@@ -482,7 +480,6 @@ func captiveHandler(w http.ResponseWriter, r *http.Request) {
 func buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", healthzHandler)
-	mux.HandleFunc("/api/auth/", authHandler)
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
@@ -539,7 +536,6 @@ func buildMux() *http.ServeMux {
 
 func main() {
 	ensureHostsSeeded()
-	passwordResetFromSD()
 	go finishUpdateLog(90 * time.Second)
 	go sampleCPU()
 	go syncClock()

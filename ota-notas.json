@@ -1,21 +1,9 @@
 {
-  "titulo": "Atualização mais simples e hotspot protegido por senha",
+  "titulo": "Atualização mais simples e painel sempre no mesmo endereço",
   "mudancas": [
     {
       "tipo": "Corrigido",
       "texto": "Erro ao baixar a atualização quando saía uma versão mais nova."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Senha do painel: só você muda as configurações do seu hotspot."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "A atualização mostra cada etapa e avisa quando tudo está pronto."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "O relatório agora mostra como o hotspot estava antes e depois da atualização."
     },
     {
       "tipo": "Corrigido",
@@ -23,7 +11,15 @@
     },
     {
       "tipo": "Novo",
+      "texto": "A atualização mostra cada etapa e avisa quando tudo está pronto."
+    },
+    {
+      "tipo": "Novo",
       "texto": "Ajuste da potência do rádio na página Expert."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Mais proteção: o painel só abre dentro da sua rede."
     }
   ]
 }

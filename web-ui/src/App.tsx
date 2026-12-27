@@ -10,10 +10,8 @@ import { HistoryView } from './views/HistoryView';
 import { DisplayView } from './views/DisplayView';
 import { SystemView } from './views/SystemView';
 import { ExpertView } from './views/ExpertView';
-import { AuthDialog, AuthForm, useAuth } from './components/Auth';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
-import { askAuth, authLoaded, refreshAuth } from './auth';
 import { rememberDevice } from './moved';
 import { checkUpdate, updateBusy } from './update';
 
@@ -114,7 +112,6 @@ export function App() {
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [dashFails, setDashFails] = useState(0);
   const [clock, setClock] = useState('--:--:--');
-  const auth = useAuth();
   const upd = useUpdate();
   const initialVersionRef = useRef<string>('');
 
@@ -153,7 +150,6 @@ export function App() {
       }
       setDash(d);
       rememberDevice(d.device_id);
-      if (!authLoaded()) refreshAuth();
       setDashFails(0);
     }).catch(() => setDashFails((n) => n + 1));
   };
@@ -165,7 +161,6 @@ export function App() {
       .then((d) => { if (d.language === 'pt' || d.language === 'en' || d.language === 'es') setLang(d.language); })
       .catch(() => {});
     refreshDash();
-    refreshAuth();
     api('/api/live').then((d) => setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] })).catch(() => {});
 
     // Silently check for updates so a banner appears whenever fixes are published
@@ -208,14 +203,12 @@ export function App() {
 
   async function changeLang(next: Lang) {
     setLang(next);
-    if (auth?.loggedIn) { try { await postJSON('/api/language', { language: next }); } catch {} }
+    try { await postJSON('/api/language', { language: next }); } catch {}
   }
 
   const cfg = dash?.config || {};
   const conn = dash?.connectivity || {};
   const active = live?.active;
-  // Ao Vivo e Histórico são livres; o resto pede a senha
-  const locked = Boolean(auth?.loaded && !auth.loggedIn && route !== 'live' && route !== 'history');
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
 
   return (
@@ -297,18 +290,6 @@ export function App() {
 
       <main class="main-pane">
         <UpdateBanner />
-        {auth?.loaded && !auth.configured && auth.setupComplete && !locked && (
-          <div class="banner warn notice">
-            <span><b>Seu hotspot está sem senha.</b> Crie uma para que só você possa mudar as configurações.</span>
-            <button type="button" class="btn sm" onClick={askAuth}>Criar senha</button>
-          </div>
-        )}
-        {locked ? (
-          <section class="panel auth-card">
-            <div class="panel-head"><h2>{auth!.configured ? 'Entrar no painel' : 'Proteja seu hotspot'}</h2></div>
-            <AuthForm configured={auth!.configured} />
-          </section>
-        ) : auth?.loaded && (
         <div key={route} class="view-enter">
           {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
           {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
@@ -320,10 +301,8 @@ export function App() {
           {route === 'system' && <SystemView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'expert' && <ExpertView />}
         </div>
-        )}
       </main>
 
-      <AuthDialog />
       <UpdateDialog />
       <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} fails={dashFails} refresh={refreshDash} />
       <OperationDialog lang={lang} />

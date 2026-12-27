@@ -1,5 +1,4 @@
 import { api, postJSON } from './api';
-import { ensureAuth } from './auth';
 import { findMoved } from './moved';
 
 export interface Change { kind: string; text: string }
@@ -59,7 +58,6 @@ async function follow(okState: string, onStep: (up: any) => void, limitSec: numb
 }
 
 export async function startDownload() {
-  if (!(await ensureAuth())) return;
   set({ phase: 'downloading', pct: 0, error: '', rollback: false });
   try {
     const r = await postJSON('/api/update', { action: 'download' }, 25000);
@@ -94,7 +92,6 @@ async function waitBack(target: string) {
 }
 
 export async function install() {
-  if (!(await ensureAuth())) return;
   const target = st.info.latest;
   set({ phase: 'backup', error: '', rollback: false });
   try {
@@ -106,7 +103,6 @@ export async function install() {
 }
 
 export async function rollbackTo(backup: string) {
-  if (!(await ensureAuth())) return;
   set({ phase: 'installing', error: '', rollback: true });
   try {
     const r = await postJSON('/api/update', { action: 'rollback', backup }, 30000);

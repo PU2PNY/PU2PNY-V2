@@ -3,7 +3,6 @@ import { api, hzToMHz, postJSON, startOp } from '../api';
 import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
 import { useQrzPhoto } from '../qrzPhoto';
-import { ensureAuth } from '../auth';
 import { LinkBar } from '../components/LinkBar';
 import { ActivityByOperator } from '../components/ActivityByOperator';
 
@@ -161,7 +160,6 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
       return;
     }
     if (String(cfg.protocol || '').toUpperCase() === proto) return;
-    if (!(await ensureAuth())) return;
     const srvLabel = [prof.server_name, prof.module].filter(Boolean).join(' ');
     const op = startOp(
       `Conectando em ${LABELS[proto]}`,

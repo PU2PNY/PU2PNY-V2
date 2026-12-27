@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { postJSON, startOp } from '../api';
-import { SecurityPanel } from '../components/Auth';
 import { PowerPanel } from '../components/PowerPanel';
 import { ChangeList, useUpdate } from '../components/Update';
 import { checkUpdate, install, rollbackTo, shortVer, startDownload } from '../update';
@@ -220,8 +219,6 @@ export function ExpertView() {
       </div>
 
       <PowerPanel />
-
-      <SecurityPanel />
 
       {reportText && (
         <section class="panel">

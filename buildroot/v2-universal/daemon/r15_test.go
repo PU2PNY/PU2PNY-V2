@@ -39,109 +39,44 @@ func (c *client) do(method, path, body string) (int, map[string]any) {
 
 func authEnv(t *testing.T) func(remote string) *client {
 	setupTestEnv(t)
-	forgetAuthCache()
-	failMu.Lock()
-	failBy = map[string]*loginFails{}
-	failMu.Unlock()
-	t.Cleanup(forgetAuthCache)
 	h := securePanel(buildMux())
 	return func(remote string) *client { return &client{t: t, h: h, remote: remote + ":5000"} }
 }
 
-func TestR15PanelNeedsPassword(t *testing.T) {
+func TestR15PanelIsFreeAtHomeAndClosedOutside(t *testing.T) {
 	from := authEnv(t)
-	owner, other, outside := from("192.168.0.10"), from("192.168.0.66"), from("203.0.113.9")
-
-	// First setup: the wizard works without a password, the dangerous parts do not.
-	if code, _ := other.do("POST", "/api/language", `{"language":"pt"}`); code != 200 {
-		t.Errorf("wizard blocked: %d", code)
-	}
-	for _, p := range []string{"/api/expert/terminal", "/api/system", "/api/config/import", "/api/update"} {
-		if code, m := other.do("POST", p, `{"command":"id"}`); code != 401 || m["auth"] != "create" {
-			t.Errorf("%s open before password: %d %v", p, code, m)
+	home, outside := from("192.168.0.10"), from("203.0.113.9")
+	for _, p := range []string{"/api/live", "/api/aprs", "/api/config", "/api/update", "/", "/healthz"} {
+		if code, _ := home.do("GET", p, ""); code == 401 || code == 403 {
+			t.Errorf("GET %s closed at home: %d", p, code)
+		}
+		if code, _ := outside.do("GET", p, ""); code != 403 {
+			t.Errorf("GET %s open to the Internet: %d", p, code)
 		}
 	}
-	_ = writeSetupState("setup-complete", []byte("x"))
-	if code, _ := other.do("POST", "/api/network/connect", `{"ssid":"evil"}`); code != 401 {
-		t.Errorf("wifi change open after setup: %d", code)
+	call := func(remote, host, origin, method, path string) int {
+		req := httptest.NewRequest(method, "http://"+host+path, strings.NewReader(`{"command":"true"}`))
+		req.RemoteAddr = remote + ":5000"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		home.h.ServeHTTP(rec, req)
+		return rec.Code
 	}
-	for _, p := range []string{"/api/config/export", "/api/diagnostics/download", "/api/aprs", "/api/network/wifi/profiles", "/api/config", "/api/direct"} {
-		if code, _ := other.do("GET", p, ""); code != 401 {
-			t.Errorf("GET %s open: %d", p, code)
+	for _, host := range []string{"192.168.0.40", "pu2pny.local", "pu2pny", "pu2pny.lan"} {
+		if code := call("192.168.0.10", host, "", "GET", "/api/config"); code != 200 {
+			t.Errorf("host %s refused: %d", host, code)
 		}
 	}
-	for _, p := range []string{"/api/live", "/api/auth/status", "/", "/healthz"} {
-		if code, _ := other.do("GET", p, ""); code == 401 || code == 403 {
-			t.Errorf("GET %s closed: %d", p, code)
-		}
+	if code := call("192.168.0.10", "evil.example.com", "http://evil.example.com", "GET", "/api/config"); code != 403 {
+		t.Errorf("public name accepted: %d", code)
 	}
-	if code, _ := outside.do("GET", "/api/live", ""); code != 403 {
-		t.Errorf("internet address accepted: %d", code)
+	if code := call("192.168.0.10", "192.168.0.40", "http://evil.example.com", "POST", "/api/expert/terminal"); code != 403 {
+		t.Errorf("terminal open to a foreign page: %d", code)
 	}
-
-	// Creating the password.
-	for _, bad := range []string{"curta", "12345678", "aaaaaaaaa", ""} {
-		if code, _ := owner.do("POST", "/api/auth/setup", `{"password":"`+bad+`"}`); code != 400 {
-			t.Errorf("weak password %q accepted: %d", bad, code)
-		}
-	}
-	if code, m := owner.do("POST", "/api/auth/setup", `{"password":"radio-forte-73"}`); code != 200 {
-		t.Fatalf("setup: %d %v", code, m)
-	}
-	if strings.Contains(readFile(authPath()), "radio-forte") {
-		t.Error("password stored in clear text")
-	}
-	if !owner.cookie.HttpOnly || owner.cookie.SameSite != http.SameSiteStrictMode {
-		t.Error("cookie flags")
-	}
-	if code, _ := other.do("POST", "/api/auth/setup", `{"password":"outra-senha-1"}`); code != 409 {
-		t.Errorf("password replaced by a stranger: %d", code)
-	}
-	if code, _ := owner.do("GET", "/api/aprs", ""); code != 200 {
-		t.Errorf("owner blocked: %d", code)
-	}
-	if code, m := other.do("GET", "/api/aprs", ""); code != 401 || m["auth"] != "login" {
-		t.Errorf("stranger: %d %v", code, m)
-	}
-	forged := *other
-	forged.cookie = &http.Cookie{Name: authCookie, Value: "99999999999.AAAA"}
-	if code, _ := forged.do("GET", "/api/aprs", ""); code != 401 {
-		t.Errorf("forged cookie: %d", code)
-	}
-
-	// The session survives a restart of the daemon, but not a password change.
-	forgetAuthCache()
-	if code, _ := owner.do("GET", "/api/aprs", ""); code != 200 {
-		t.Errorf("session lost on restart: %d", code)
-	}
-	phone := from("192.168.0.11")
-	if code, _ := phone.do("POST", "/api/auth/login", `{"password":"radio-forte-73"}`); code != 200 {
-		t.Fatalf("login: %d", code)
-	}
-	if code, _ := owner.do("POST", "/api/auth/change", `{"current":"radio-forte-73","password":"nova-senha-99"}`); code != 200 {
-		t.Fatalf("change: %d", code)
-	}
-	if code, _ := phone.do("GET", "/api/aprs", ""); code != 401 {
-		t.Errorf("old session still valid: %d", code)
-	}
-
-	// Guessing gets slower, without locking the owner out.
-	for i := 0; i < authFreeTry; i++ {
-		_, _ = other.do("POST", "/api/auth/login", `{"password":"chute-errado"}`)
-	}
-	if code, _ := other.do("POST", "/api/auth/login", `{"password":"nova-senha-99"}`); code != 429 {
-		t.Errorf("no brake on guessing: %d", code)
-	}
-	if code, _ := phone.do("POST", "/api/auth/login", `{"password":"nova-senha-99"}`); code != 200 {
-		t.Errorf("owner locked out by someone else: %d", code)
-	}
-
-	// Outside access is a choice of the owner and still needs the password.
-	if code, _ := owner.do("POST", "/api/auth/remote", `{"allow":true}`); code != 200 {
-		t.Errorf("remote: %d", code)
-	}
-	if code, _ := outside.do("GET", "/api/aprs", ""); code != 401 {
-		t.Errorf("outside with permission, no password: %d", code)
+	if code := call("10.43.0.22", "connectivitycheck.gstatic.com", "", "GET", "/api/language"); code != 200 {
+		t.Errorf("wizard blocked on the setup network: %d", code)
 	}
 }
 
