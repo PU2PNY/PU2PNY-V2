@@ -1,0 +1,39 @@
+name: PU2PNY-V2 — Compilar DMRGateway corrigido
+# Só compila e guarda o arquivo para conferência. Não publica nada para os hotspots.
+on:
+  push:
+    branches: ['fix/dmr-aviso']
+    paths: ['buildroot/external-v2/package/pu2pny-dmrgateway/**', '.github/workflows/v2-build-dmrgateway.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar com a mesma base da imagem (ARMv6)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BR="$(sed -n 's/^ *BR_VERSION: *//p' .github/workflows/v2-universal-release.yml | tr -d "'\"" | head -1)"
+          test -n "$BR"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cpio rsync file bc unzip wget python3 bison flex libssl-dev git xz-utils
+          git clone -q --depth 1 --branch "$BR" https://github.com/buildroot/buildroot br
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-v2" raspberrypi0w_defconfig
+          cat "$GITHUB_WORKSPACE/buildroot/v2-universal/universal.fragment" >> .config
+          make olddefconfig
+          grep -qx BR2_PACKAGE_PU2PNY_DMRGATEWAY=y .config
+          make -j"$(nproc)" pu2pny-dmrgateway > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
+          grep -n "0001-xlx-voice-no-mix" ../build.log
+          mkdir -p ../out
+          cp output/target/usr/local/bin/DMRGateway ../out/
+          output/host/bin/arm-buildroot-linux-gnueabihf-strip ../out/DMRGateway || output/host/bin/arm-*-strip ../out/DMRGateway
+          cd ../out && file DMRGateway && sha256sum DMRGateway | tee SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmrgateway-armv6
+          path: out/
