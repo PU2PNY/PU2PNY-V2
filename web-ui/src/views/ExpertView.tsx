@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { postJSON, startOp } from '../api';
 import { SecurityPanel } from '../components/Auth';
+import { PowerPanel } from '../components/PowerPanel';
 import { ChangeList, useUpdate } from '../components/Update';
 import { checkUpdate, install, rollbackTo, shortVer, startDownload } from '../update';
 
@@ -189,11 +190,12 @@ export function ExpertView() {
           </div>
           {backups.length > 0 && (
             <details class="fold" style="margin-top:12px">
-              <summary>Voltar para uma versão anterior</summary>
+              <summary>Ponto de restauração: reinstalar versão anterior</summary>
+              <p class="dim">Use se algo parou de funcionar depois de uma atualização. O hotspot volta a ser como era na data escolhida.</p>
               {backups.slice(0, 4).map((b) => (
                 <div key={b} class="kv">
-                  <span>Cópia de {backupDate(b)}</span>
-                  <button type="button" class="btn sm" onClick={() => { if (confirm(`Voltar para a cópia de ${backupDate(b)}? O hotspot vai reiniciar.`)) rollbackTo(b); }}>Restaurar</button>
+                  <span>{backupDate(b)}</span>
+                  <button type="button" class="btn sm" onClick={() => { if (confirm(`Reinstalar a versão de ${backupDate(b)}? O hotspot vai reiniciar.`)) rollbackTo(b); }}>Reinstalar</button>
                 </div>
               ))}
             </details>
@@ -216,6 +218,8 @@ export function ExpertView() {
           </div>
         </section>
       </div>
+
+      <PowerPanel />
 
       <SecurityPanel />
 

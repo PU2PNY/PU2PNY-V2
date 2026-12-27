@@ -404,7 +404,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               </div>
               <div class="kv">
                 <span>Endereço na rede</span>
-                <b class="mono">{(conn.ipv4 || [])[0] || '—'}</b>
+                <b class="mono">{(conn.ipv4 || [])[0] || '—'} · pu2pny.local</b>
               </div>
             </div>
           </div>

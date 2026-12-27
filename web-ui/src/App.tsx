@@ -14,6 +14,7 @@ import { AuthDialog, AuthForm, useAuth } from './components/Auth';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
 import { askAuth, authLoaded, refreshAuth } from './auth';
+import { rememberDevice } from './moved';
 import { checkUpdate, updateBusy } from './update';
 
 type RouteId = 'live' | 'internet' | 'protocols' | 'direct' | 'aprs' | 'history' | 'display' | 'system' | 'expert';
@@ -151,6 +152,7 @@ export function App() {
         }
       }
       setDash(d);
+      rememberDevice(d.device_id);
       if (!authLoaded()) refreshAuth();
       setDashFails(0);
     }).catch(() => setDashFails((n) => n + 1));

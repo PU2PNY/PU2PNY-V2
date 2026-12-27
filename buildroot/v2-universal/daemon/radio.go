@@ -273,8 +273,7 @@ func manageEthernet() {
 				// Launch persistent udhcpc if not already running for eth0
 				if _, err := run(2*time.Second, "pgrep", "-f", "udhcpc.*eth0"); err != nil {
 					_, _ = run(5*time.Second, "start-stop-daemon", "-S", "-b", "-m",
-						"-p", "/run/pu2pny/udhcpc-eth0.pid", "-x", "/sbin/udhcpc",
-						"--", "-i", "eth0", "-f", "-R", "-p", "/run/pu2pny/udhcpc-eth0.pid", "-t", "5", "-T", "2")
+						"-p", "/run/pu2pny/udhcpc-eth0.pid", "-x", "/usr/local/sbin/pu2pny-dhcp", "--", "eth0")
 				}
 			}
 		}

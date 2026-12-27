@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { LOCAL_URL, openMoved } from '../moved';
 import { Change, checkUpdate, closeUpdate, install, Phase, shortVer, startDownload, subscribeUpdate, UpdateState } from '../update';
 
 export function useUpdate(): UpdateState {
@@ -61,7 +62,7 @@ export function UpdateDialog() {
   const steps = u.rollback ? STEPS.filter((s) => s.id !== 'backup') : STEPS;
   const title: Record<Phase, string> = {
     closed: '', downloading: `Baixando a atualização ${shortVer(u.info.latest)}`, ready: 'Download concluído: 100%',
-    backup: 'Instalando a atualização', installing: u.rollback ? 'Voltando para a versão anterior' : 'Instalando a atualização',
+    backup: 'Instalando a atualização', installing: u.rollback ? 'Reinstalando a versão anterior' : 'Instalando a atualização',
     restarting: 'O hotspot está reiniciando', done: 'Tudo pronto', error: 'Não deu certo',
   };
   return (
@@ -96,8 +97,9 @@ export function UpdateDialog() {
       {phase === 'restarting' && <p>Vai reiniciar sozinho. Se o Wi-Fi do seu aparelho cair, conecte de novo na mesma rede. Esta tela avisa quando terminar.</p>}
       {phase === 'done' && (
         <>
-          <p>{u.rollback ? 'A versão anterior foi restaurada.' : 'O hotspot foi atualizado.'} Pode continuar usando normalmente.</p>
-          <div class="btn-row end"><button type="button" class="btn primary" onClick={() => location.replace(`${location.pathname}?v=${Date.now()}`)}>Continuar</button></div>
+          <p>{u.rollback ? 'A versão anterior foi reinstalada.' : 'O hotspot foi atualizado.'} Pode continuar usando normalmente.</p>
+          {u.moved && <p>O roteador deu outro endereço para ele. O botão abre o painel no lugar certo: <b>{LOCAL_URL}</b></p>}
+          <div class="btn-row end"><button type="button" class="btn primary" onClick={() => (u.moved ? openMoved() : location.replace(`${location.pathname}?v=${Date.now()}`))}>Continuar</button></div>
         </>
       )}
       {phase === 'error' && (

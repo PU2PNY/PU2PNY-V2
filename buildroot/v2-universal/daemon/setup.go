@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -168,7 +170,19 @@ func healthzHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"ok":true,"service":"pu2pnyd"}`))
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "pu2pnyd", "id": deviceID(), "version": currentVersion()})
+}
+
+// deviceID lets the panel recognize this same hotspot after its IP address changed,
+// without exposing the MAC address itself.
+func deviceID() string {
+	for _, ifc := range []string{"wlan0", "eth0"} {
+		if mac := readTrim("/sys/class/net/" + ifc + "/address"); mac != "" {
+			sum := sha256.Sum256([]byte("pu2pny:" + mac))
+			return hex.EncodeToString(sum[:6])
+		}
+	}
+	return ""
 }
 
 var spaRoutes = map[string]bool{

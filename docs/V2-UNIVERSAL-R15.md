@@ -21,3 +21,9 @@ Limites: o painel usa HTTP na rede local, então a senha não vai cifrada dentro
 3. Gerar relatório e ver o registro.
 4. Testar `resetar-senha.txt`.
 5. Trocar o Wi-Fi com senha criada.
+
+## Rede, potência e restauração
+- **NET-R15-1 (causa comprovada em SW):** o painel "sumia" após reiniciar porque o cliente de rede devolvia o endereço ao roteador ao desligar (`udhcpc -R`) e não pedia o anterior ao ligar. Agora `pu2pny-dhcp` guarda o último endereço por rede e pede o mesmo. A decisão final continua sendo do roteador.
+- **NET-R15-2:** se o endereço mudar mesmo assim, a página aberta procura `pu2pny.local`, confirma pelo id que é o mesmo hotspot e oferece abrir.
+- **RF-R15-1:** potência (`RFLevel`, 10 a 100%) no Expert. Padrão continua 100. `TXLevel` não é alterado. Efeito real na placa: HW pendente.
+- **UI-R15-2:** "rollback" virou "Ponto de restauração: reinstalar versão anterior".

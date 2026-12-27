@@ -1,0 +1,42 @@
+#!/bin/sh
+# Pede ao roteador sempre o mesmo endereço IP que o hotspot já usava.
+#   pu2pny-dhcp eth0|wlan0      vira o udhcpc dessa placa
+#   pu2pny-dhcp bound|renew|... chamado pelo próprio udhcpc a cada evento
+# Sem -R de propósito: devolver o endereço ao desligar fazia o IP mudar.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+DIR="${PU2PNY_LEASE_DIR:-/var/lib/pu2pny}"
+
+# Um arquivo por placa e, no Wi-Fi, por rede: cada roteador tem a sua faixa.
+lease_file() {
+	net=""
+	if [ "$1" != eth0 ]; then
+		net="-$(wpa_cli -i "$1" status 2>/dev/null | sed -n 's/^ssid=//p' | cksum | cut -d' ' -f1)"
+	fi
+	echo "$DIR/last-ip-$1$net"
+}
+
+case "${1:-}" in
+	eth*|wlan*)
+		last=$(head -n1 "$(lease_file "$1")" 2>/dev/null)
+		case "$last" in
+			""|*[!0-9.]*) set -- "$1" ;;
+			*) set -- "$1" -r "$last" ;;
+		esac
+		IF="$1"; shift
+		exec udhcpc -i "$IF" -f -p "/run/pu2pny/udhcpc-$IF.pid" -t 8 -T 2 -x hostname:PU2PNY -s "$0" "$@"
+		;;
+	*)
+		/usr/share/udhcpc/default.script "$@"
+		case "${1:-}" in
+			bound|renew)
+				f=$(lease_file "$interface")
+				# só grava no cartão quando o endereço muda
+				if [ -n "$ip" ] && [ "$(cat "$f" 2>/dev/null)" != "$ip" ]; then
+					echo "$ip" > "$f.tmp" && mv "$f.tmp" "$f"
+				fi
+				;;
+		esac
+		exit 0
+		;;
+esac

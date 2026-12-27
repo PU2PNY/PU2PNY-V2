@@ -1,13 +1,14 @@
 import { api, postJSON } from './api';
 import { ensureAuth } from './auth';
+import { findMoved } from './moved';
 
 export interface Change { kind: string; text: string }
 export interface UpdateInfo { available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
 export type Phase = 'closed' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error';
-export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; rollback: boolean }
+export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; rollback: boolean; moved: boolean }
 
 const none: UpdateInfo = { available: false, current: '', latest: '', changes: [], title: '', staged: false, backups: [], checkError: '' };
-let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', rollback: false };
+let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', rollback: false, moved: false };
 const subs = new Set<(s: UpdateState) => void>();
 const set = (p: Partial<UpdateState>) => { st = { ...st, ...p }; subs.forEach((f) => f(st)); };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +77,12 @@ async function waitBack(target: string) {
   for (const t0 = Date.now(); Date.now() - t0 < 7 * 60 * 1000;) {
     await wait(2000);
     const d = await api('/api/dashboard', { timeoutMs: 5000 }).catch(() => null);
-    if (!d?.version) { wentDown = true; upSince = 0; continue; }
+    if (!d?.version) {
+      wentDown = true; upSince = 0;
+      const m = await findMoved();
+      if (m && (!target || m.version === target)) { set({ phase: 'done', moved: true }); return; }
+      continue;
+    }
     const fresh = Number(d.uptime_sec ?? 9999) < 600;
     if (target && d.version === target && (wentDown || fresh)) { set({ phase: 'done' }); return; }
     if (!wentDown) continue;

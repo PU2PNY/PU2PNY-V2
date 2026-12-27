@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { findMoved, openMoved } from '../moved';
 import { LINK_REASON } from './LinkBar';
 
 const BOOT_SEC = 180;
@@ -10,6 +11,7 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
   const wasBad = useRef(false);
+  const [moved, setMoved] = useState(false);
 
   const conn = dash?.connectivity || {};
   const loaded = Boolean(dash?.version);
@@ -36,6 +38,17 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
     return () => clearTimeout(t);
   }, [bad, dismissed]);
 
+  // sem resposta: procura o hotspot pelo nome, caso o roteador tenha trocado o endereço
+  useEffect(() => {
+    setMoved(false);
+    if (!unreachable || busy) return;
+    let on = true;
+    const look = () => findMoved().then((m) => { if (on && m) { setMoved(true); setOpen(true); } });
+    look();
+    const iv = window.setInterval(look, 5000);
+    return () => { on = false; clearInterval(iv); };
+  }, [unreachable, busy]);
+
   // enquanto a janela está aberta, confere mais rápido
   useEffect(() => {
     if (!open) return;
@@ -52,7 +65,10 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
 
   let title = serverUp ? 'Conectado' : 'Internet conectada';
   let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');
-  if (unreachable) {
+  if (moved) {
+    title = 'O endereço do hotspot mudou';
+    text = 'Seu hotspot está funcionando. O roteador só deu outro endereço para ele. Para não errar, use sempre pu2pny.local.';
+  } else if (unreachable) {
     title = 'Aguardando o hotspot';
     text = 'O hotspot está ligando ou reiniciando. Esta janela fecha sozinha quando ele voltar.';
   } else if (offline) {
@@ -71,6 +87,7 @@ export function ConnectionDialog({ busy, dash, fails, refresh }: { busy: boolean
       <p>{text}</p>
       {bad && (
         <div class="btn-row" style="justify-content:flex-end">
+          {moved && <button type="button" class="btn sm primary" onClick={openMoved}>Abrir o painel</button>}
           <button type="button" class="btn sm" onClick={hide}>Continuar sem esperar</button>
         </div>
       )}

@@ -369,6 +369,7 @@
   .auth-card { max-inline-size: 460px; }
   .auth-form { display: grid; gap: 11px; }
   .auth-form p { margin: 0; }
+  .power-range { inline-size: 100%; accent-color: var(--accent); margin-block: 6px; }
   .check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
 
   .wifi-card { display: flex; flex-direction: column; gap: 10px; }

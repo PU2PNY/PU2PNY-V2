@@ -257,6 +257,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	link := linkSnapshot(loadConfig(), online)
 	writeJSON(w, 200, map[string]any{
 		"version":              currentVersion(),
+		"device_id":            deviceID(),
 		"telemetry":            telemetry(),
 		"connectivity":         conn,
 		"hardware":             hardware(),

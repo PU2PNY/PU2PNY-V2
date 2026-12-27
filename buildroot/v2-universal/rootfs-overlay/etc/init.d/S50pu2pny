@@ -30,7 +30,7 @@ start() {
 	# Start Ethernet DHCP daemon immediately in background if eth0 exists (highest priority)
 	if [ -e /sys/class/net/eth0 ]; then
 		ip link set eth0 up 2>/dev/null || true
-		start-stop-daemon -S -b -m -p /run/pu2pny/udhcpc-eth0.pid -x /sbin/udhcpc -- -i eth0 -f -b -p /run/pu2pny/udhcpc-eth0.pid -t 5 -T 2 2>/dev/null || true
+		start-stop-daemon -S -b -m -p /run/pu2pny/udhcpc-eth0.pid -x /usr/local/sbin/pu2pny-dhcp -- eth0 2>/dev/null || true
 	fi
 	# First boot (no saved Wi-Fi profiles): bring up recovery AP PU2PNY-V2 immediately & synchronously (proven Stage 3 flow)
 	if [ ! -s /var/lib/pu2pny/wifi-profiles.json ]; then
@@ -60,7 +60,7 @@ stop() {
 	/usr/local/sbin/pu2pny-net stop 2>/dev/null || true
 	/usr/local/sbin/pu2pny-ap stop 2>/dev/null || true
 	if [ -f /run/pu2pny/udhcpc-eth0.pid ]; then
-		kill "$(cat /run/pu2pny/udhcpc-eth0.pid)" 2>/dev/null || true
+		kill -9 "$(cat /run/pu2pny/udhcpc-eth0.pid)" 2>/dev/null || true
 		rm -f /run/pu2pny/udhcpc-eth0.pid
 	fi
 	killall mosquitto 2>/dev/null || true

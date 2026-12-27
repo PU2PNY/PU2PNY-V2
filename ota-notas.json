@@ -1,9 +1,29 @@
 {
   "titulo": "Atualização mais simples e hotspot protegido por senha",
   "mudancas": [
-    {"tipo": "Corrigido", "texto": "Erro ao baixar a atualização quando saía uma versão mais nova."},
-    {"tipo": "Novo", "texto": "Senha do painel: só você muda as configurações do seu hotspot."},
-    {"tipo": "Novo", "texto": "A atualização mostra cada etapa e avisa quando tudo está pronto."},
-    {"tipo": "Melhorado", "texto": "O relatório agora mostra como o hotspot estava antes e depois da atualização."}
+    {
+      "tipo": "Corrigido",
+      "texto": "Erro ao baixar a atualização quando saía uma versão mais nova."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Senha do painel: só você muda as configurações do seu hotspot."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "A atualização mostra cada etapa e avisa quando tudo está pronto."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "O relatório agora mostra como o hotspot estava antes e depois da atualização."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "O painel parava de abrir porque o endereço do hotspot mudava ao reiniciar."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Ajuste da potência do rádio na página Expert."
+    }
   ]
 }

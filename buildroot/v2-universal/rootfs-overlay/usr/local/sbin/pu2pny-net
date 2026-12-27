@@ -12,7 +12,8 @@ DHCP_PID="$PID_DIR/udhcpc-wlan0.pid"
 
 stop_sta() {
 	if [ -f "$DHCP_PID" ]; then
-		kill "$(cat "$DHCP_PID")" 2>/dev/null || true
+		# -9: sem devolver o endereço ao roteador (o udhcpc antigo usava -R)
+		kill -9 "$(cat "$DHCP_PID")" 2>/dev/null || true
 		rm -f "$DHCP_PID"
 	fi
 	if [ -f "$WPA_PID" ]; then
@@ -79,7 +80,7 @@ connect_sta() {
 	fi
 
 	# Obtain IPv4 via udhcpc and keep udhcpc running in background for automatic lease renewal!
-	start-stop-daemon -S -b -m -p "$DHCP_PID" -x /sbin/udhcpc -- -i "$IFACE" -f -R -p "$DHCP_PID" -t 8 -T 2 >/var/log/udhcpc-wlan0.log 2>&1
+	start-stop-daemon -S -b -m -p "$DHCP_PID" -x /usr/local/sbin/pu2pny-dhcp -- "$IFACE" >/var/log/udhcpc-wlan0.log 2>&1
 
 	ip4=""
 	i=0
