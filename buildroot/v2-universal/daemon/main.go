@@ -258,6 +258,8 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"version":              currentVersion(),
 		"device_id":            deviceID(),
+		"run_id":               runID,
+		"restarting":           pendingRestart(),
 		"telemetry":            telemetry(),
 		"connectivity":         conn,
 		"hardware":             hardware(),
@@ -392,8 +394,12 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		_, _ = run(5*time.Second, "killall", "dropbear")
 		writeJSON(w, 200, map[string]any{"ok": true, "ssh_active": false, "message": "Acesso remoto SSH desativado."})
 	case "reboot":
+		reason := "reboot"
+		if !setupIsComplete() {
+			reason = "setup" // after a factory reset it comes back on its own Wi-Fi network
+		}
 		go func() {
-			time.Sleep(600 * time.Millisecond)
+			announceRestart(reason)
 			saveOperatorStore()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "reboot")

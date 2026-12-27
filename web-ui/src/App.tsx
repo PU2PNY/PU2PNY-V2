@@ -13,7 +13,7 @@ import { ExpertView } from './views/ExpertView';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
 import { rememberDevice } from './moved';
-import { checkUpdate, updateBusy } from './update';
+import { checkUpdate, onRestart, rememberRun, updateBusy } from './update';
 
 type RouteId = 'live' | 'internet' | 'protocols' | 'direct' | 'aprs' | 'history' | 'display' | 'system' | 'expert';
 
@@ -150,6 +150,8 @@ export function App() {
       }
       setDash(d);
       rememberDevice(d.device_id);
+      rememberRun(d.run_id);
+      onRestart(d.restarting, d.run_id);
       setDashFails(0);
     }).catch(() => setDashFails((n) => n + 1));
   };
@@ -178,6 +180,9 @@ export function App() {
           const d = JSON.parse(e.data);
           setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] });
         } catch {}
+      });
+      es.addEventListener('restart', (e: any) => {
+        try { const d = JSON.parse(e.data); onRestart(d.reason, d.run_id); } catch {}
       });
       es.addEventListener('meter', (e: any) => {
         try {

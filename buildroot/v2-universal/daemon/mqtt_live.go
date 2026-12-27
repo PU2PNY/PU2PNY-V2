@@ -104,7 +104,7 @@ func enrichLiveEvent(ev *LiveEvent, fetch bool) {
 
 // Each browser has one slot per kind of message, always holding the newest one: a slow
 // client may skip intermediate states but always ends on the current one.
-type sseClient struct{ live, meter chan []byte }
+type sseClient struct{ live, meter, restart chan []byte }
 
 func pushLatest(ch chan []byte, b []byte) {
 	select {
@@ -614,7 +614,7 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1)}
+	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1), restart: make(chan []byte, 1)}
 	sseMu.Lock()
 	sseClients[cl] = struct{}{}
 	sseMu.Unlock()
@@ -638,6 +638,11 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		case msg := <-cl.meter:
 			_, _ = w.Write([]byte("event: meter\ndata: "))
+			_, _ = w.Write(msg)
+			_, _ = w.Write([]byte("\n\n"))
+			flusher.Flush()
+		case msg := <-cl.restart:
+			_, _ = w.Write([]byte("event: restart\ndata: "))
 			_, _ = w.Write(msg)
 			_, _ = w.Write([]byte("\n\n"))
 			flusher.Flush()

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { LOCAL_URL, openMoved } from '../moved';
+import { LOCAL_URL } from '../moved';
 import { Change, checkUpdate, closeUpdate, install, Phase, shortVer, startDownload, subscribeUpdate, UpdateState } from '../update';
 
 export function useUpdate(): UpdateState {
@@ -59,11 +59,11 @@ export function UpdateDialog() {
 
   if (!u) return null;
   const at = STEPS.findIndex((s) => s.id === phase);
-  const steps = u.rollback ? STEPS.filter((s) => s.id !== 'backup') : STEPS;
+  const steps = u.kind === 'reboot' ? STEPS.slice(2) : u.kind === 'rollback' ? STEPS.slice(1) : STEPS;
   const title: Record<Phase, string> = {
     closed: '', downloading: `Baixando a atualização ${shortVer(u.info.latest)}`, ready: 'Download concluído: 100%',
-    backup: 'Instalando a atualização', installing: u.rollback ? 'Reinstalando a versão anterior' : 'Instalando a atualização',
-    restarting: 'O hotspot está reiniciando', done: 'Tudo pronto', error: 'Não deu certo',
+    backup: 'Instalando a atualização', installing: u.kind === 'rollback' ? 'Reinstalando a versão anterior' : 'Instalando a atualização',
+    restarting: 'O hotspot está reiniciando', done: 'Tudo pronto', error: 'Não deu certo', setup: 'O hotspot está reiniciando',
   };
   return (
     <dialog ref={ref} class="pny-dialog upd" aria-labelledby="upd-title" onCancel={(e) => { e.preventDefault(); if (!locked && phase !== 'done') closeUpdate(); }}>
@@ -94,21 +94,26 @@ export function UpdateDialog() {
           })}
         </ol>
       )}
-      {phase === 'restarting' && <p>Vai reiniciar sozinho. Se o Wi-Fi do seu aparelho cair, conecte de novo na mesma rede. Esta tela avisa quando terminar.</p>}
+      {phase === 'restarting' && <p>O hotspot vai ficar fora do ar por 1 a 3 minutos, e a telinha dele pode apagar ou mostrar offline. É normal. Este aviso some sozinho quando ele voltar.</p>}
       {phase === 'done' && (
         <>
-          <p>{u.rollback ? 'A versão anterior foi reinstalada.' : 'O hotspot foi atualizado.'} Pode continuar usando normalmente.</p>
-          {u.moved && <p>O roteador deu outro endereço para ele. O botão abre o painel no lugar certo: <b>{LOCAL_URL}</b></p>}
-          <div class="btn-row end"><button type="button" class="btn primary" onClick={() => (u.moved ? openMoved() : location.replace(`${location.pathname}?v=${Date.now()}`))}>Continuar</button></div>
+          <p>{u.kind === 'rollback' ? 'A versão anterior foi reinstalada.' : u.kind === 'reboot' ? 'O hotspot voltou.' : 'O hotspot foi atualizado.'} Pode continuar usando normalmente.</p>
+          {u.moved && <p>O roteador deu outro endereço para ele. O painel vai abrir em <b>{LOCAL_URL}</b></p>}
+        </>
+      )}
+      {phase === 'setup' && (
+        <>
+          <p>Ele volta como novo, com a rede Wi-Fi própria. Daqui a uns 3 minutos, conecte seu aparelho na rede <b>PU2PNY-V2</b> e abra <b>http://10.43.0.1</b></p>
+          <div class="btn-row end"><button type="button" class="btn" onClick={closeUpdate}>Entendi</button></div>
         </>
       )}
       {phase === 'error' && (
         <>
           <p>{u.error}</p>
-          <p>O que aconteceu ficou registrado. Para enviar ao suporte, vá em Expert e toque em Gerar relatório.</p>
+          {u.kind !== 'reboot' && <p>O que aconteceu ficou registrado. Para enviar ao suporte, vá em Expert e toque em Gerar relatório.</p>}
           <div class="btn-row end">
             <button type="button" class="btn" onClick={() => { closeUpdate(); checkUpdate(true); }}>Fechar</button>
-            {!u.rollback && <button type="button" class="btn primary" onClick={startDownload}>Tentar de novo</button>}
+            {u.kind === 'update' && <button type="button" class="btn primary" onClick={startDownload}>Tentar de novo</button>}
           </div>
         </>
       )}

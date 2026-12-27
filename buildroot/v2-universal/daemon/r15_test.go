@@ -159,3 +159,23 @@ func TestR15UpdateLogBeforeAndAfter(t *testing.T) {
 		t.Errorf("log grew to %d", n)
 	}
 }
+
+func TestR16EveryPageHearsTheRestart(t *testing.T) {
+	setupTestEnv(t)
+	old := restartNotice
+	restartNotice = 0
+	t.Cleanup(func() { restartNotice = old; restartReason.Store("") })
+	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1), restart: make(chan []byte, 1)}
+	sseMu.Lock()
+	sseClients[cl] = struct{}{}
+	sseMu.Unlock()
+	t.Cleanup(func() { sseMu.Lock(); delete(sseClients, cl); sseMu.Unlock() })
+	announceRestart("update")
+	var m map[string]string
+	if json.Unmarshal(<-cl.restart, &m) != nil || m["reason"] != "update" || m["run_id"] != runID {
+		t.Fatalf("notice: %v", m)
+	}
+	if pendingRestart() != "update" {
+		t.Error("dashboard does not show the pending restart")
+	}
+}

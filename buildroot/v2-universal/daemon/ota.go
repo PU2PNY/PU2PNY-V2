@@ -477,9 +477,9 @@ func restoreBackupAt(name string, rootPrefix string) error {
 	})
 }
 
-func scheduleReboot() {
+func scheduleReboot(reason string) {
 	go func() {
-		time.Sleep(800 * time.Millisecond)
+		announceRestart(reason)
 		_, _ = run(4*time.Second, "sync")
 		_, _ = run(5*time.Second, "reboot")
 	}()
@@ -646,7 +646,7 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 			otaLog("INSTALADA %s (cópia de segurança %s). Reiniciando.", shortVersion(ver), filepath.Base(bdir))
 			setOta("done", "Instalada. Reiniciando...", 100)
 			clearOtaBusy()
-			scheduleReboot()
+			scheduleReboot("update")
 		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "state": "installing"})
 
@@ -660,7 +660,7 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		markUpdatePending("", currentVersion())
 		setOta("rolled_back", "Versão anterior restaurada. Reiniciando...", -1)
 		writeJSON(w, 200, map[string]any{"ok": true, "rebooting": true})
-		scheduleReboot()
+		scheduleReboot("rollback")
 
 	case "delete-backup":
 		name := filepath.Base(strings.TrimSpace(in.Backup))

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { postJSON, startOp } from '../api';
+import { closeOp, postJSON, startOp } from '../api';
 import { PowerPanel } from '../components/PowerPanel';
 import { ChangeList, useUpdate } from '../components/Update';
-import { checkUpdate, install, rollbackTo, shortVer, startDownload } from '../update';
+import { checkUpdate, install, reboot, rollbackTo, shortVer, startDownload } from '../update';
 
 const QUICK_CMDS = [
   { label: 'Uptime & RAM', cmd: 'uptime && free -m' },
@@ -88,7 +88,7 @@ export function ExpertView() {
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
       op.done(j.message || 'Backup importado.');
       if (j.reboot_required && confirm('Backup restaurado. Reiniciar agora?')) {
-        postJSON('/api/system', { action: 'reboot' }).catch(() => {});
+        closeOp(); reboot();
       }
     } catch (e: any) { op.error(e.message); }
   }
@@ -100,7 +100,7 @@ export function ExpertView() {
       const r = await postJSON('/api/system', { action: 'factory-reset' }, 30000);
       op.done(r.message || 'Reset concluído.');
       if (confirm('Reiniciar agora para voltar ao assistente inicial?')) {
-        postJSON('/api/system', { action: 'reboot' }).catch(() => {});
+        closeOp(); reboot();
       }
     } catch (e: any) { op.error(e.message); }
   }

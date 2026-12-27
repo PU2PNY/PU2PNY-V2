@@ -1,13 +1,14 @@
 import { api, postJSON } from './api';
-import { findMoved } from './moved';
+import { findMoved, openMoved } from './moved';
 
 export interface Change { kind: string; text: string }
 export interface UpdateInfo { available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
-export type Phase = 'closed' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error';
-export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; rollback: boolean; moved: boolean }
+export type Phase = 'closed' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
+export type Kind = 'update' | 'rollback' | 'reboot';
+export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; kind: Kind; moved: boolean }
 
 const none: UpdateInfo = { available: false, current: '', latest: '', changes: [], title: '', staged: false, backups: [], checkError: '' };
-let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', rollback: false, moved: false };
+let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', kind: 'update', moved: false };
 const subs = new Set<(s: UpdateState) => void>();
 const set = (p: Partial<UpdateState>) => { st = { ...st, ...p }; subs.forEach((f) => f(st)); };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -58,7 +59,7 @@ async function follow(okState: string, onStep: (up: any) => void, limitSec: numb
 }
 
 export async function startDownload() {
-  set({ phase: 'downloading', pct: 0, error: '', rollback: false });
+  set({ phase: 'downloading', pct: 0, error: '', kind: 'update' });
   try {
     const r = await postJSON('/api/update', { action: 'download' }, 25000);
     if (r.ok === false) throw new Error(r.error);
@@ -67,33 +68,58 @@ export async function startDownload() {
   } catch (e: any) { fail(e.message); }
 }
 
-/** Espera o hotspot desligar, voltar e responder de novo. */
-async function waitBack(target: string) {
+let runId = '';
+export const rememberRun = (v?: string) => { if (v && st.phase === 'closed') runId = v; };
+
+/** Espera o hotspot reiniciar de verdade (o run_id muda) e fecha a janela sozinha. */
+async function waitBack(target = '') {
+  const before = runId;
   set({ phase: 'restarting' });
   let wentDown = false;
-  let upSince = 0;
   for (const t0 = Date.now(); Date.now() - t0 < 7 * 60 * 1000;) {
     await wait(2000);
     const d = await api('/api/dashboard', { timeoutMs: 5000 }).catch(() => null);
     if (!d?.version) {
-      wentDown = true; upSince = 0;
+      wentDown = true;
       const m = await findMoved();
-      if (m && (!target || m.version === target)) { set({ phase: 'done', moved: true }); return; }
+      if (m && m.run !== before) return finish(true);
       continue;
     }
-    const fresh = Number(d.uptime_sec ?? 9999) < 600;
-    if (target && d.version === target && (wentDown || fresh)) { set({ phase: 'done' }); return; }
-    if (!wentDown) continue;
-    if (!target) { set({ phase: 'done' }); return; }
-    upSince ||= Date.now();
-    if (Date.now() - upSince > 30000) throw new Error('O hotspot voltou com a versão anterior. Ele continua funcionando, mas a atualização não foi aplicada.');
+    if (before ? d.run_id === before : !wentDown) continue;
+    if (target && d.version !== target) throw new Error('O hotspot voltou com a versão anterior. Ele continua funcionando, mas a atualização não foi aplicada.');
+    return finish(false);
   }
   throw new Error('O hotspot ainda não respondeu. Não tire da tomada agora. Espere mais alguns minutos e recarregue esta página.');
 }
 
+async function finish(moved: boolean) {
+  const reload = st.kind !== 'reboot';
+  set({ phase: 'done', moved });
+  await wait(4000);
+  if (moved) openMoved();
+  else if (reload) location.replace(`${location.pathname}?v=${Date.now()}`);
+  else closeUpdate();
+}
+
+/** Aviso do hotspot para todas as telas abertas: vai reiniciar agora. */
+export function onRestart(reason: string, run?: string) {
+  if (!reason || ['backup', 'installing', 'restarting', 'done', 'setup'].includes(st.phase)) return;
+  if (reason === 'setup') { set({ phase: 'setup' }); return; }
+  if (run) runId = run;
+  set({ kind: reason as Kind, error: '', moved: false });
+  waitBack().catch((e) => fail(e.message));
+}
+
+export async function reboot() {
+  try {
+    const r = await postJSON('/api/system', { action: 'reboot' }, 15000);
+    if (r.ok === false) throw new Error(r.error);
+  } catch (e: any) { set({ kind: 'reboot' }); fail(e.message); }
+}
+
 export async function install() {
   const target = st.info.latest;
-  set({ phase: 'backup', error: '', rollback: false });
+  set({ phase: 'backup', error: '', kind: 'update' });
   try {
     const r = await postJSON('/api/update', { action: 'install-staged', version: target }, 20000);
     if (r.ok === false) throw new Error(r.error);
@@ -103,10 +129,10 @@ export async function install() {
 }
 
 export async function rollbackTo(backup: string) {
-  set({ phase: 'installing', error: '', rollback: true });
+  set({ phase: 'installing', error: '', kind: 'rollback' });
   try {
     const r = await postJSON('/api/update', { action: 'rollback', backup }, 30000);
     if (r.ok === false) throw new Error(r.error);
-    await waitBack('');
+    await waitBack();
   } catch (e: any) { fail(e.message); }
 }

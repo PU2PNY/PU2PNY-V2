@@ -514,6 +514,9 @@
     .operator-visual { inline-size: 92px; block-size: 92px; }
   }
   .operator-visual img.tx-qrz-photo-target {
+    /* preso ao círculo: numa grade, a altura em % seguia a altura original da foto */
+    position: absolute;
+    inset: 0;
     display: block;
     inline-size: 100%;
     block-size: 100%;

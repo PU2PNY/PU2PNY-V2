@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, fmtDateTime, postJSON, startOp } from '../api';
-import { shortVer } from '../update';
+import { reboot, shortVer } from '../update';
 
 const TIMEZONES = [
   'America/Sao_Paulo', 'America/Manaus', 'America/Fortaleza', 'America/Belem',
@@ -83,7 +83,7 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
             </div>
           </div>
           <div class="btn-row" style="margin-top:10px">
-            <button type="button" class="btn" onClick={() => runAction('reboot', 'Reiniciando', 'Reiniciando o Raspberry Pi...', null, 'Reiniciar o hotspot agora?')}>Reiniciar</button>
+            <button type="button" class="btn" onClick={() => { if (confirm('Reiniciar o hotspot agora?')) reboot(); }}>Reiniciar</button>
             <button type="button" class="btn danger" onClick={() => runAction('poweroff', 'Desligando', 'Encerrando sistema com segurança. Aguarde o LED apagar.', null, 'Desligar completamente o hotspot? Será necessário religar a energia manualmente.')}>Desligar</button>
           </div>
         </section>
