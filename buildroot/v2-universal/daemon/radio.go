@@ -257,10 +257,21 @@ func ethernet() map[string]any {
 }
 
 func ipv4Of(ifc string) []string {
-	out, _ := run(2*time.Second, "sh", "-c", "ip -4 -o addr show dev "+ifc+" 2>/dev/null | awk '{print $4}'")
+	ifi, err := net.InterfaceByName(ifc)
+	if err != nil {
+		return nil
+	}
+	addrs, err := ifi.Addrs()
+	if err != nil {
+		return nil
+	}
 	var ips []string
-	for _, l := range strings.Fields(out) {
-		ips = append(ips, strings.SplitN(l, "/", 2)[0])
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok {
+			if ip4 := ipnet.IP.To4(); ip4 != nil && !ip4.IsLoopback() {
+				ips = append(ips, ip4.String())
+			}
+		}
 	}
 	return ips
 }

@@ -249,8 +249,23 @@ func dgidLabel(n int) string {
 func superviseGateways() {
 	fails := 0
 	next := time.Time{}
+	wasOnline := false
+	netBackAt := time.Time{}
+	relinkedAfterNet := false
 	for {
 		time.Sleep(10 * time.Second)
+		online := internetUp()
+		if !online {
+			wasOnline = false
+			relinkedAfterNet = false
+			netBackAt = time.Time{}
+			continue
+		}
+		if !wasOnline {
+			wasOnline = true
+			netBackAt = time.Now()
+			relinkedAfterNet = false
+		}
 		c := loadConfig()
 		gw := gatewayProcessForProtocol(c.Protocol, c.NetworkKind)
 		if gw == "" || directHeld.Load() || radioBusy.Load() > 0 || !procAlive("MMDVM-Host") || time.Now().Before(next) {
@@ -260,14 +275,19 @@ func superviseGateways() {
 		// After losing the server YSFGateway waits 10 minutes before trying again.
 		l, _ := gatewayLinkFor(c)
 		stuck := alive && gw == "YSFGateway" && l.Failed && time.Since(l.Since) > 20*time.Second
-		if alive && !stuck {
+		needRelink := alive && !relinkedAfterNet && !netBackAt.IsZero() && time.Since(netBackAt) >= 15*time.Second && l.State != linkConnected && l.State != linkRunning && !callActive()
+		if alive && !stuck && !needRelink {
+			if l.State == linkConnected || l.State == linkRunning {
+				relinkedAfterNet = true
+			}
 			fails = 0
 			continue
 		}
-		if !internetUp() {
-			continue
-		}
-		if stuck {
+		if stuck || needRelink {
+			if needRelink {
+				relinkedAfterNet = true
+				netLog("internet voltou: religando apenas o gateway %s", gw)
+			}
 			_, _ = run(5*time.Second, "killall", gw)
 			resetGatewayLinks()
 			time.Sleep(2 * time.Second)

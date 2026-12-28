@@ -24,7 +24,7 @@ case "${1:-}" in
 			*) set -- "$1" -r "$last" ;;
 		esac
 		IF="$1"; shift
-		exec udhcpc -i "$IF" -f -p "/run/pu2pny/udhcpc-$IF.pid" -t 8 -T 2 -x hostname:PU2PNY -s "$0" "$@"
+		exec udhcpc -i "$IF" -f -p "/run/pu2pny/udhcpc-$IF.pid" -t 12 -T 2 -A 5 -x hostname:pu2pny-v2 -s "$0" "$@"
 		;;
 	*)
 		/usr/share/udhcpc/default.script "$@"

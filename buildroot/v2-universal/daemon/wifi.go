@@ -162,29 +162,37 @@ func bootNetworkManager() {
 		wifiConnectMu.Lock()
 		defer wifiConnectMu.Unlock()
 		st := loadWifiProfiles()
-		if st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != "" {
-			setWifi("connecting", "Conectando à rede principal "+st.Primary.SSID+"...", nil)
-			if ip, err := connectProfile(*st.Primary, st.Country, 20); err == nil {
-				kickMDNS()
-				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
-				return
-			}
-			if isBoot {
-				time.Sleep(2 * time.Second)
-				setWifi("connecting", "Tentando novamente rede principal "+st.Primary.SSID+"...", nil)
-				if ip, err := connectProfile(*st.Primary, st.Country, 22); err == nil {
+		hasPrimary := st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != ""
+		hasSecondary := st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != ""
+		rounds := 1
+		if isBoot && (hasPrimary || hasSecondary) {
+			// After a power outage, routers often take 1-3 minutes longer than the Pi.
+			// Stay in STA-only mode to avoid AP<->STA toggling that can wedge brcmfmac.
+			rounds = 6
+		}
+		for round := 1; round <= rounds; round++ {
+			if hasPrimary {
+				timeout := 20
+				if isBoot {
+					timeout = 25
+				}
+				setWifi("connecting", fmt.Sprintf("Conectando à rede principal %s (tentativa %d/%d)...", st.Primary.SSID, round, rounds), nil)
+				if ip, err := connectProfile(*st.Primary, st.Country, timeout); err == nil {
 					kickMDNS()
 					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 					return
 				}
 			}
-		}
-		if st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != "" {
-			setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
-			if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
-				kickMDNS()
-				setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
-				return
+			if hasSecondary {
+				setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
+				if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
+					kickMDNS()
+					setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
+					return
+				}
+			}
+			if round < rounds {
+				time.Sleep(5 * time.Second)
 			}
 		}
 		if !procAlive("hostapd") {
@@ -199,6 +207,7 @@ func bootNetworkManager() {
 	var gw gatewayWatch
 	// Watchdog: ALWAYS guarantee either STA+IP or recovery AP hostapd is running!
 	lostCount := 0
+	noRouteCount := 0
 	for {
 		time.Sleep(15 * time.Second)
 		wifiMu.Lock()
@@ -206,6 +215,7 @@ func bootNetworkManager() {
 		wifiMu.Unlock()
 		if busy {
 			lostCount = 0
+			noRouteCount = 0
 			continue
 		}
 		st := loadWifiProfiles()
@@ -220,16 +230,31 @@ func bootNetworkManager() {
 		}
 		if staUp && len(ipv4Of(apIface)) > 0 {
 			lostCount = 0
+			if gatewayOf(readFile("/proc/net/route"), apIface) == "" && len(ipv4Of("eth0")) == 0 {
+				noRouteCount++
+				if noRouteCount >= 3 {
+					noRouteCount = 0
+					netLog("Wi-Fi com IP, mas sem rota padrão: reconectando")
+					trySavedOrAP(false)
+				}
+				continue
+			}
+			noRouteCount = 0
 			if gw.dead() {
 				netLog("Wi-Fi associado, mas sem tráfego com o roteador: reconectando")
 				trySavedOrAP(false)
 			}
 			continue
 		}
+		noRouteCount = 0
 		if apActive {
-			// Recovery AP is active; retry saved Wi-Fi every ~45s
+			// Recovery AP is active; retry saved Wi-Fi every ~90s when nobody is actively using the panel
+			if time.Now().Unix()-lastPanelUse.Load() <= 60 {
+				lostCount = 0
+				continue
+			}
 			lostCount++
-			if lostCount >= 3 {
+			if lostCount >= 6 {
 				lostCount = 0
 				trySavedOrAP(false)
 			}

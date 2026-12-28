@@ -560,7 +560,7 @@ func TestR7MQTTParserXLXAndAutoBER(t *testing.T) {
 		t.Fatalf("bad parsed LiveEvent: %+v", ev)
 	}
 
-	// 4. Auto-BER detects 3 high-BER RF samples and adjusts RXOffset/TXOffset away from 0 Hz
+	// 4. Auto-BER detects 3 high-BER RF samples and recommends an offset WITHOUT altering RXOffset or restarting the radio
 	autoBERMu.Lock()
 	autoBERCache = nil
 	autoBERMu.Unlock()
@@ -569,8 +569,12 @@ func TestR7MQTTParserXLXAndAutoBER(t *testing.T) {
 	recordRFBERSample("PU2PNY", 1.8)
 	recordRFBERSample("PU2PNY", 2.4)
 	updated := loadConfig()
-	if updated.RXOffset == 0 {
-		t.Fatalf("expected Auto-BER to adjust RXOffset away from 0 Hz, still 0")
+	if updated.RXOffset != 0 {
+		t.Fatalf("Auto-BER must NOT change RXOffset automatically, got %d", updated.RXOffset)
+	}
+	snap := autoBERSnapshot()
+	if snap["status"] != "tuning" || snap["suggested_offset"] == 0 {
+		t.Fatalf("expected Auto-BER to suggest non-zero offset in tuning status, got %v", snap)
 	}
 }
 

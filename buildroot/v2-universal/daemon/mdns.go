@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -14,10 +15,48 @@ import (
 // the hotspot's active Ethernet, Wi-Fi STA, or Recovery AP IPv4 address.
 
 var (
-	mdnsRunning atomic.Bool
-	mdnsHosts   = []string{"pu2pny-v2.local", "pu2pny.local"}
-	mdnsKick    = make(chan struct{}, 1)
+	mdnsRunning    atomic.Bool
+	mdns6Running   atomic.Bool
+	mdnsRecv       atomic.Int64
+	mdnsQueries    atomic.Int64
+	mdnsSent       atomic.Int64
+	mdnsDiagMu     sync.Mutex
+	mdnsLastErr    string
+	mdnsIface      string
+	mdnsIP         string
+	mdns6StartOnce sync.Once
+	mdnsHosts      = []string{"pu2pny-v2.local", "pu2pny.local"}
+	mdnsKick       = make(chan struct{}, 1)
 )
+
+func setMDNSDiag(iface, ip, errMsg string) {
+	mdnsDiagMu.Lock()
+	mdnsIface, mdnsIP, mdnsLastErr = iface, ip, errMsg
+	mdnsDiagMu.Unlock()
+}
+
+func setMDNSErr(errMsg string) {
+	mdnsDiagMu.Lock()
+	mdnsLastErr = errMsg
+	mdnsDiagMu.Unlock()
+}
+
+func mdnsDiagMap() map[string]any {
+	mdnsDiagMu.Lock()
+	iface, ip, lastErr := mdnsIface, mdnsIP, mdnsLastErr
+	mdnsDiagMu.Unlock()
+	return map[string]any{
+		"running":  mdnsRunning.Load(),
+		"ipv6":     mdns6Running.Load(),
+		"iface":    iface,
+		"ip":       ip,
+		"host":     mdnsHost(),
+		"recv":     mdnsRecv.Load(),
+		"queries":  mdnsQueries.Load(),
+		"sent":     mdnsSent.Load(),
+		"last_err": lastErr,
+	}
+}
 
 func kickMDNS() {
 	select {
@@ -148,16 +187,38 @@ func buildMDNSResponse(txID uint16, name string, ip4 net.IP) []byte {
 // mdnsNoRecord says that the name exists but has no such record (RFC 6762, 6.1). Without it
 // a computer that also asks for an IPv6 address waits, and may give up on the name.
 func mdnsNoRecord(txID uint16, name string) []byte {
+	return mdnsNoRecordWithA(txID, name, nil)
+}
+
+// mdnsNoRecordWithA sends an NSEC answer (RFC 6762, 6.1) for non-A queries such as AAAA,
+// and optionally attaches the A record in the Additional section (ARCOUNT=1) so dual-stack
+// resolvers immediately learn the hotspot's IPv4 address.
+func mdnsNoRecordWithA(txID uint16, name string, ip4 net.IP) []byte {
 	qname := encodeDNSName(name)
-	buf := make([]byte, 12, 12+2*len(qname)+13)
+	v4 := ip4.To4()
+	buf := make([]byte, 12, 12+3*len(qname)+27)
 	binary.BigEndian.PutUint16(buf[0:2], txID)
 	binary.BigEndian.PutUint16(buf[2:4], 0x8400)
-	binary.BigEndian.PutUint16(buf[6:8], 1)
+	binary.BigEndian.PutUint16(buf[6:8], 1) // ANCOUNT = 1 (NSEC)
+	if v4 != nil {
+		binary.BigEndian.PutUint16(buf[10:12], 1) // ARCOUNT = 1 (Additional A)
+	}
 	buf = append(buf, qname...)
 	buf = append(buf, 0, 47, 0x80, 1, 0, 0, 0, 120) // NSEC, IN + flush, 120 s
 	buf = binary.BigEndian.AppendUint16(buf, uint16(len(qname)+3))
 	buf = append(buf, qname...)
-	return append(buf, 0, 1, 0x40) // only type A exists
+	buf = append(buf, 0, 1, 0x40) // only type A exists
+	if v4 != nil {
+		buf = append(buf, qname...)
+		var rr [10]byte
+		binary.BigEndian.PutUint16(rr[0:2], 1)      // Type A
+		binary.BigEndian.PutUint16(rr[2:4], 0x8001) // Class IN + Cache Flush
+		binary.BigEndian.PutUint32(rr[4:8], 120)    // TTL 120s
+		binary.BigEndian.PutUint16(rr[8:10], 4)     // RDLENGTH 4
+		buf = append(buf, rr[:]...)
+		buf = append(buf, v4...)
+	}
+	return buf
 }
 
 // legacyMDNS turns an answer into the plain DNS form that simple resolvers expect: with
@@ -212,7 +273,7 @@ func handleMDNSQueryDetailed(pkt []byte, ip4 net.IP) []mdnsReply {
 			}
 			var p []byte
 			if qtype != 1 && qtype != 255 { // neither A nor ANY
-				p = mdnsNoRecord(txID, host)
+				p = mdnsNoRecordWithA(txID, host, ip4)
 			} else {
 				p = buildMDNSResponse(txID, host, ip4)
 			}
@@ -234,12 +295,36 @@ func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
 	return replies
 }
 
+type mdnsHeard struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (h *mdnsHeard) touch() {
+	h.mu.Lock()
+	h.at = time.Now()
+	h.mu.Unlock()
+}
+
+func (h *mdnsHeard) idleFor() time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.at.IsZero() {
+		return 0
+	}
+	return time.Since(h.at)
+}
+
 // announceMDNS chooses the name and repeats it while the 120 s that computers remember it
 // have not run out, so one lost question on the Wi-Fi does not make the panel vanish. When
 // the address changes, or nothing was heard for some minutes, it closes the socket: the new
 // one joins the group again on the current network.
-func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface, first net.IP, ready *atomic.Bool, heard *atomic.Int64, done <-chan struct{}) {
-	ask := func(q []byte) { _, _ = conn.WriteToUDP(q, mcast) }
+func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface, first net.IP, ready *atomic.Bool, heard *mdnsHeard, done <-chan struct{}) {
+	ask := func(q []byte) {
+		if _, err := conn.WriteToUDP(q, mcast); err == nil {
+			mdnsSent.Add(1)
+		}
+	}
 	onAP := isAPIPv4(first)
 	if first != nil && !onAP {
 		mdnsName.choose(ask)
@@ -264,7 +349,7 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface
 	}
 	for i := 0; ; i++ {
 		curIfi, ip4 := activePrimaryIfaceAndIP()
-		if !ip4.Equal(first) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) || time.Since(time.Unix(heard.Load(), 0)) > 5*time.Minute {
+		if !ip4.Equal(first) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) || heard.idleFor() > 5*time.Minute {
 			_ = conn.Close()
 			return
 		}
@@ -290,12 +375,86 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface
 	}
 }
 
+func startMDNS6() {
+	mcast6 := &net.UDPAddr{IP: net.ParseIP("ff02::fb"), Port: 5353}
+	for {
+		ifi, ip4 := activePrimaryIfaceAndIP()
+		if ip4 == nil {
+			mdns6Running.Store(false)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		conn, err := net.ListenMulticastUDP("udp6", ifi, mcast6)
+		if err != nil && ifi != nil {
+			conn, err = net.ListenMulticastUDP("udp6", nil, mcast6)
+		}
+		if err != nil {
+			mdns6Running.Store(false)
+			time.Sleep(10 * time.Second)
+			continue
+		}
+		mdns6Running.Store(true)
+		done := make(chan struct{})
+		go func(firstIfi *net.Interface, firstIP net.IP) {
+			for {
+				select {
+				case <-done:
+					return
+				case <-time.After(5 * time.Second):
+					curIfi, curIP := activePrimaryIfaceAndIP()
+					if !curIP.Equal(firstIP) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) {
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+		}(ifi, ip4)
+		buf := make([]byte, 9000)
+		for {
+			n, src, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				break
+			}
+			mdnsRecv.Add(1)
+			replies := handleMDNSQueryDetailed(buf[:n], ip4)
+			if len(replies) == 0 {
+				continue
+			}
+			mdnsQueries.Add(1)
+			for _, reply := range replies {
+				mcastReply := append([]byte(nil), reply.pkt...)
+				if len(mcastReply) >= 2 {
+					mcastReply[0], mcastReply[1] = 0, 0
+				}
+				if _, err := conn.WriteToUDP(mcastReply, mcast6); err == nil {
+					mdnsSent.Add(1)
+				}
+				if src != nil && src.Port != 5353 {
+					if _, err := conn.WriteToUDP(legacyMDNS(buf[:n], reply.pkt), src); err == nil {
+						mdnsSent.Add(1)
+					}
+				} else if src != nil && reply.unicast {
+					if _, err := conn.WriteToUDP(reply.pkt, src); err == nil {
+						mdnsSent.Add(1)
+					}
+				}
+			}
+		}
+		close(done)
+		_ = conn.Close()
+		mdns6Running.Store(false)
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
 func startMDNS() {
+	mdns6StartOnce.Do(func() { go startMDNS6() })
 	mcast := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 	for {
 		ifi, ip4 := activePrimaryIfaceAndIP()
 		if ip4 == nil {
 			mdnsRunning.Store(false)
+			setMDNSDiag("", "", "no_ipv4")
 			select {
 			case <-mdnsKick:
 			case <-time.After(time.Second):
@@ -308,6 +467,7 @@ func startMDNS() {
 		}
 		if err != nil {
 			mdnsRunning.Store(false)
+			setMDNSDiag("", ip4.String(), err.Error())
 			select {
 			case <-mdnsKick:
 			case <-time.After(5 * time.Second):
@@ -315,34 +475,51 @@ func startMDNS() {
 			continue
 		}
 		configureMDNSSocket(conn, ip4)
+		ifName := ""
+		if ifi != nil {
+			ifName = ifi.Name
+		}
+		setMDNSDiag(ifName, ip4.String(), "")
 		mdnsRunning.Store(true)
 		done := make(chan struct{})
 		var ready atomic.Bool
-		var heard atomic.Int64
-		heard.Store(time.Now().Unix())
+		var heard mdnsHeard
+		heard.touch()
 		go announceMDNS(conn, mcast, ifi, ip4, &ready, &heard, done)
 		buf := make([]byte, 9000)
 		for {
 			n, src, err := conn.ReadFromUDP(buf)
 			if err != nil {
+				setMDNSErr(err.Error())
 				break
 			}
-			heard.Store(time.Now().Unix())
+			mdnsRecv.Add(1)
+			heard.touch()
 			mdnsName.heard(buf[:n])
-			curIP := activePrimaryIPv4()
-			if curIP == nil || !ready.Load() {
+			if !ready.Load() {
 				continue
 			}
-			for _, reply := range handleMDNSQueryDetailed(buf[:n], curIP) {
+			replies := handleMDNSQueryDetailed(buf[:n], ip4)
+			if len(replies) == 0 {
+				continue
+			}
+			mdnsQueries.Add(1)
+			for _, reply := range replies {
 				mcastReply := append([]byte(nil), reply.pkt...)
 				if len(mcastReply) >= 2 {
 					mcastReply[0], mcastReply[1] = 0, 0 // RFC 6762 §18.1
 				}
-				_, _ = conn.WriteToUDP(mcastReply, mcast)
+				if _, err := conn.WriteToUDP(mcastReply, mcast); err == nil {
+					mdnsSent.Add(1)
+				}
 				if src != nil && src.Port != 5353 {
-					_, _ = conn.WriteToUDP(legacyMDNS(buf[:n], reply.pkt), src)
+					if _, err := conn.WriteToUDP(legacyMDNS(buf[:n], reply.pkt), src); err == nil {
+						mdnsSent.Add(1)
+					}
 				} else if src != nil && reply.unicast {
-					_, _ = conn.WriteToUDP(reply.pkt, src)
+					if _, err := conn.WriteToUDP(reply.pkt, src); err == nil {
+						mdnsSent.Add(1)
+					}
 				}
 			}
 		}

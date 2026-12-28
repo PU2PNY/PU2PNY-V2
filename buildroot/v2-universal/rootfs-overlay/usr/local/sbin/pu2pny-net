@@ -29,6 +29,15 @@ stop_sta() {
 	rm -f "/var/run/wpa_supplicant/$IFACE" 2>/dev/null || true
 }
 
+reset_wifi_driver() {
+	stop_sta
+	/usr/local/sbin/pu2pny-ap stop 2>/dev/null || true
+	rmmod brcmfmac_wcc brcmfmac 2>/dev/null || true
+	sleep 1
+	modprobe brcmfmac 2>/dev/null || true
+	sleep 2
+}
+
 connect_sta() {
 	CONF="$1"
 	TIMEOUT="${2:-22}"
@@ -41,6 +50,14 @@ connect_sta() {
 		sleep 0.5 2>/dev/null || sleep 1
 		i=$((i + 1))
 	done
+	if [ ! -e "/sys/class/net/$IFACE" ]; then
+		reset_wifi_driver
+		i=0
+		while [ "$i" -lt 10 ] && [ ! -e "/sys/class/net/$IFACE" ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+	fi
 	[ -e "/sys/class/net/$IFACE" ] || { echo "FAIL:iface_missing"; exit 3; }
 
 	# Stop AP and any previous STA cleanly
@@ -53,12 +70,19 @@ connect_sta() {
 	ip link set "$IFACE" down 2>/dev/null || true
 	sleep 0.4 2>/dev/null || sleep 1
 	ip addr flush dev "$IFACE" 2>/dev/null || true
-	ip link set "$IFACE" up || { echo "FAIL:link_up"; exit 4; }
+	if ! ip link set "$IFACE" up; then
+		reset_wifi_driver
+		ip link set "$IFACE" up || { echo "FAIL:link_up"; exit 4; }
+	fi
 
-	wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1 || {
-		echo "FAIL:wpa_start"
-		exit 5
-	}
+	if ! wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1; then
+		reset_wifi_driver
+		ip link set "$IFACE" up 2>/dev/null || true
+		wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1 || {
+			echo "FAIL:wpa_start"
+			exit 5
+		}
+	fi
 
 	# Wait for TRUE WPA2/WPA3 4-way handshake completion (wpa_state=COMPLETED), NOT just L2 associate
 	ok=0
@@ -84,10 +108,13 @@ connect_sta() {
 
 	ip4=""
 	i=0
-	while [ "$i" -lt 15 ]; do
+	while [ "$i" -lt 25 ]; do
 		ip4=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
 		if [ -n "$ip4" ]; then
 			break
+		fi
+		if [ "$i" -eq 12 ] && [ -f "$DHCP_PID" ]; then
+			kill -USR1 "$(cat "$DHCP_PID")" 2>/dev/null || true
 		fi
 		sleep 1
 		i=$((i + 1))

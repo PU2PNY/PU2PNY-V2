@@ -1,18 +1,18 @@
 {
-  "revisao": "R24",
-  "titulo": "Endereço pu2pny-v2.local firme no Wi-Fi e Direct atualiza na hora",
+  "revisao": "R25",
+  "titulo": "DMR sem quedas, pu2pny-v2.local rápido e volta da energia",
   "mudancas": [
     {
       "tipo": "Corrigido",
-      "texto": "O endereço pu2pny-v2.local continua funcionando depois de conectar no Wi-Fi, sem mandar para o IP sem necessidade."
+      "texto": "O ajuste de BER não reinicia mais o rádio sozinho: ele só avisa e sugere o valor para você aplicar quando quiser."
     },
     {
       "tipo": "Corrigido",
-      "texto": "Ao ativar a chamada direta no menu Direct, a tela abre na hora, sem precisar recarregar a página."
+      "texto": "O endereço pu2pny-v2.local ficou muito mais leve na Pi Zero e agora também responde em redes IPv6 e Mesh."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Na troca do Wi-Fi inicial, o hotspot anuncia o nome na rede imediatamente e responde também por unicast."
+      "texto": "Depois de queda de energia, o hotspot espera o roteador ligar por até 3 minutos e religa o gateway se precisar."
     }
   ]
 }

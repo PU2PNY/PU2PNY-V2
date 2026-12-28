@@ -234,7 +234,7 @@ func uptimeSec() int {
 // ---- clock sync ------------------------------------------------------------
 
 func syncClock() {
-	for i := 0; i < 240; i++ {
+	for {
 		if time.Now().Year() >= 2025 {
 			return
 		}
@@ -242,7 +242,7 @@ func syncClock() {
 			_, _ = run(20*time.Second, "ntpd", "-nq",
 				"-p", "216.239.35.0", "-p", "216.239.35.4", "-p", "162.159.200.1")
 		}
-		time.Sleep(10 * time.Second)
+		time.Sleep(15 * time.Second)
 	}
 }
 
@@ -439,6 +439,8 @@ func buildReport() string {
 		t["cpu_percent"], t["temperature"], t["memory_used_mb"], t["memory_total_mb"])
 	c, _ := json.MarshalIndent(connectivityV3(), "", "  ")
 	fmt.Fprintf(&b, "[conectividade]\n%s\n\n", c)
+	md, _ := json.Marshal(mdnsDiagMap())
+	fmt.Fprintf(&b, "[mdns]\n%s\n\n", md)
 	hw, _ := json.MarshalIndent(hardware(), "", "  ")
 	fmt.Fprintf(&b, "[hardware]\n%s\n\n", hw)
 	for _, cmd := range [][]string{{"ip", "addr"}, {"ip", "route"}, {"iw", "dev"}, {"iw", "dev", apIface, "link"}} {

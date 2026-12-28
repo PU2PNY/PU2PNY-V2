@@ -188,34 +188,24 @@ func recordRFBERSample(call string, ber float64) {
 		return
 	}
 
-	// Trigger automatic offset adjustment after >=3 RF samples with average BER > threshold
-	// and at least 45s since last adjustment (never interrupt mid-QSO!)
-	lastAdj, _ := time.Parse(time.RFC3339, st.LastAdjustAt)
-	// (nor a Direct call, which has silences between one PTT and the next).
-	if !directHeld.Load() && sameCnt >= 3 && avgCur > st.Threshold && time.Since(lastAdj) >= 45*time.Second {
+	// Never interrupt or restart the radio automatically (Rule: system always stays active).
+	// Record the recommended offset so the operator can apply it manually in Protocolos -> Auto-BER.
+	if sameCnt >= 3 && avgCur > st.Threshold {
 		nextOff, ok := pickNextOffsetLocked(st, curOff)
+		st.Status = "tuning"
 		if ok && nextOff != curOff {
-			st.Status = "tuning"
-			st.LastAdjustAt = now.Format(time.RFC3339)
-			st.StepIndex++
-			st.Message = fmt.Sprintf("BER alto (%.1f%% em %d Hz). Auto-BER ajustou RX/TX Offset para %d Hz — transmita novamente para validar.", avgCur, curOff, nextOff)
-			saveAutoBERLocked(st)
-			autoBERMu.Unlock()
-
-			// Apply offset cleanly and restart MMDVM-Host
-			c := loadConfig()
-			c.RXOffset = nextOff
-			c.TXOffset = nextOff
-			if saveConfig(c) == nil {
-				go restartRadio()
-			}
-			return
+			st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz). Sugestão: testar %d Hz em Protocolos → Auto-BER (o rádio não é reiniciado sozinho).", avgCur, curOff, nextOff)
+		} else {
+			st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz). Ajuste o offset manualmente em Protocolos → Auto-BER (o rádio não é reiniciado sozinho).", avgCur, curOff)
 		}
+		saveAutoBERLocked(st)
+		autoBERMu.Unlock()
+		return
 	}
 
 	if avgCur > st.Threshold {
 		st.Status = "tuning"
-		st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz, %d/3 amostras). Aguardando próximas transmissões RF para auto-ajuste.", avgCur, curOff, sameCnt)
+		st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz, %d/3 amostras). Aguardando próximas transmissões RF para sugerir ajuste.", avgCur, curOff, sameCnt)
 	} else {
 		st.Status = "monitoring"
 		st.Message = fmt.Sprintf("Monitorando BER RF (média %.1f%% em %d Hz).", avgCur, curOff)
@@ -250,20 +240,25 @@ func autoBERSnapshot() map[string]any {
 	if bestBER >= 99.0 {
 		bestBER = 0
 	}
+	suggestedOffset := c.RXOffset
+	if nextOff, ok := pickNextOffsetLocked(st, c.RXOffset); ok {
+		suggestedOffset = nextOff
+	}
 	out := map[string]any{
-		"ok":             true,
-		"enabled":        st.Enabled,
-		"status":         st.Status,
-		"message":        st.Message,
-		"threshold":      st.Threshold,
-		"current_offset": c.RXOffset,
-		"tx_offset":      c.TXOffset,
-		"avg_ber":        avgRecent,
-		"best_offset":    st.BestOffsetHz,
-		"best_ber":       bestBER,
-		"last_adjust_at": st.LastAdjustAt,
-		"samples":        st.Samples,
-		"tested":         testedList,
+		"ok":               true,
+		"enabled":          st.Enabled,
+		"status":           st.Status,
+		"message":          st.Message,
+		"threshold":        st.Threshold,
+		"current_offset":   c.RXOffset,
+		"tx_offset":        c.TXOffset,
+		"suggested_offset": suggestedOffset,
+		"avg_ber":          avgRecent,
+		"best_offset":      st.BestOffsetHz,
+		"best_ber":         bestBER,
+		"last_adjust_at":   st.LastAdjustAt,
+		"samples":          st.Samples,
+		"tested":           testedList,
 	}
 	autoBERMu.Unlock()
 	return out
