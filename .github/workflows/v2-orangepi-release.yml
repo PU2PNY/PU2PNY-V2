@@ -32,56 +32,82 @@ env:
   BR_VERSION: '2024.11.3'
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        shell: bash
+        env:
+          SELECTED: ${{ github.event_name == 'workflow_dispatch' && inputs.boards || 'all' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          sel = os.environ.get("SELECTED", "all").strip() or "all"
+          boards = [
+              {
+                  "board": "orangepi-zero",
+                  "label": "Orange Pi Zero / Zero LTS (Allwinner H2+ ARMv7)",
+                  "defconfig": "orangepi_zero_defconfig",
+                  "arch": "armv7",
+                  "goarch": "arm",
+                  "goarm": "7",
+                  "elf_regex": "ELF 32-bit.*ARM",
+                  "qemu_bin": "qemu-arm-static",
+                  "qemu_flags": "-cpu cortex-a7",
+                  "br_patches": "board/orangepi/orangepi-zero/patches",
+                  "br_kfrag": "board/orangepi/orangepi-zero/linux-extras.fragment",
+                  "wifi_ko": "xradio_wlan.ko",
+                  "wifi_fw": "lib/firmware/xr819/fw_xr819.bin",
+                  "dtb_file": "boot/sun8i-h2-plus-orangepi-zero.dtb",
+              },
+              {
+                  "board": "orangepi-zero2w",
+                  "label": "Orange Pi Zero 2W (Allwinner H618 ARM64)",
+                  "defconfig": "orangepi_zero2w_defconfig",
+                  "arch": "arm64",
+                  "goarch": "arm64",
+                  "goarm": "",
+                  "elf_regex": "ELF 64-bit.*ARM aarch64",
+                  "qemu_bin": "qemu-aarch64-static",
+                  "qemu_flags": "",
+                  "br_patches": "board/orangepi/orangepi-zero2w/patches",
+                  "br_kfrag": "",
+                  "wifi_ko": "sprdwl_ng.ko",
+                  "wifi_fw": "lib/firmware/uwe5622/wcnmodem.bin",
+                  "dtb_file": "boot/allwinner/sun50i-h618-orangepi-zero2w.dtb",
+              },
+              {
+                  "board": "orangepi-zero3",
+                  "label": "Orange Pi Zero 3 (Allwinner H618 ARM64)",
+                  "defconfig": "orangepi_zero3_defconfig",
+                  "arch": "arm64",
+                  "goarch": "arm64",
+                  "goarm": "",
+                  "elf_regex": "ELF 64-bit.*ARM aarch64",
+                  "qemu_bin": "qemu-aarch64-static",
+                  "qemu_flags": "",
+                  "br_patches": "",
+                  "br_kfrag": "",
+                  "wifi_ko": "sprdwl_ng.ko",
+                  "wifi_fw": "lib/firmware/uwe5622/wcnmodem.bin",
+                  "dtb_file": "boot/allwinner/sun50i-h618-orangepi-zero3.dtb",
+              },
+          ]
+          chosen = boards if sel == "all" else [b for b in boards if b["board"] == sel]
+          assert chosen, f"unknown board: {sel}"
+          print("include=" + json.dumps(chosen, separators=(",", ":")))
+          PY
+
   build:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - board: orangepi-zero
-            label: 'Orange Pi Zero / Zero LTS (Allwinner H2+ ARMv7)'
-            defconfig: orangepi_zero_defconfig
-            arch: armv7
-            goarch: arm
-            goarm: '7'
-            elf_regex: 'ELF 32-bit.*ARM'
-            qemu_bin: qemu-arm-static
-            qemu_flags: '-cpu cortex-a7'
-            br_patches: 'board/orangepi/orangepi-zero/patches'
-            br_kfrag: 'board/orangepi/orangepi-zero/linux-extras.fragment'
-            wifi_ko: 'xradio_wlan.ko'
-            wifi_fw: 'lib/firmware/xr819/fw_xr819.bin'
-            dtb_file: 'boot/sun8i-h2-plus-orangepi-zero.dtb'
-          - board: orangepi-zero2w
-            label: 'Orange Pi Zero 2W (Allwinner H618 ARM64)'
-            defconfig: orangepi_zero2w_defconfig
-            arch: arm64
-            goarch: arm64
-            goarm: ''
-            elf_regex: 'ELF 64-bit.*ARM aarch64'
-            qemu_bin: qemu-aarch64-static
-            qemu_flags: ''
-            br_patches: 'board/orangepi/orangepi-zero2w/patches'
-            br_kfrag: ''
-            wifi_ko: 'sprdwl_ng.ko'
-            wifi_fw: 'lib/firmware/uwe5622/wcnmodem.bin'
-            dtb_file: 'boot/allwinner/sun50i-h618-orangepi-zero2w.dtb'
-          - board: orangepi-zero3
-            label: 'Orange Pi Zero 3 (Allwinner H618 ARM64)'
-            defconfig: orangepi_zero3_defconfig
-            arch: arm64
-            goarch: arm64
-            goarm: ''
-            elf_regex: 'ELF 64-bit.*ARM aarch64'
-            qemu_bin: qemu-aarch64-static
-            qemu_flags: ''
-            br_patches: ''
-            br_kfrag: ''
-            wifi_ko: 'sprdwl_ng.ko'
-            wifi_fw: 'lib/firmware/uwe5622/wcnmodem.bin'
-            dtb_file: 'boot/allwinner/sun50i-h618-orangepi-zero3.dtb'
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.boards == 'all' || inputs.boards == matrix.board }}
+        include: ${{ fromJson(needs.plan.outputs.include) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -299,7 +325,6 @@ jobs:
 
   publish:
     needs: build
-    if: always() && (needs.build.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
