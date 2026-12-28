@@ -9,6 +9,13 @@ interface Handlers {
 }
 
 const SILENCE_MS = 4500;
+// Ligar ou desligar o rádio ocupa a Raspberry por alguns segundos, principalmente a Pi Zero.
+// Nesse período, demora para responder não é queda do hotspot.
+const RADIO_MS = 40000;
+let radioUntil = 0;
+export const radioBusyNow = () => { radioUntil = Date.now() + RADIO_MS; };
+window.addEventListener('pny-radio-restart', radioBusyNow);
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function alive(ms: number) {
@@ -35,11 +42,18 @@ export function watchHotspot(h: Handlers) {
     h.listen(es);
   }
 
+  async function answers(silent: boolean) {
+    if (await alive(2000)) return true;
+    if (!silent) { await wait(250); if (await alive(2000)) return true; }
+    for (let i = 0; i < 4 && Date.now() < radioUntil; i++) if (await alive(3000)) return true; else await wait(500);
+    return false;
+  }
+
   async function check(silent = false) {
     if (busy || stopped) return;
     busy = true;
     // duas tentativas: um hotspot só ocupado não deve abrir o aviso (o silêncio já vale por uma)
-    if (!(await alive(2000)) && (silent || (await wait(250), !(await alive(2000))))) {
+    if (!(await answers(silent))) {
       h.onChange(true);
       while (!stopped && !(await alive(2000))) await wait(800);
       if (!stopped) { connect(); h.onChange(false); }

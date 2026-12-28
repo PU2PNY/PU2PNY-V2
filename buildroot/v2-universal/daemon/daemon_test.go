@@ -761,8 +761,8 @@ func TestR9YSFJsonVoicesRFPoweroffAndNextionL3(t *testing.T) {
 	if isAuthorizedRFPoweroff(c, "RF", "PY9ZZZ", "7249999", "POWEROFF", "POWEROFF", "99") {
 		t.Fatalf("Stranger RF transmission must NEVER authorize RF poweroff")
 	}
-	if w := hourWordsForTime(15); len(w) != 4 || w[1] != "three" || w[3] != "PM" {
-		t.Fatalf("unexpected hourWordsForTime(15): %v", w)
+	if w := hourWords("en_GB", 15); len(w) != 4 || w[1] != "three" || w[3] != "PM" {
+		t.Fatalf("unexpected hourWords(15): %v", w)
 	}
 }
 

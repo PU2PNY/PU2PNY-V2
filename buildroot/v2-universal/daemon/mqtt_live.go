@@ -27,6 +27,7 @@ type LiveEvent struct {
 	Mode        string  `json:"mode"`
 	Direction   string  `json:"direction"` // RF or Network
 	Callsign    string  `json:"callsign"`
+	CallModule  string  `json:"call_module,omitempty"` // D-Star: the letter after the callsign
 	Suffix      string  `json:"suffix,omitempty"`
 	Gateway     string  `json:"gateway,omitempty"`
 	Module      string  `json:"module,omitempty"`
@@ -300,6 +301,11 @@ func recordMQTTMessage(topic string, payload []byte) {
 		return
 	}
 
+	if strings.HasSuffix(topic, "/log") {
+		noteHostLog(string(payload))
+		return
+	}
+
 	var m map[string]any
 	if json.Unmarshal(payload, &m) != nil {
 		return
@@ -383,8 +389,19 @@ func recordMQTTMessage(topic string, payload []byte) {
 		call = ""
 	}
 	// Clean trailing info after space in src_info if present (e.g. "PU2PNY   " or "PU2PNY Dario")
+	callModule := ""
 	if call != "" {
-		call = strings.Fields(call)[0]
+		f := strings.Fields(call)
+		call = f[0]
+		if mode == "DSTAR" && len(f) == 2 && len(f[1]) == 1 {
+			callModule = f[1]
+		}
+	}
+	head := dstarHeader{}
+	if mode == "DSTAR" && (action == "start" || action == "late_entry") {
+		if head = dstarHeaderFor(call); head.module != "" {
+			callModule = head.module
+		}
 	}
 	// If callsign is empty but we have numeric DMR ID, resolve via local DMRIds.dat / RadioID cache
 	if call == "" && dmrID != "" {
@@ -422,8 +439,10 @@ func recordMQTTMessage(topic string, payload []byte) {
 			} else {
 				modVal = "DG-" + dgidStr
 			}
-		} else if cfgNow.Module != "" && (mode == "DSTAR" || mode == "M17" || strings.EqualFold(cfgNow.NetworkKind, "XLX")) {
-			modVal = strings.ToUpper(cfgNow.Module)
+		} else if mode == "DSTAR" && dir == "Network" && head.reflModule != "" {
+			modVal = head.reflModule
+		} else if mod := linkedModule(cfgNow); mod != "" && (mode == "DSTAR" || mode == "M17" || strings.EqualFold(cfgNow.NetworkKind, "XLX")) {
+			modVal = mod
 		} else if target != "" {
 			modVal = target
 		}
@@ -441,6 +460,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 
 	if call == "" && dmrID == "" && action == "" {
 		return
+	}
+	if mode == "DSTAR" && dir == "Network" && action == "start" && ownTimeCall(call, suffix) {
+		return // the hotspot itself telling the time
 	}
 	if dir == "RF" && (action == "start" || action == "late_entry") {
 		if n, err := strconv.Atoi(dgidStr); err == nil {
@@ -462,7 +484,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 		}
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, Suffix: suffix, Gateway: gateway, Module: modVal,
+			Callsign: call, CallModule: callModule, Suffix: suffix, Gateway: gateway, Module: modVal,
 			DMRID: dmrID, Target: target, Slot: slot,
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, State: "active",
 		}
@@ -475,7 +497,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 		!(liveActive != nil && slot != 0 && liveActive.Slot != 0 && slot != liveActive.Slot) {
 		ev := LiveEvent{
 			Timestamp: now, Mode: mode, Direction: dir,
-			Callsign: call, Suffix: suffix, Gateway: gateway, Module: modVal,
+			Callsign: call, CallModule: callModule, Suffix: suffix, Gateway: gateway, Module: modVal,
 			DMRID: dmrID, Target: target, Slot: slot,
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, Duration: dur, State: "ended",
 		}
@@ -488,6 +510,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 			}
 			if ev.Callsign == "" {
 				ev.Callsign = liveActive.Callsign
+			}
+			if ev.CallModule == "" {
+				ev.CallModule = liveActive.CallModule
 			}
 			if ev.Suffix == "" {
 				ev.Suffix = liveActive.Suffix
@@ -529,6 +554,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 		liveActive = nil
 		if ev.Callsign != "" || ev.DMRID != "" {
 			pushHistoryLocked(ev)
+		}
+		if ev.Direction == "Network" {
+			go noteNetworkLoss(ev.Mode, ev.Loss, ev.Duration)
 		}
 		if ev.Direction == "RF" && ev.BER > 0 && ev.Duration >= 0.8 {
 			isRFEnded = true

@@ -8,20 +8,24 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Hourly Time Announcement ("Hora Cheia") and RF Poweroff executor for PU2PNY-V2 Universal.
-// - At minute :00 of every hour (when clock is synced and radio is idle):
-//   * D-Star: streams authentic D-Star DSVT AMBE frames from bundled TIME_en_GB.ambe/indx
-//     ("It is <hour> O'Clock") to local MMDVM-Host Homebrew UDP port (127.0.0.1:20011).
-//   * All modes: MMDVM-Host [CW Id] Enable=1, Time=60 also provides hourly station CW ID.
-// - Owner-authorized RF Poweroff: stops radio cleanly, syncs storage, and powers off the Pi.
+// Hourly announcements and RF poweroff executor.
+//   - Voice ("São quinze horas"): D-Star only, the only mode with an official set of time
+//     recordings. It enters by the G2 port of dstargateway, like the DGWTimeServer of the
+//     same project, so it goes to the radio and never to the reflector.
+//   - Morse callsign: every mode, made by MMDVM-Host ([CW Id]).
+// The operator turns each one off in Expert (voice_settings.go).
 
 var (
 	rfPoweroffMu   sync.Mutex
 	rfPoweroffSent bool
 	hourlyLastHour = -1
+	hourSpeaking   atomic.Int64 // unix time until which our own announcement is on the air
+	g2VoiceAddr    = "127.0.0.1:40000"
+	timeAudioDir   = "/etc/pu2pny/audio/dstar"
 )
 
 func triggerRFPoweroff(call, cmd string) {
@@ -61,23 +65,60 @@ func loadAMBEIndex(path string) map[string]ambeWord {
 	return out
 }
 
-func hourWordsForTime(hour24 int) []string {
-	switch hour24 {
-	case 0:
-		return []string{"It_is", "midnight"}
-	case 12:
-		return []string{"It_is", "midday"}
+// timeAudioLang is the recording used to tell the time; not every language has one.
+func timeAudioLang(lang string) string {
+	switch lang {
+	case "pt_PT", "en_US", "fr_FR", "de_DE", "se_SE":
+		return lang
 	}
-	h12 := hour24 % 12
-	if h12 == 0 {
-		h12 = 12
+	return "en_GB"
+}
+
+var hourNames = map[string][]string{
+	"pt_PT": {"meia-noite", "uma", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "meio-dia", "treze", "catorze", "quinze", "dezasseis", "dezassete", "dezoito", "dezanove", "vinte", "vinte-e-uma", "vinte-e-duas", "vinte-e-tres"},
+	"en_GB": {"midnight", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "midday"},
+	"fr_FR": {"minuit", "une", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "midi"},
+	"de_DE": {"null", "ein", "zwei", "drei", "vier", "fuenf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwoelf", "dreizehn", "vierzehn", "fuenfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn", "zwanzig", "einundzwanzig", "zweiundzwanzig", "dreiundzwanzig"},
+	"se_SE": {"noll", "ett", "tva", "tre", "fyra", "fem", "sex", "sju", "atta", "nio", "tio", "elva", "tolv"},
+}
+
+func hourWords(lang string, h int) []string {
+	h12 := h
+	if h > 12 {
+		h12 = h - 12
 	}
-	names := []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
-	ampm := "AM"
-	if hour24 >= 12 {
-		ampm = "PM"
+	switch lang {
+	case "pt_PT":
+		n := hourNames[lang][h]
+		switch h {
+		case 0, 12:
+			return []string{"E", n}
+		case 1:
+			return []string{"E", n, "hora"}
+		}
+		return []string{"Sao", n, "horas"}
+	case "fr_FR":
+		w := []string{"il_est", hourNames[lang][h12]}
+		if h == 0 || h == 12 {
+			return w
+		}
+		if h12 == 1 {
+			return append(w, "heure")
+		}
+		return append(w, "heures")
+	case "de_DE":
+		return []string{"Es_ist", hourNames[lang][h], "Uhr"}
+	case "se_SE":
+		return []string{"Klockan_ar", hourNames[lang][h12]}
 	}
-	return []string{"It_is", names[h12], "O_Clock", ampm}
+	w := []string{"It_is", hourNames["en_GB"][h12]}
+	if h == 0 || h == 12 {
+		return w
+	}
+	if h > 12 {
+		return append(w, "O_Clock", "PM")
+	}
+	return append(w, "O_Clock", "AM")
 }
 
 func pad8(s string) []byte {
@@ -104,114 +145,134 @@ func dstarHeaderCRC(hdr []byte) uint16 {
 	return ^crc
 }
 
-// playDStarHourlyAMBE streams official TIME_en_GB.ambe voice frames over D-Star Homebrew UDP
-// directly into MMDVM-Host (127.0.0.1:20011) when the hotspot is idle at top-of-the-hour.
-func playDStarHourlyAMBE(c Config, hour24 int) error {
-	audioDir := "/etc/pu2pny/audio/dstar"
-	idx := loadAMBEIndex(filepath.Join(audioDir, "TIME_en_GB.indx"))
-	ambe, err := os.ReadFile(filepath.Join(audioDir, "TIME_en_GB.ambe"))
-	if err != nil || len(idx) == 0 {
-		return fmt.Errorf("dstar time audio missing")
+// timeFrames joins the recordings of the words, with a short silence at both ends.
+func timeFrames(lang string, hour24 int) ([][]byte, error) {
+	base := filepath.Join(timeAudioDir, "TIME_"+lang)
+	idx := loadAMBEIndex(base + ".indx")
+	ambe, err := os.ReadFile(base + ".ambe")
+	if err != nil {
+		return nil, err
 	}
-	words := hourWordsForTime(hour24)
+	ambe = []byte(strings.TrimPrefix(string(ambe), "AMBE"))
+	silence := []byte{0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8}
 	var frames [][]byte
-	for _, w := range words {
-		ent, ok := idx[w]
-		if !ok {
-			continue
-		}
-		for f := ent.start; f < ent.start+ent.length; f++ {
-			off := f * 9
-			if off+9 <= len(ambe) {
-				frames = append(frames, ambe[off:off+9])
-			}
+	pause := func(n int) {
+		for i := 0; i < n; i++ {
+			frames = append(frames, silence)
 		}
 	}
-	if len(frames) == 0 {
-		return fmt.Errorf("no AMBE frames for hour %d", hour24)
+	pause(10)
+	for _, w := range hourWords(lang, hour24) {
+		e, ok := idx[w]
+		if !ok || (e.start+e.length)*9 > len(ambe) {
+			return nil, fmt.Errorf("falta a palavra %q em %s", w, lang)
+		}
+		for f := e.start; f < e.start+e.length; f++ {
+			frames = append(frames, ambe[f*9:f*9+9])
+		}
 	}
+	pause(10)
+	return frames, nil
+}
 
-	conn, err := net.DialTimeout("udp", "127.0.0.1:20011", 2*time.Second)
+// g2Packet starts a DSVT packet as dstargateway expects it on its G2 port.
+func g2Packet(size int, kind byte, id uint16) []byte {
+	p := make([]byte, size)
+	copy(p, "DSVT")
+	p[4], p[6], p[7], p[8] = kind, 0x15, 0x09, 0x20
+	p[10], p[11] = 0x02, 0x01
+	p[12], p[13] = byte(id>>8), byte(id)
+	return p
+}
+
+func speakTimeDStar(c Config, lang string, hour24 int) error {
+	frames, err := timeFrames(lang, hour24)
+	if err != nil {
+		return err
+	}
+	conn, err := net.Dial("udp", g2VoiceAddr)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	mod := nonEmpty(c.DStarLocalMod, "B")
 	cs := nonEmpty(c.Callsign, "PU2PNY")
-	rpt1 := pad8(cs)
-	rpt1[7] = mod[0]
-	rpt2 := pad8(cs)
-	rpt2[7] = 'G'
-	myCall := pad8(cs)
-	streamID := uint16(time.Now().Unix() & 0xFFFF)
+	id := uint16(time.Now().UnixNano()/1000) | 1
+	hourSpeaking.Store(time.Now().Unix() + int64(len(frames)/50) + 3)
 
-	// 56-byte DSVT Header packet
-	hdr := make([]byte, 56)
-	copy(hdr[0:4], "DSVT")
-	hdr[4] = 0x10 // header
-	hdr[8] = 0x20 // voice
-	hdr[12] = byte(streamID >> 8)
-	hdr[13] = byte(streamID)
-	hdr[14] = 0x80 // header seq
+	hdr := g2Packet(56, 0x10, id)
+	hdr[14] = 0x80
+	rpt1, rpt2 := pad8(cs), pad8(cs)
+	rpt1[7], rpt2[7] = 'G', strings.ToUpper(nonEmpty(c.DStarLocalMod, "B"))[0]
 	copy(hdr[18:26], rpt2)
 	copy(hdr[26:34], rpt1)
 	copy(hdr[34:42], pad8("CQCQCQ"))
-	copy(hdr[42:50], myCall)
-	copy(hdr[50:54], []byte("TIME"))
+	copy(hdr[42:50], pad8(cs))
+	copy(hdr[50:54], "HORA")
 	crc := dstarHeaderCRC(hdr[15:54])
-	hdr[54] = byte(crc)
-	hdr[55] = byte(crc >> 8)
-	_, _ = conn.Write(hdr)
-	time.Sleep(20 * time.Millisecond)
+	hdr[54], hdr[55] = byte(crc), byte(crc>>8)
+	for i := 0; i < 3; i++ {
+		if _, err := conn.Write(hdr); err != nil {
+			return err
+		}
+	}
 
-	// 27-byte DSVT Voice frames (every 20 ms)
-	syncBytes := []byte{0x55, 0x2D, 0x16}
-	slowIdle := []byte{0x16, 0x29, 0xF5}
-	for i, fr := range frames {
-		pkt := make([]byte, 27)
-		copy(pkt[0:4], "DSVT")
-		pkt[4] = 0x20 // voice
-		pkt[8] = 0x20
-		pkt[12] = byte(streamID >> 8)
-		pkt[13] = byte(streamID)
-		seq := byte(i % 21)
-		if i == len(frames)-1 {
-			seq |= 0x40 // last frame EOT
-		}
-		pkt[14] = seq
-		copy(pkt[15:24], fr)
-		if i%21 == 0 {
-			copy(pkt[24:27], syncBytes)
+	begin := time.Now()
+	for i := 0; i <= len(frames); i++ {
+		p := g2Packet(27, 0x20, id)
+		p[14] = byte(i % 21)
+		if i == len(frames) { // end of transmission
+			p[14] |= 0x40
+			copy(p[15:], []byte{0x55, 0x55, 0x55, 0x55, 0xC8, 0x7A, 0, 0, 0, 0, 0, 0})
 		} else {
-			copy(pkt[24:27], slowIdle)
+			copy(p[15:24], frames[i])
+			if i%21 == 0 {
+				copy(p[24:], []byte{0x55, 0x2D, 0x16})
+			} else {
+				copy(p[24:], []byte{0x16, 0x29, 0xF5})
+			}
 		}
-		_, _ = conn.Write(pkt)
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(time.Until(begin.Add(time.Duration(i) * 20 * time.Millisecond)))
+		if _, err := conn.Write(p); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// ownTimeCall tells our own announcement from a real call, so it stays out of the history.
+func ownTimeCall(call, ext string) bool {
+	return ext == "HORA" && time.Now().Unix() <= hourSpeaking.Load() && strings.EqualFold(call, loadConfig().Callsign)
+}
+
+func sayTime() error {
+	c := loadConfig()
+	now, ok := localNow()
+	switch {
+	case !strings.EqualFold(c.Protocol, "DSTAR"):
+		return fmt.Errorf("a hora falada só existe no D-Star")
+	case !procAlive("MMDVM-Host") || !procAlive("dstargateway"):
+		return fmt.Errorf("o rádio está desligado")
+	case !ok:
+		return fmt.Errorf("escolha o fuso horário em Sistema")
+	case callActive():
+		return fmt.Errorf("tem alguém falando agora")
+	}
+	return speakTimeDStar(c, timeAudioLang(voiceLang()), now.Hour())
+}
+
 func startHourlyVoiceAnnouncer() {
 	for {
-		time.Sleep(15 * time.Second)
-		now := time.Now()
-		if now.Year() < 2025 {
+		time.Sleep(5 * time.Second)
+		now, ok := localNow()
+		if !ok || now.Year() < 2025 || now.Minute() != 0 || now.Hour() == hourlyLastHour {
 			continue
 		}
-		if now.Minute() != 0 || now.Hour() == hourlyLastHour {
+		if loadVoiceSettings().HourOff || !strings.EqualFold(loadConfig().Protocol, "DSTAR") {
 			continue
 		}
-		liveMu.Lock()
-		busy := liveActive != nil
-		liveMu.Unlock()
-		if busy || !procAlive("MMDVM-Host") {
-			continue
-		}
-		hourlyLastHour = now.Hour()
-		c := loadConfig()
-		if strings.EqualFold(c.Protocol, "DSTAR") {
-			_ = playDStarHourlyAMBE(c, now.Hour())
+		if sayTime() == nil { // busy: tries again during the first minute
+			hourlyLastHour = now.Hour()
 		}
 	}
 }

@@ -106,6 +106,7 @@ function OperationDialog({ lang }: { lang: Lang }) {
 export function App() {
   const [route, setRoute] = useState<RouteId>(() => resolveRoute(location.pathname));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [menuHidden, setMenuHidden] = useState(() => localStorage.getItem('pu2pny-menu') === 'hidden');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('pu2pny-theme') === 'light' ? 'light' : 'dark'));
   const [lang, setLang] = useState<Lang>(() => {
     const l = localStorage.getItem('pu2pny-language');
@@ -125,6 +126,13 @@ export function App() {
     history.pushState({}, '', url.pathname + url.search);
     setRoute(resolveRoute(url.pathname));
     setDrawerOpen(false);
+  }
+
+  // Tela estreita: o menu abre por cima. Tela larga: recolhe e devolve o espaço à página.
+  function toggleMenu() {
+    if (window.matchMedia('(max-width: 860px)').matches) { setDrawerOpen(!drawerOpen); return; }
+    localStorage.setItem('pu2pny-menu', menuHidden ? 'shown' : 'hidden');
+    setMenuHidden(!menuHidden);
   }
 
   useEffect(() => {
@@ -168,6 +176,11 @@ export function App() {
       .then((d) => { if (d.language === 'pt' || d.language === 'en' || d.language === 'es') setLang(d.language); })
       .catch(() => {});
     refreshDash();
+    // Primeira vez: usa o fuso deste aparelho. Depois vale o escolhido em Sistema.
+    api('/api/system').then((s) => {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (s.timezone_set === false && timezone) postJSON('/api/system', { action: 'timezone', timezone }).catch(() => {});
+    }).catch(() => {});
     api('/api/live').then((d) => setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] })).catch(() => {});
 
     // Silently check for updates so a banner appears whenever fixes are published
@@ -224,7 +237,7 @@ export function App() {
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
 
   return (
-    <div class="app-shell">
+    <div class={`app-shell ${menuHidden ? 'menu-hidden' : ''}`}>
       {drawerOpen && <div class="drawer-backdrop" onClick={() => setDrawerOpen(false)} />}
 
       <aside class={`sidebar ${drawerOpen ? 'open' : ''}`}>
@@ -268,11 +281,11 @@ export function App() {
       </aside>
 
       <header class="topbar">
-        <button type="button" class="btn sm menu-btn" onClick={() => setDrawerOpen(!drawerOpen)} aria-label="Menu">☰</button>
+        <button type="button" class="btn sm menu-btn" onClick={toggleMenu} aria-label="Abrir ou fechar o menu" title="Abrir ou fechar o menu">☰</button>
         <div class="telem-strip">
           <span class={`chip mono ${active ? (active.direction === 'RF' ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
-            <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : 'm'}`} />
-            {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${active.callsign}` : tr(lang, 'standby')}
+            <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : dash?.link?.reason === 'radio_off' ? 'y' : 'm'}`} />
+            {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${[active.callsign, active.call_module].filter(Boolean).join(' ')}` : tr(lang, dash?.link?.reason === 'radio_off' ? 'radioOff' : 'standby')}
           </span>
           <span class="chip mono">
             {cfg.callsign || '—'} · {cfg.protocol || '—'} {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : ''}

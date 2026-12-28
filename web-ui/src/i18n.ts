@@ -2,6 +2,9 @@ export type Lang = 'pt' | 'en' | 'es';
 
 export const DICT: Record<Lang, Record<string, string>> = {
   pt: {
+    radioOff: 'Placa MMDVM desligada',
+    radioOffText: 'Só o rádio está parado. O hotspot continua ligado.',
+    radioOn: 'Ligar o rádio',
     waiting: 'Aguardando transmissão',
     ready: 'Pronto',
     fromRadio: 'Seu rádio está transmitindo',
@@ -32,6 +35,9 @@ export const DICT: Record<Lang, Record<string, string>> = {
     updateBadge: 'Nova',
   },
   en: {
+    radioOff: 'MMDVM board is off',
+    radioOffText: 'Only the radio is stopped. The hotspot is still on.',
+    radioOn: 'Turn the radio on',
     waiting: 'Waiting for a transmission',
     ready: 'Ready',
     fromRadio: 'Your radio is transmitting',
@@ -62,6 +68,9 @@ export const DICT: Record<Lang, Record<string, string>> = {
     updateBadge: 'New',
   },
   es: {
+    radioOff: 'Placa MMDVM apagada',
+    radioOffText: 'Solo la radio está parada. El hotspot sigue encendido.',
+    radioOn: 'Encender la radio',
     waiting: 'Esperando transmisión',
     ready: 'Listo',
     fromRadio: 'Tu radio está transmitiendo',

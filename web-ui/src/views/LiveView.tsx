@@ -4,6 +4,7 @@ import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
 import { useQrzPhoto } from '../qrzPhoto';
 import { accessName } from '../components/AccessPanel';
+import { radioBusyNow } from '../watch';
 import { LinkBar } from '../components/LinkBar';
 import { ActivityByOperator } from '../components/ActivityByOperator';
 
@@ -19,6 +20,30 @@ function fmtDur(sec?: number): string {
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
   const ss = String(s % 60).padStart(2, '0');
   return `${mm}:${ss}`;
+}
+
+// Onde a conversa está: no D-Star o módulo do refletor, no DMR o TG, no C4FM o DG-ID.
+function destination(ev: any, link: any): [string, string] {
+  const mode = String(ev?.mode || '').toUpperCase().replace('-', '');
+  const tg = String(ev?.target || '').replace(/^TG\s*/i, '');
+  if (mode === 'DSTAR' || mode === 'M17') return ['Módulo do refletor', ev?.module || '—'];
+  if (mode === 'YSF') return ['DG-ID', String(ev?.module || '').replace(/^DG-/, '') || '—'];
+  if (mode === 'DMR') {
+    const mod = /^XLX/i.test(link?.server || '') && link?.dest_kind === 'module' && link.dest ? ` · módulo ${link.dest}` : '';
+    return ['TG', tg ? `${tg}${mod}` : '—'];
+  }
+  if (mode === 'P25' || mode === 'NXDN') return ['TG', tg || '—'];
+  return ['Destino', ev?.target || ev?.module || '—'];
+}
+
+function PowerBars({ level, on }: { level: number; on: boolean }) {
+  return (
+    <span class="smeter" aria-hidden="true">
+      {Array.from({ length: 10 }, (_, i) => (
+        <i key={i} class={on && i < Math.round(level / 10) ? 'on tx' : ''} style={{ blockSize: `${4 + i}px` }} />
+      ))}
+    </span>
+  );
 }
 
 function SMeter({ rssi }: { rssi?: number }) {
@@ -224,7 +249,19 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
 
   const heroClass = `panel live-hero ${active ? (isRF ? 'state-rf' : 'state-net') : 'state-wait'} ${totClass}`;
   const gwDisplay = active?.gateway || '—';
-  const modDisplay = active?.module || active?.target || '—';
+  const [destLabel, destValue] = destination(active, dash?.link);
+  const radioOff = dash?.link?.reason === 'radio_off';
+  async function turnRadioOn() {
+    radioBusyNow();
+    const op = startOp(tr(lang, 'radioOn'), 'Ligando a placa MMDVM...');
+    try {
+      const r = await postJSON('/api/system', { action: 'operational-on' }, 35000);
+      op.done(r.message || 'Rádio ligado.');
+      onRefreshDash();
+    } catch (e: any) { op.error(e.message); }
+  }
+  const rfLevel = Number(cfg.rf_level) || 100;
+  const hotspotTX = Boolean(active && !isRF);
 
   return (
     <>
@@ -267,7 +304,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class={`chip mono ${active ? (isRF ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
                 <span class={`led ${active ? (isRF ? 'g' : 'r') : 'm'}`} />
-                {active ? (isRF ? tr(lang, 'fromRadio') : tr(lang, 'fromNet')) : tr(lang, 'ready')}
+                {active ? (isRF ? tr(lang, 'fromRadio') : tr(lang, 'fromNet')) : tr(lang, radioOff ? 'radioOff' : 'ready')}
               </span>
               <span class="proto-pill">{active?.mode || LABELS[activeProto] || '—'}</span>
               {active?.slot ? <span class="chip mono">Slot {active.slot}</span> : null}
@@ -277,7 +314,20 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </span>
           </div>
 
-          {!active ? (
+          {!active && radioOff ? (
+            <div class="wait-box off" role="status">
+              <span class="wait-tile" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                  <path d="M24 8v16M14.500 14a14 14 0 1 0 19 0" />
+                </svg>
+              </span>
+              <div>
+                <div class="wait-title">{tr(lang, 'radioOff')}</div>
+                <div class="wait-sub">{tr(lang, 'radioOffText')}</div>
+                <button type="button" class="btn good" style="margin-top:10px" onClick={turnRadioOn}>{tr(lang, 'radioOn')}</button>
+              </div>
+            </div>
+          ) : !active ? (
             <div class="wait-box" role="status">
               <span class="wait-tile" aria-hidden="true">
                 <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
@@ -320,7 +370,10 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <span class="signal-ring" />
             </div>
             <div style="min-inline-size:0">
-              <div class="op-call">{shownCall}</div>
+              <div class="op-call">
+                {shownCall}
+                {active.call_module && <span class="op-letter" title="Letra (sufixo) usada no rádio D-Star">{active.call_module}</span>}
+              </div>
               {shownName && <div class="op-name">{shownName}</div>}
               {(shownCityState || shownCountry) && (
                 <div class="op-qth">
@@ -353,14 +406,14 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           )}
 
           {/* Dense 3-box console strip (XLX-Modern-Dashboard style) + RF stats */}
-          {active && <div class="grid-4" style="margin-top:12px">
+          {active && <div class="grid-4 hero-stats" style="margin-top:12px">
             <div class="stat-box">
               <small>Origem</small>
               <strong style="font-size:13.5px">{gwDisplay}</strong>
             </div>
             <div class="stat-box">
-              <small>Destino</small>
-              <strong style="font-size:13.5px">{modDisplay}</strong>
+              <small>{destLabel}</small>
+              <strong style="font-size:13.5px">{destValue}</strong>
             </div>
             <div class="stat-box">
               <small>Qualidade (BER)</small>
@@ -370,9 +423,13 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </div>
             <div class="stat-box">
               <small>{tr(lang, 'signal')}</small>
-              <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
-                <strong style="font-size:13.5px;margin:0;white-space:nowrap">{active?.rssi ? `${active.rssi} dBm` : '—'}</strong>
-                <SMeter rssi={active?.rssi} />
+              <div class="sig-row" title="RX: força com que o hotspot recebe o seu rádio">
+                <b class="mono">RX</b><SMeter rssi={isRF ? active?.rssi : undefined} />
+                <span class="mono">{isRF && active?.rssi ? `${active.rssi} dBm` : '—'}</span>
+              </div>
+              <div class="sig-row" title="TX: potência ajustada no hotspot. A placa não mede o sinal que chega ao seu rádio.">
+                <b class="mono">TX</b><PowerBars level={rfLevel} on={hotspotTX} />
+                <span class="mono">{hotspotTX ? `${rfLevel}%` : '—'}</span>
               </div>
             </div>
           </div>}
@@ -385,7 +442,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <h2>Hotspot</h2>
               <span class={`chip ${dash?.radio_active ? 'live-rx' : 'live-stby'}`}>
                 <span class={`led ${dash?.radio_active ? 'g' : 'y'}`} />
-                {dash?.radio_active ? 'Rádio ligado' : 'Rádio desligado'}
+                {dash?.radio_active ? 'Rádio ligado' : 'MMDVM desligada'}
               </span>
             </div>
             <div class="kv-list">

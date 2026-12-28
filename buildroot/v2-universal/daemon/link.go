@@ -170,6 +170,13 @@ func gatewayLinkState() (bool, string) {
 	return l.State == linkConnected, name
 }
 
+// linkedModule is the module really in use, which the operator can change by radio. The
+// configured one is only used while the gateway has not reported any.
+func linkedModule(c Config) string {
+	l, _ := gatewayLinkFor(c)
+	return strings.ToUpper(nonEmpty(l.Module, c.Module))
+}
+
 func noteRFDestination(mode, dest string) {
 	mode = strings.ToUpper(strings.ReplaceAll(mode, "-", ""))
 	if dest = strings.TrimSpace(dest); mode == "" || dest == "" {

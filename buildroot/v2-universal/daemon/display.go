@@ -606,7 +606,45 @@ func applyDisplay(cfg DisplayConfig) {
 	publishDisplayInfoMQTT()
 	if cfg.Type == "nextion" && cfg.Connection == "modem" {
 		sendNextionModemFlush(loadConfig(), cfg)
+		confirmNextion(cfg)
 	}
+}
+
+// confirmNextion writes the layout and the screen model on the screen for a few seconds.
+// Only layout 3 has an opening page of its own (the one from NextionDriver); the others go
+// straight to the idle page, and nothing told the operator that the choice was applied.
+func confirmNextion(cfg DisplayConfig) {
+	name := map[int]string{0: "G4KLX", 2: "ON7LDS L2", 3: "ON7LDS L3"}[cfg.Layout]
+	time.Sleep(3 * time.Second) // the display program finishes drawing the idle page
+	if name == "" || callActive() {
+		return
+	}
+	nx := probeModemNextion()
+	if !nx.Found {
+		netLog("tela: layout %s aplicado, mas a Nextion não respondeu na placa MMDVM", name)
+		return
+	}
+	netLog("tela: layout %s aplicado, Nextion %s respondeu", name, nonEmpty(nx.Model, "sem modelo"))
+	if callActive() {
+		return
+	}
+	nxSend(nextionFrame(fmt.Sprintf(`t0.txt="%s"`, name)))
+	nxSend(nextionFrame(fmt.Sprintf(`t1.txt="%s"`, nonEmpty(nx.Model, "Nextion"))))
+	time.Sleep(nxConfirmShow)
+	if callActive() { // the call page is up, and the idle page is redrawn after it
+		return
+	}
+	c := loadConfig()
+	nxSend(nextionFrame(fmt.Sprintf(`t0.txt="%s/%s"`, nonEmpty(c.Callsign, "PU2PNY"), nonEmpty(c.DMRID, "0"))))
+	nxSend(nextionFrame(`t1.txt="MMDVM IDLE"`))
+}
+
+var nxConfirmShow = 5 * time.Second
+
+func callActive() bool {
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	return liveActive != nil
 }
 
 func nextionFrame(cmd string) []byte {
