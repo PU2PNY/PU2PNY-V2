@@ -305,19 +305,20 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 
 func systemHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		tz := strings.TrimSpace(readFile("/etc/timezone"))
+		tz := strings.TrimSpace(readFile(timezoneFile))
 		if tz == "" {
 			tz = "UTC"
 		}
 		writeJSON(w, 200, map[string]any{
-			"version":     currentVersion(),
-			"hostname":    hostname(),
-			"utc":         time.Now().UTC().Format(time.RFC3339),
-			"local":       time.Now().Format(time.RFC3339),
-			"timezone":    tz,
-			"operational": procAlive("MMDVM-Host"),
-			"uptime_sec":  uptimeSec(),
-			"arch":        strings.TrimSpace(runOut("uname -m")),
+			"version":      currentVersion(),
+			"hostname":     hostname(),
+			"utc":          time.Now().UTC().Format(time.RFC3339),
+			"local":        time.Now().Format(time.RFC3339),
+			"timezone":     tz,
+			"timezone_set": timezoneSet(),
+			"operational":  procAlive("MMDVM-Host"),
+			"uptime_sec":   uptimeSec(),
+			"arch":         strings.TrimSpace(runOut("uname -m")),
 		})
 		return
 	}
@@ -347,10 +348,10 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		resetGatewayLinks()
 		out, err := run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "stop")
 		if err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao desligar operacional", "detail": strings.TrimSpace(out)})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível desligar o rádio", "detail": strings.TrimSpace(out)})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "operational": false, "message": "Rádio desligado. O painel continua acessível."})
+		writeJSON(w, 200, map[string]any{"ok": true, "operational": false, "message": "Placa MMDVM desligada. O hotspot continua ligado."})
 	case "operational-on":
 		c := loadConfig()
 		if err := writeAllRadioConfigs(c); err != nil {
@@ -362,7 +363,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		resetGatewayLinks()
 		out, err := run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
 		if err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao iniciar operacional", "detail": strings.TrimSpace(out)})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível ligar o rádio", "detail": strings.TrimSpace(out)})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "operational": procAlive("MMDVM-Host"), "message": "Rádio ligado."})
@@ -380,12 +381,11 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	case "timezone":
 		tz := strings.TrimSpace(in.Timezone)
-		if tz == "" || strings.Contains(tz, "..") {
+		if !saveTimezone(tz) {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "fuso horário inválido"})
 			return
 		}
-		_ = os.WriteFile("/etc/timezone", []byte(tz+"\n"), 0o644)
-		writeJSON(w, 200, map[string]any{"ok": true, "timezone": tz})
+		writeJSON(w, 200, map[string]any{"ok": true, "timezone": tz, "message": "Fuso horário salvo."})
 	case "ssh-on":
 		_ = writeSetupState("ssh-enabled", []byte("1\n"))
 		_, _ = run(5*time.Second, "dropbear", "-R", "-p", "22")
@@ -420,7 +420,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -490,6 +490,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
+	mux.HandleFunc("/api/voice", voiceHandler)
 	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
 	mux.HandleFunc("/wizard", wizardHandler)
 	mux.HandleFunc("/api/system", systemHandler)

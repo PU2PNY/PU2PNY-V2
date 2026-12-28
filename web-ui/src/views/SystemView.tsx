@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, fmtDateTime, postJSON, startOp } from '../api';
 import { reboot, shortVer } from '../update';
+import { radioBusyNow } from '../watch';
 
 const TIMEZONES = [
   'America/Sao_Paulo', 'America/Manaus', 'America/Fortaleza', 'America/Belem',
@@ -27,6 +28,7 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
 
   async function runAction(action: string, title: string, msg: string, extra?: any, confirmText?: string) {
     if (confirmText && !confirm(confirmText)) return;
+    if (action.startsWith('operational')) radioBusyNow();
     const op = startOp(title, msg);
     try {
       const r = await postJSON('/api/system', { action, ...extra }, 35000);
@@ -45,13 +47,14 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
       <div class="grid-3">
         <section class="panel">
           <div class="panel-head">
-            <h2>Rádio</h2>
-            <span class={`chip ${sys.operational ? 'live-rx' : 'live-stby'}`}>{sys.operational ? 'Ligado' : 'Parado'}</span>
+            <h2>Rádio (placa MMDVM)</h2>
+            <span class={`chip ${sys.operational ? 'live-rx' : 'live-stby'}`}>{sys.operational ? 'Ligada' : 'Desligada'}</span>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn good" disabled={!!sys.operational} onClick={() => runAction('operational-on', 'Ligando rádio', 'Ligando o rádio...')}>Ligar</button>
-            <button type="button" class="btn danger" disabled={!sys.operational} onClick={() => runAction('operational-off', 'Parando rádio', 'Desligando o rádio...', null, 'Desligar o rádio? O painel continua funcionando.')}>Desligar</button>
+            <button type="button" class="btn good" disabled={!!sys.operational} onClick={() => runAction('operational-on', 'Ligando rádio', 'Ligando a placa MMDVM...')}>Ligar o rádio</button>
+            <button type="button" class="btn danger" disabled={!sys.operational} onClick={() => runAction('operational-off', 'Desligando só o rádio', 'Desligando a placa MMDVM. O hotspot continua ligado.', null, 'Desligar só o rádio (placa MMDVM)? O hotspot e o painel continuam ligados.')}>Desligar só o rádio</button>
           </div>
+          <p class="dim" style="margin:8px 0 0;font-size:12px">Aqui você para só a transmissão e a recepção. O hotspot continua ligado e na internet.</p>
         </section>
 
         <section class="panel">
@@ -83,8 +86,8 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
             </div>
           </div>
           <div class="btn-row" style="margin-top:10px">
-            <button type="button" class="btn" onClick={() => { if (confirm('Reiniciar o hotspot agora?')) reboot(); }}>Reiniciar</button>
-            <button type="button" class="btn danger" onClick={() => runAction('poweroff', 'Desligando', 'Encerrando sistema com segurança. Aguarde o LED apagar.', null, 'Desligar completamente o hotspot? Será necessário religar a energia manualmente.')}>Desligar</button>
+            <button type="button" class="btn" onClick={() => { if (confirm('Reiniciar o hotspot agora?')) reboot(); }}>Reiniciar o hotspot</button>
+            <button type="button" class="btn danger" onClick={() => runAction('poweroff', 'Desligando', 'Encerrando sistema com segurança. Aguarde o LED apagar.', null, 'Desligar completamente o hotspot? Será necessário religar a energia manualmente.')}>Desligar o hotspot</button>
           </div>
         </section>
       </div>
@@ -107,7 +110,7 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
           <div class="panel-head"><h2>Avisos de voz e listas</h2></div>
           <div class="kv-list">
             <div class="kv"><span>Avisos de conexão</span><b class="mono">DMR, D-Star, P25, NXDN e M17</b></div>
-            <div class="kv"><span>Hora certa</span><b class="mono">A cada hora</b></div>
+            <div class="kv"><span>Hora falada e idioma da voz</span><b>Ajuste em Expert</b></div>
             <div class="kv"><span>Listas de servidores</span><b class="mono">Atualização automática</b></div>
             <div class="kv"><span>Última atualização</span><b class="mono">{dash?.hosts_last_sync ? fmtDateTime(dash.hosts_last_sync) : 'Ainda não atualizada'}</b></div>
           </div>

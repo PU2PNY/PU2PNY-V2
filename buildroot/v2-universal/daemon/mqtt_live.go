@@ -461,6 +461,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 	if call == "" && dmrID == "" && action == "" {
 		return
 	}
+	if mode == "DSTAR" && dir == "Network" && action == "start" && ownTimeCall(call, suffix) {
+		return // the hotspot itself telling the time
+	}
 	if dir == "RF" && (action == "start" || action == "late_entry") {
 		if n, err := strconv.Atoi(dgidStr); err == nil {
 			noteRFDestination(mode, dgidLabel(n))

@@ -1,5 +1,5 @@
 {
-  "titulo": "Sinal do rádio, menu, servidor em destaque e letra do D-Star",
+  "titulo": "Sinal, menu, servidor em destaque e avisos de hora no rádio",
   "mudancas": [
     {
       "tipo": "Corrigido",
@@ -8,6 +8,18 @@
     {
       "tipo": "Corrigido",
       "texto": "O botão de menu abre e fecha o menu também no computador."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "Ao desligar só a placa MMDVM, os avisos dizem isso, e não que o hotspot desligou."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "O hotspot agora fala a hora de hora em hora no D-Star. Antes o aviso não chegava ao rádio."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Em Expert, Avisos no rádio: ligue ou desligue a hora e o Morse, e escolha entre 11 idiomas de voz."
     },
     {
       "tipo": "Corrigido",

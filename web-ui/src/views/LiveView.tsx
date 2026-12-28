@@ -4,6 +4,7 @@ import { countryName, Flag } from '../components/Flag';
 import { Lang, tr } from '../i18n';
 import { useQrzPhoto } from '../qrzPhoto';
 import { accessName } from '../components/AccessPanel';
+import { radioBusyNow } from '../watch';
 import { LinkBar } from '../components/LinkBar';
 import { ActivityByOperator } from '../components/ActivityByOperator';
 
@@ -249,6 +250,16 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const heroClass = `panel live-hero ${active ? (isRF ? 'state-rf' : 'state-net') : 'state-wait'} ${totClass}`;
   const gwDisplay = active?.gateway || '—';
   const [destLabel, destValue] = destination(active, dash?.link);
+  const radioOff = dash?.link?.reason === 'radio_off';
+  async function turnRadioOn() {
+    radioBusyNow();
+    const op = startOp(tr(lang, 'radioOn'), 'Ligando a placa MMDVM...');
+    try {
+      const r = await postJSON('/api/system', { action: 'operational-on' }, 35000);
+      op.done(r.message || 'Rádio ligado.');
+      onRefreshDash();
+    } catch (e: any) { op.error(e.message); }
+  }
   const rfLevel = Number(cfg.rf_level) || 100;
   const hotspotTX = Boolean(active && !isRF);
 
@@ -293,7 +304,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class={`chip mono ${active ? (isRF ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
                 <span class={`led ${active ? (isRF ? 'g' : 'r') : 'm'}`} />
-                {active ? (isRF ? tr(lang, 'fromRadio') : tr(lang, 'fromNet')) : tr(lang, 'ready')}
+                {active ? (isRF ? tr(lang, 'fromRadio') : tr(lang, 'fromNet')) : tr(lang, radioOff ? 'radioOff' : 'ready')}
               </span>
               <span class="proto-pill">{active?.mode || LABELS[activeProto] || '—'}</span>
               {active?.slot ? <span class="chip mono">Slot {active.slot}</span> : null}
@@ -303,7 +314,20 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </span>
           </div>
 
-          {!active ? (
+          {!active && radioOff ? (
+            <div class="wait-box off" role="status">
+              <span class="wait-tile" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                  <path d="M24 8v16M14.500 14a14 14 0 1 0 19 0" />
+                </svg>
+              </span>
+              <div>
+                <div class="wait-title">{tr(lang, 'radioOff')}</div>
+                <div class="wait-sub">{tr(lang, 'radioOffText')}</div>
+                <button type="button" class="btn good" style="margin-top:10px" onClick={turnRadioOn}>{tr(lang, 'radioOn')}</button>
+              </div>
+            </div>
+          ) : !active ? (
             <div class="wait-box" role="status">
               <span class="wait-tile" aria-hidden="true">
                 <svg viewBox="0 0 48 48" width="52" height="52" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
@@ -418,7 +442,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <h2>Hotspot</h2>
               <span class={`chip ${dash?.radio_active ? 'live-rx' : 'live-stby'}`}>
                 <span class={`led ${dash?.radio_active ? 'g' : 'y'}`} />
-                {dash?.radio_active ? 'Rádio ligado' : 'Rádio desligado'}
+                {dash?.radio_active ? 'Rádio ligado' : 'MMDVM desligada'}
               </span>
             </div>
             <div class="kv-list">

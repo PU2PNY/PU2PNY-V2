@@ -7,7 +7,7 @@ const STATE: Record<string, [string, string]> = {
 };
 export const LINK_REASON: Record<string, string> = {
   no_internet: 'sem internet',
-  radio_off: 'rádio desligado',
+  radio_off: 'placa MMDVM desligada',
   gateway_off: 'reiniciando a conexão',
   restarting: 'reiniciando o rádio',
   not_configured: 'nenhum modo configurado',
@@ -21,8 +21,9 @@ const KIND: Record<string, string> = { module: 'Módulo', tg: 'TG', dgid: 'DG-ID
 
 export function LinkBar({ link }: { link: any }) {
   if (!link) return null;
-  const [label, cls] = STATE[link.state] || STATE.disconnected;
-  const why = link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
+  const off = link.reason === 'radio_off';
+  const [label, cls] = off ? ['Placa MMDVM desligada', 'warn'] : STATE[link.state] || STATE.disconnected;
+  const why = off ? 'o hotspot continua ligado' : link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
   // YSF em refletor XLX: DG-ID 10 a 35 escolhe o módulo A a Z
   const n = Number(link.dest);
   const xlxMod = link.dest_kind === 'dgid' && /XLX/i.test(link.server || '') && n >= 10 && n <= 35
@@ -43,7 +44,7 @@ export function LinkBar({ link }: { link: any }) {
             <strong>{link.dest ? `${link.dest}${xlxMod}` : '—'}</strong>
           </div>
           <div class={`link-state ${link.dest ? cls : ''}`}>
-            {link.dest ? label : <small>aparece quando você transmitir</small>}
+            {off ? '—' : link.dest ? label : <small>aparece quando você transmitir</small>}
           </div>
         </div>
       )}

@@ -176,6 +176,11 @@ export function App() {
       .then((d) => { if (d.language === 'pt' || d.language === 'en' || d.language === 'es') setLang(d.language); })
       .catch(() => {});
     refreshDash();
+    // Primeira vez: usa o fuso deste aparelho. Depois vale o escolhido em Sistema.
+    api('/api/system').then((s) => {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (s.timezone_set === false && timezone) postJSON('/api/system', { action: 'timezone', timezone }).catch(() => {});
+    }).catch(() => {});
     api('/api/live').then((d) => setLive({ active: d.active || null, history: Array.isArray(d.history) ? d.history : [] })).catch(() => {});
 
     // Silently check for updates so a banner appears whenever fixes are published
@@ -279,8 +284,8 @@ export function App() {
         <button type="button" class="btn sm menu-btn" onClick={toggleMenu} aria-label="Abrir ou fechar o menu" title="Abrir ou fechar o menu">☰</button>
         <div class="telem-strip">
           <span class={`chip mono ${active ? (active.direction === 'RF' ? 'live-rx' : 'live-tx') : 'live-stby'}`}>
-            <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : 'm'}`} />
-            {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${[active.callsign, active.call_module].filter(Boolean).join(' ')}` : tr(lang, 'standby')}
+            <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : dash?.link?.reason === 'radio_off' ? 'y' : 'm'}`} />
+            {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${[active.callsign, active.call_module].filter(Boolean).join(' ')}` : tr(lang, dash?.link?.reason === 'radio_off' ? 'radioOff' : 'standby')}
           </span>
           <span class="chip mono">
             {cfg.callsign || '—'} · {cfg.protocol || '—'} {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : ''}

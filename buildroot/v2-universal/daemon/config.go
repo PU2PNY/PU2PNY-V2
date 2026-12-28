@@ -442,7 +442,7 @@ Keepalive=60
 Name=host
 
 [CW Id]
-Enable=1
+Enable=%d
 Time=60
 Callsign=%s
 
@@ -618,7 +618,7 @@ Address=127.0.0.1
 Port=7642
 `,
 		cs, id, duplex,
-		cs,
+		boolInt(!loadVoiceSettings().MorseOff), cs,
 		port, modemBaud, rxHz, txHz,
 		c.TXInvert, c.RXInvert, c.PTTInvert,
 		c.RXOffset, c.TXOffset,
@@ -1037,35 +1037,6 @@ Enable=0
 		xlxEnabled, baseID, xlxFile, xlxPW, xlxSlot, xlxStartup, xlxMod,
 		netSections.String())
 	return writeFileAtomicSync(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
-}
-
-func voiceLangCode(mode string) string {
-	lang := strings.ToLower(strings.TrimSpace(readFile(setupStatePath("language"))))
-	switch mode {
-	case "dmr":
-		switch lang {
-		case "en":
-			return "en_GB"
-		case "es":
-			return "es_ES"
-		default:
-			return "pt_PT"
-		}
-	case "dstar":
-		switch lang {
-		case "es":
-			return "espanol"
-		case "en":
-			return "english_uk"
-		default:
-			return "portugues"
-		}
-	default:
-		if lang == "es" {
-			return "es_ES"
-		}
-		return "en_GB"
-	}
 }
 
 func writeYSFGatewayINI(c Config) error {

@@ -61,8 +61,8 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     title = 'Achei seu hotspot em outro endereço';
     text = `Ele está funcionando, só não responde mais no endereço desta página. Abra por ${movedUrl()}`;
   } else if (unreachable) {
-    title = 'Hotspot desconectado';
-    text = 'Aguardando ele voltar. Pode estar reiniciando ou sem Wi-Fi. Este aviso some sozinho.';
+    title = 'Sem contato com o hotspot';
+    text = 'Esta tela não está conseguindo falar com ele. Pode estar reiniciando ou sem Wi-Fi. Este aviso some sozinho.';
   } else if (offline) {
     title = 'Conectando à internet';
     text = conn.wifi_ssid ? `Rede ${conn.wifi_ssid} encontrada. Aguardando a internet responder.` : 'Procurando a rede do hotspot.';

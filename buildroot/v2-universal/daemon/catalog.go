@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -739,22 +740,30 @@ func writeYSFHostsJSONLocked(extra *Config) error {
 // syncDStarAudioIntoHosts ensures DStarGateway's [Paths] data= directory has all upstream
 // voice/time AMBE+INDX files alongside hostfiles so connection & hourly announcements work.
 func syncDStarAudioIntoHosts() {
-	srcDir := "/etc/pu2pny/audio/dstar"
+	srcDir := timeAudioDir
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		return
 	}
 	dst := hostsDataDir()
 	_ = os.MkdirAll(dst, 0o755)
+	pt := voiceLang() == "pt_PT"
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
 		}
-		target := filepath.Join(dst, e.Name())
-		if st, err := os.Stat(target); err == nil && st.Size() > 0 {
+		// dstargateway has no Portuguese in its list and falls back to en_GB, although the
+		// recordings exist: they are delivered under that name.
+		src := e.Name()
+		if pt && strings.HasPrefix(src, "en_GB.") {
+			src = "pt_PT" + strings.TrimPrefix(src, "en_GB")
+		}
+		b, err := os.ReadFile(filepath.Join(srcDir, src))
+		if err != nil {
 			continue
 		}
-		if b, err := os.ReadFile(filepath.Join(srcDir, e.Name())); err == nil {
+		target := filepath.Join(dst, e.Name())
+		if old, err := os.ReadFile(target); err != nil || !bytes.Equal(old, b) {
 			_ = os.WriteFile(target, b, 0o644)
 		}
 	}
