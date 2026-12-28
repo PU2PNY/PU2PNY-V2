@@ -598,6 +598,11 @@
   .live-hero.state-wait { border-color: var(--green); }
   .wait-box { display: flex; align-items: center; gap: 18px; padding: 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--green) 14%, var(--surface)); }
   .wait-tile { inline-size: 112px; block-size: 112px; border-radius: var(--radius-lg); background: var(--green); color: #fff; display: grid; place-items: center; flex-shrink: 0; }
+  .cmd-title { margin: 0 0 6px; font-size: 13px; }
+  .cmd-kv b { text-align: right; font-weight: 600; }
+  .kv.mem { flex-wrap: wrap; gap: 8px; }
+  .kv.mem > span:first-child { flex: 1; min-inline-size: 180px; }
+  .kv.mem small { display: block; font-size: 12px; }
   .voice-opts { display: grid; gap: 12px; }
   .voice-opt { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
   .voice-opt input { inline-size: 18px; block-size: 18px; flex-shrink: 0; margin: 1px 0 0; }

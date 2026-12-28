@@ -1,3 +1,4 @@
+import { RadioCommands } from '../components/RadioCommands';
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
 import { accessName, AccessPanel } from '../components/AccessPanel';
@@ -760,6 +761,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           </section>
         </div>
       </div>
+      {!unconfigured && <RadioCommands dash={dash} />}
     </>
   );
 }

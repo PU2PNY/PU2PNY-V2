@@ -420,7 +420,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -491,6 +491,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
 	mux.HandleFunc("/api/voice", voiceHandler)
+	mux.HandleFunc("/api/rf/commands", rfCommandsHandler)
 	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
 	mux.HandleFunc("/wizard", wizardHandler)
 	mux.HandleFunc("/api/system", systemHandler)

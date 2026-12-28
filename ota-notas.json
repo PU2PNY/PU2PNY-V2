@@ -1,45 +1,17 @@
 {
-  "titulo": "Sinal, menu, servidor em destaque e avisos de hora no rádio",
+  "titulo": "Troque de modo e de servidor usando o rádio",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "O quadro Sinal mostra a força do seu rádio (RX) e a potência do hotspot (TX)."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "O botão de menu abre e fecha o menu também no computador."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "Ao desligar só a placa MMDVM, os avisos dizem isso, e não que o hotspot desligou."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "O hotspot agora fala a hora de hora em hora no D-Star. Antes o aviso não chegava ao rádio."
+      "tipo": "Novo",
+      "texto": "Troque entre DMR, D-Star, C4FM, P25 e NXDN com um comando enviado pelo seu rádio."
     },
     {
       "tipo": "Novo",
-      "texto": "Em Expert, Avisos no rádio: ligue ou desligue a hora e o Morse, e escolha entre 11 idiomas de voz."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "No D-Star aparece o módulo do refletor realmente conectado, e não sempre o mesmo."
+      "texto": "Guarde até 9 servidores em memórias e chame cada um pelo rádio, mesmo de outro modo."
     },
     {
       "tipo": "Novo",
-      "texto": "A letra usada no rádio D-Star aparece junto do indicativo, por exemplo PU2PNY C."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "Servidor, módulo, TG ou DG-ID conectado em destaque na tela Ao Vivo."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Se a voz do DMR chegar com falhas, o hotspot aumenta a proteção sozinho na próxima vez que ligar."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "Ao aplicar a Nextion, ela mostra por alguns segundos o layout e o modelo da tela."
+      "texto": "Em Protocolos, Comandos pelo rádio mostra a lista de comandos e permite desligar a função."
     }
   ]
 }
