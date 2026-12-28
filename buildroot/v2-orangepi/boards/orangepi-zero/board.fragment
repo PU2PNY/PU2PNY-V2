@@ -1,0 +1,7 @@
+# PU2PNY-V2 — Orange Pi Zero / Orange Pi Zero LTS (Allwinner H2+/H3, 32-bit ARMv7)
+# Base defconfig: orangepi_zero_defconfig (Linux 6.6.3, U-Boot 2023.10, XR819 Wi-Fi + 100M Ethernet)
+# Header 26-pin: UART1 (/dev/ttyS1) on pins 8/10 -> MMDVM_HS | I2C0 (/dev/i2c-0) on pins 3/5 -> OLED
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 Orange Pi Zero / LTS (Allwinner H2+ ARMv7)"
+BR2_PACKAGE_ARMBIAN_FIRMWARE=y
+BR2_PACKAGE_ARMBIAN_FIRMWARE_XR819=y
+BR2_PACKAGE_XR819_XRADIO=y

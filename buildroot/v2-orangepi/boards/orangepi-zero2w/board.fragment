@@ -1,0 +1,6 @@
+# PU2PNY-V2 — Orange Pi Zero 2W (Allwinner H618, 64-bit ARM64)
+# Base defconfig: orangepi_zero2w_defconfig (Linux 6.8.6, U-Boot 2024.04, ATF v2.10)
+# Header 40-pin (RPi Zero 2 W layout): UART0 (/dev/ttyS0, console disabled) on pins 8/10 -> MMDVM_HS | I2C1 (/dev/i2c-1) on pins 3/5 -> OLED
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 Orange Pi Zero 2W (Allwinner H618 ARM64)"
+BR2_PACKAGE_PU2PNY_UWE5622=y
+BR2_PACKAGE_PU2PNY_UWE5622_FIRMWARE=y

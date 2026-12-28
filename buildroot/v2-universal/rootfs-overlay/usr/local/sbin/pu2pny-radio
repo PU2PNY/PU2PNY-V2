@@ -97,6 +97,10 @@ start_all() {
 		sleep 0.5 2>/dev/null || sleep 1
 	fi
 
+	# Export board I2C bus (e.g. /dev/i2c-0 on Orange Pi Zero LTS, /dev/i2c-1 on Zero 2W/RPi, /dev/i2c-3 on Zero 3)
+	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
+	[ -n "${PU2PNY_I2C_DEV:-}" ] && export PU2PNY_I2C_DEV
+
 	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
 	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
 	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then

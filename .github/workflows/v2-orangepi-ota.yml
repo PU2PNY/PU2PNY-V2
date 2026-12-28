@@ -1,0 +1,89 @@
+name: PU2PNY-V2 Orange Pi — Publicar atualização OTA
+# Compila o daemon Go + painel + scripts + helpers Python para ARMv7 (Zero/LTS) e ARM64 (Zero 2W/Zero 3)
+# e publica os canais OTA isolados por arquitetura em ~1 minuto.
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/v2-orangepi]
+    paths:
+      - 'buildroot/v2-universal/daemon/**'
+      - 'buildroot/v2-universal/rootfs-overlay/**'
+      - 'web-ui/**'
+      - 'src/2pny-aprs-0.3.28.py'
+      - 'src/2pny-config-tool-0.3.0.py'
+      - 'ci/stage-v2-orangepi.py'
+      - 'ci/build-v2-orangepi-ota.py'
+      - 'ota-notas.json'
+      - '.github/workflows/v2-orangepi-ota.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pu2pny-v2-orangepi-ota
+  cancel-in-progress: true
+
+jobs:
+  ota:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Preact + TypeScript SPA
+        run: |
+          set -euo pipefail
+          (cd web-ui && npm ci --no-audit --no-fund && npm run build)
+
+      - name: Run Go & Python tests
+        run: |
+          set -euo pipefail
+          (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
+          python3 ci/test-aprs-position.py
+          python3 ci/test-config-tool.py
+
+      - name: Build & publish Orange Pi OTA channels (armv7 and arm64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VER="$(git rev-parse --short=7 HEAD)"
+
+          for spec in "armv7:arm:7:orangepi-zero:ELF 32-bit.*ARM" "arm64:arm64::orangepi-zero2w:ELF 64-bit.*ARM aarch64"; do
+            IFS=':' read -r arch goarch goarm board elf_re <<< "$spec"
+            export GOOS=linux GOARCH="$goarch" CGO_ENABLED=0
+            unset GOARM
+            [ -n "$goarm" ] && export GOARM="$goarm"
+
+            (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd-$arch" .)
+            file "$RUNNER_TEMP/pu2pnyd-$arch" | grep -Eq "${elf_re}.*statically linked"
+
+            python3 ci/stage-v2-orangepi.py \
+              "$RUNNER_TEMP/overlay-$arch" \
+              "$RUNNER_TEMP/pu2pnyd-$arch" \
+              --version "$VER" \
+              --board "$board" \
+              --arch "$arch"
+
+            python3 ci/build-v2-orangepi-ota.py \
+              --overlay "$RUNNER_TEMP/overlay-$arch" \
+              --version "$VER" \
+              --arch "$arch" \
+              --out "out-ota/$arch"
+
+            chan="v2-orangepi-${arch}-ota"
+            gh release view "$chan" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$chan" -R "$GITHUB_REPOSITORY" --prerelease \
+                   --target "$GITHUB_SHA" \
+                   --title "PU2PNY-V2 Orange Pi ($arch) — Atualizações OTA" \
+                   --notes "Canal rolante de atualizações OTA para Orange Pi ($arch)."
+            gh release upload "$chan" "out-ota/$arch/pu2pny-v2-orangepi-$arch-$VER.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$chan" "out-ota/$arch/manifest.json" -R "$GITHUB_REPOSITORY" --clobber
+          done

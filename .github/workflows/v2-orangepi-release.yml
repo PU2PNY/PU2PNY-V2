@@ -1,0 +1,363 @@
+name: PU2PNY-V2 Orange Pi — Build completa (Zero LTS / Zero 2W / Zero 3)
+# Compila imagens completas Buildroot para as 3 placas Orange Pi usadas em hotspots MMDVM:
+#  1. orangepi-zero   -> Orange Pi Zero / Orange Pi Zero LTS (Allwinner H2+, ARMv7 32-bit, XR819 + Ethernet)
+#  2. orangepi-zero2w -> Orange Pi Zero 2W (Allwinner H618, ARM64 64-bit, 40-pin RPi layout, UWE5622 Wi-Fi 5)
+#  3. orangepi-zero3  -> Orange Pi Zero 3 (Allwinner H618, ARM64 64-bit, Gigabit Ethernet + UWE5622 Wi-Fi 5)
+on:
+  workflow_dispatch:
+    inputs:
+      boards:
+        description: 'Placa(s): all, orangepi-zero, orangepi-zero2w, orangepi-zero3'
+        required: false
+        default: 'all'
+  push:
+    branches: [build/v2-orangepi]
+    paths:
+      - 'buildroot/v2-orangepi/**'
+      - 'buildroot/external-v2/**'
+      - 'buildroot/v2-universal/daemon/**'
+      - 'buildroot/v2-universal/rootfs-overlay/**'
+      - 'ci/stage-v2-orangepi.py'
+      - 'ci/build-v2-orangepi-ota.py'
+      - '.github/workflows/v2-orangepi-release.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pu2pny-v2-orangepi-release
+  cancel-in-progress: false
+
+env:
+  BR_VERSION: '2024.11.3'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: orangepi-zero
+            label: 'Orange Pi Zero / Zero LTS (Allwinner H2+ ARMv7)'
+            defconfig: orangepi_zero_defconfig
+            arch: armv7
+            goarch: arm
+            goarm: '7'
+            elf_regex: 'ELF 32-bit.*ARM'
+            qemu_bin: qemu-arm-static
+            qemu_flags: '-cpu cortex-a7'
+            br_patches: 'board/orangepi/orangepi-zero/patches'
+            br_kfrag: 'board/orangepi/orangepi-zero/linux-extras.fragment'
+            wifi_ko: 'xradio_wlan.ko'
+            wifi_fw: 'lib/firmware/xr819/fw_xr819.bin'
+            dtb_file: 'boot/sun8i-h2-plus-orangepi-zero.dtb'
+          - board: orangepi-zero2w
+            label: 'Orange Pi Zero 2W (Allwinner H618 ARM64)'
+            defconfig: orangepi_zero2w_defconfig
+            arch: arm64
+            goarch: arm64
+            goarm: ''
+            elf_regex: 'ELF 64-bit.*ARM aarch64'
+            qemu_bin: qemu-aarch64-static
+            qemu_flags: ''
+            br_patches: 'board/orangepi/orangepi-zero2w/patches'
+            br_kfrag: ''
+            wifi_ko: 'sprdwl_ng.ko'
+            wifi_fw: 'lib/firmware/uwe5622/wcnmodem.bin'
+            dtb_file: 'boot/allwinner/sun50i-h618-orangepi-zero2w.dtb'
+          - board: orangepi-zero3
+            label: 'Orange Pi Zero 3 (Allwinner H618 ARM64)'
+            defconfig: orangepi_zero3_defconfig
+            arch: arm64
+            goarch: arm64
+            goarm: ''
+            elf_regex: 'ELF 64-bit.*ARM aarch64'
+            qemu_bin: qemu-aarch64-static
+            qemu_flags: ''
+            br_patches: ''
+            br_kfrag: ''
+            wifi_ko: 'sprdwl_ng.ko'
+            wifi_fw: 'lib/firmware/uwe5622/wcnmodem.bin'
+            dtb_file: 'boot/allwinner/sun50i-h618-orangepi-zero3.dtb'
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.boards == 'all' || inputs.boards == matrix.board }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk space for Buildroot
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Preact + TypeScript SPA
+        run: |
+          set -euo pipefail
+          (cd web-ui && npm ci --no-audit --no-fund && npm run build)
+
+      - name: Run Go & Python unit tests
+        run: |
+          set -euo pipefail
+          (cd buildroot/v2-universal/daemon && go vet ./... && go test -race -v ./...)
+          python3 ci/test-aprs-position.py
+          python3 ci/test-config-tool.py
+
+      - name: Build static native Go daemon (${{ matrix.arch }}) and stage Orange Pi overlay
+        run: |
+          set -euo pipefail
+          VER="$(git rev-parse --short=7 HEAD)"
+          IMG_REV="$(python3 -c 'import json;print(json.load(open("ota-notas.json"))["revisao"].lower())')"
+          echo "V2_VERSION=$VER" >> "$GITHUB_ENV"
+          echo "IMG_REV=$IMG_REV" >> "$GITHUB_ENV"
+          export GOOS=linux GOARCH="${{ matrix.goarch }}" CGO_ENABLED=0
+          if [ -n "${{ matrix.goarm }}" ]; then
+            export GOARM="${{ matrix.goarm }}"
+          fi
+          (cd buildroot/v2-universal/daemon && go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/pu2pnyd" .)
+          file "$RUNNER_TEMP/pu2pnyd" | grep -Eq "${{ matrix.elf_regex }}.*statically linked"
+          python3 ci/stage-v2-orangepi.py \
+            "$RUNNER_TEMP/v2-orangepi-overlay" \
+            "$RUNNER_TEMP/pu2pnyd" \
+            --version "$VER" \
+            --board "${{ matrix.board }}" \
+            --arch "${{ matrix.arch }}"
+          python3 ci/build-v2-orangepi-ota.py \
+            --overlay "$RUNNER_TEMP/v2-orangepi-overlay" \
+            --version "$VER" \
+            --arch "${{ matrix.arch }}" \
+            --out "$GITHUB_WORKSPACE/ota-out/${{ matrix.arch }}"
+
+      - name: Install Buildroot & cross-build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            sed make binutils build-essential gcc g++ bash patch gzip bzip2 perl tar cpio unzip rsync file bc findutils \
+            wget git python3 python3-dev python3-setuptools python3-pyelftools swig \
+            libssl-dev libncurses-dev flex bison device-tree-compiler \
+            dosfstools mtools e2fsprogs fdisk xz-utils zip uuid-runtime \
+            qemu-user-static
+
+      - name: Fetch pinned Buildroot ${{ env.BR_VERSION }}
+        run: git clone --depth 1 --branch "$BR_VERSION" https://github.com/buildroot/buildroot br
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: br/dl
+          key: br-opi-dl-${{ env.BR_VERSION }}-${{ matrix.board }}-${{ hashFiles('buildroot/v2-orangepi/**', 'buildroot/external-v2/package/*/*.mk') }}
+          restore-keys: |
+            br-opi-dl-${{ env.BR_VERSION }}-${{ matrix.board }}-
+            br-opi-dl-${{ env.BR_VERSION }}-
+
+      - name: Configure Buildroot for ${{ matrix.board }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd br
+          make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-v2" "${{ matrix.defconfig }}"
+
+          cat "$GITHUB_WORKSPACE/buildroot/v2-orangepi/orangepi-common.fragment" >> .config
+          cat "$GITHUB_WORKSPACE/buildroot/v2-orangepi/boards/${{ matrix.board }}/board.fragment" >> .config
+
+          PATCH_DIRS="${{ matrix.br_patches }} $GITHUB_WORKSPACE/buildroot/v2-orangepi/boards/${{ matrix.board }}/patches"
+          PATCH_DIRS="$(echo "$PATCH_DIRS" | xargs)"
+          KFRAGS="${{ matrix.br_kfrag }} $GITHUB_WORKSPACE/buildroot/v2-orangepi/linux-hotspot.fragment"
+          KFRAGS="$(echo "$KFRAGS" | xargs)"
+
+          printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' "$PATCH_DIRS" >> .config
+          printf 'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s"\n' "$KFRAGS" >> .config
+          printf 'BR2_ROOTFS_OVERLAY="%s"\n' "$RUNNER_TEMP/v2-orangepi-overlay" >> .config
+          printf 'BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="%s"\n' "$GITHUB_WORKSPACE/buildroot/v2-universal/busybox.fragment" >> .config
+          printf 'BR2_ROOTFS_POST_BUILD_SCRIPT="%s"\n' "$GITHUB_WORKSPACE/buildroot/v2-orangepi/post-build.sh" >> .config
+
+          make olddefconfig
+
+          for k in \
+            BR2_PACKAGE_PYTHON3 BR2_PACKAGE_PYTHON3_SSL BR2_PACKAGE_CA_CERTIFICATES \
+            BR2_PACKAGE_HOSTAPD BR2_PACKAGE_DNSMASQ BR2_PACKAGE_WPA_SUPPLICANT BR2_PACKAGE_MOSQUITTO \
+            BR2_PACKAGE_PU2PNY_MMDVM_HOST BR2_PACKAGE_PU2PNY_ARDUIPI_OLED BR2_PACKAGE_PU2PNY_MMDVM_DISPLAY \
+            BR2_PACKAGE_PU2PNY_NEXTIONDRIVER BR2_PACKAGE_PU2PNY_MMDVMCAL BR2_PACKAGE_PU2PNY_DMRGATEWAY \
+            BR2_PACKAGE_PU2PNY_YSFCLIENTS BR2_PACKAGE_PU2PNY_DSTARGATEWAY BR2_PACKAGE_PU2PNY_P25CLIENTS \
+            BR2_PACKAGE_PU2PNY_NXDNCLIENTS BR2_PACKAGE_PU2PNY_DAPNETGATEWAY BR2_PACKAGE_PU2PNY_M17GATEWAY \
+            BR2_PACKAGE_PU2PNY_APRSGATEWAY BR2_PACKAGE_PU2PNY_FMGATEWAY BR2_PACKAGE_PU2PNY_XOMBE; do
+            grep -qx "$k=y" .config
+          done
+
+      - name: Build Buildroot image for ${{ matrix.board }}
+        env:
+          PU2PNY_ORANGEPI_BOARD: ${{ matrix.board }}
+        run: cd br && make -j"$(nproc)"
+
+      - name: Gate rootfs binaries, Wi-Fi driver/firmware, DTS, extlinux, and QEMU Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          T="$GITHUB_WORKSPACE/br/output/target"
+          I="$GITHUB_WORKSPACE/br/output/images"
+
+          for bin in pu2pnyd MMDVM-Host MMDVM-Display NextionDriver-pu2pny MMDVMCal \
+                     DMRGateway YSFGateway DGIdGateway dstargateway P25Gateway NXDNGateway \
+                     DAPNETGateway M17Gateway APRSGateway FMGateway xombe-xc; do
+            test -x "$T/usr/local/bin/$bin"
+            file "$T/usr/local/bin/$bin" | grep -Eq "${{ matrix.elf_regex }}"
+          done
+
+          test -x "$T/etc/init.d/S50pu2pny"
+          test ! -e "$T/etc/init.d/S50dropbear"
+          test ! -e "$T/etc/init.d/S50mosquitto"
+          test ! -e "$T/etc/init.d/S80dnsmasq"
+          test -s "$T/www/index.html"
+          test -s "$T/www/wizard.html"
+          test -s "$T/${{ matrix.wifi_fw }}"
+          test -s "$T/${{ matrix.dtb_file }}"
+          test -s "$I/u-boot-sunxi-with-spl.bin"
+          test -s "$I/sdcard.img"
+          find "$T/lib/modules" -name "${{ matrix.wifi_ko }}" | grep -q "${{ matrix.wifi_ko }}"
+
+          # Zero 2W must NEVER attach kernel console to ttyS0 (pins 8/10 = MMDVM HAT)
+          if [ "${{ matrix.board }}" = "orangepi-zero2w" ]; then
+            ! grep -q 'console=ttyS0' "$T/boot/extlinux/extlinux.conf"
+          fi
+
+          # Verify target Python + SSL + helpers under QEMU
+          sudo install -m 0755 "$(command -v ${{ matrix.qemu_bin }})" "$T/qemu-gate"
+          trap 'sudo rm -f "$T/qemu-gate"' EXIT
+          sudo chroot "$T" /qemu-gate ${{ matrix.qemu_flags }} /usr/bin/python3 -B -c \
+            'import ssl,zlib,bz2,lzma,json,runpy; ssl.create_default_context(); runpy.run_path("/usr/local/sbin/2pny-aprs", run_name="gate"); print("TARGET_PYTHON_OK")'
+          sudo chroot "$T" /qemu-gate ${{ matrix.qemu_flags }} /usr/bin/python3 -B /usr/local/sbin/2pny-config-tool --help
+          sudo rm -f "$T/qemu-gate"
+          trap - EXIT
+
+      - name: Align image to 1 MiB, package Rufus ZIP + CRC32 XZ, and compute SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/out/${{ matrix.board }}"
+          IMG_BASE="pu2pny-v2-${{ matrix.board }}-${IMG_REV}-${V2_VERSION}"
+          cp "$GITHUB_WORKSPACE/br/output/images/sdcard.img" "$GITHUB_WORKSPACE/out/${{ matrix.board }}/${IMG_BASE}.img"
+
+          cd "$GITHUB_WORKSPACE/out/${{ matrix.board }}"
+          raw=$(stat -c%s "${IMG_BASE}.img")
+          # Pad to next exact 1 MiB boundary for Rufus / Balena Etcher / 4K card reader compatibility
+          aligned=$(( ((raw + 1048575) / 1048576) * 1048576 ))
+          truncate -s "$aligned" "${IMG_BASE}.img"
+          raw=$(stat -c%s "${IMG_BASE}.img")
+          test "$((raw % 1048576))" -eq 0
+
+          zip -6 "${IMG_BASE}.img.zip" "${IMG_BASE}.img"
+          unzip -t "${IMG_BASE}.img.zip"
+          zipb=$(stat -c%s "${IMG_BASE}.img.zip")
+          test "$zipb" -le 500000000
+
+          xz -T1 --check=crc32 -6 -k "${IMG_BASE}.img"
+          xz -t "${IMG_BASE}.img.xz"
+          xzb=$(stat -c%s "${IMG_BASE}.img.xz")
+          test "$xzb" -le 500000000
+
+          sha256sum "${IMG_BASE}.img.zip" "${IMG_BASE}.img.xz" "${IMG_BASE}.img" > "${IMG_BASE}.sha256"
+          sha256sum -c "${IMG_BASE}.sha256"
+          rm -f "${IMG_BASE}.img"
+
+          cat > "BUILD-INFO-${{ matrix.board }}.txt" <<EOF
+          build=PU2PNY-V2-${{ matrix.board }}-${IMG_REV^^}
+          board=${{ matrix.board }}
+          board_label=${{ matrix.label }}
+          arch=${{ matrix.arch }}
+          version=$V2_VERSION
+          revision=${IMG_REV^^}
+          buildroot=$BR_VERSION
+          commit=$GITHUB_SHA
+          raw_img_bytes=$raw
+          zip_img_bytes=$zipb
+          xz_img_bytes=$xzb
+          ota_channel=v2-orangepi-${{ matrix.arch }}-ota
+          classification=TEST_CANDIDATE_SW_VERIFIED_HW_PENDING
+          hardware_validation=NOT_VERIFIED
+          EOF
+          cat "BUILD-INFO-${{ matrix.board }}.txt"
+          cat "${IMG_BASE}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pu2pny-v2-${{ matrix.board }}
+          path: |
+            out/${{ matrix.board }}/*
+            ota-out/${{ matrix.arch }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: always() && (needs.build.result == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish Orange Pi prerelease images + architecture-isolated OTA channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMG_REV="$(python3 -c 'import json;print(json.load(open("ota-notas.json"))["revisao"].lower())')"
+          TAG="pu2pny-v2-orangepi-${IMG_REV}"
+
+          mkdir -p release-files
+          find artifacts -type f \( -name '*.img.zip' -o -name '*.img.xz' -o -name '*.sha256' -o -name 'BUILD-INFO-*.txt' \) -exec cp -f {} release-files/ \;
+          ls -la release-files/
+
+          NOTES=$(cat <<EOF
+          ## PU2PNY-V2 Orange Pi ${IMG_REV^^}
+
+          Imagens Buildroot dedicadas para as placas **Orange Pi** usadas em hotspots MMDVM:
+
+          | Arquivo | Placa | Arquitetura | Modem MMDVM (pinos 8/10) | OLED I2C (pinos 3/5) | Wi-Fi / Rede |
+          |---|---|---|---|---|---|
+          | \`pu2pny-v2-orangepi-zero-*\` | **Orange Pi Zero / Zero LTS** (clássica de hotspot) | ARMv7 32-bit (H2+) | UART1 (\`/dev/ttyS1\`) | I2C0 (\`/dev/i2c-0\`) | XR819 + Ethernet 100M |
+          | \`pu2pny-v2-orangepi-zero2w-*\` | **Orange Pi Zero 2W** (mesmo formato/40 pinos RPi Zero 2W) | ARM64 64-bit (H618) | UART0 (\`/dev/ttyS0\`, console desligado) | I2C1 (\`/dev/i2c-1\`) | UWE5622 Wi-Fi 5 |
+          | \`pu2pny-v2-orangepi-zero3-*\` | **Orange Pi Zero 3** (26 pinos + Gigabit RJ45) | ARM64 64-bit (H618) | UART5 (\`/dev/ttyS5\`) | I2C3 (\`/dev/i2c-3\`) | UWE5622 Wi-Fi 5 + Ethernet 1G |
+
+          ### Como gravar no cartão microSD
+          - **Windows (Rufus):** baixe o \`.img.zip\` da sua placa, extraia o \`.img\` (ou selecione o \`.img.zip\` direto no Rufus) e grave.
+          - **Balena Etcher / Linux / macOS:** pode usar o \`.img.xz\` (CRC32) ou \`.img.zip\`.
+
+          > **Estado de validação:** SW/CI validado (Buildroot + ELF + QEMU + testes Go/Python); validação física em bancada Orange Pi pendente.
+          EOF
+          )
+
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease \
+                 --target "$GITHUB_SHA" \
+                 --title "PU2PNY-V2 Orange Pi ${IMG_REV^^}" \
+                 --notes "$NOTES"
+          gh release upload "$TAG" release-files/* -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "PU2PNY-V2 Orange Pi ${IMG_REV^^}" --notes "$NOTES"
+
+          # Publish architecture-isolated OTA channels (armv7 & arm64)
+          for arch in armv7 arm64; do
+            dir=$(find artifacts -type d -path "*/ota-out/$arch" | head -n1 || true)
+            [ -n "$dir" ] || continue
+            chan="v2-orangepi-${arch}-ota"
+            gh release view "$chan" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              || gh release create "$chan" -R "$GITHUB_REPOSITORY" --prerelease \
+                   --target "$GITHUB_SHA" \
+                   --title "PU2PNY-V2 Orange Pi ($arch) — Atualizações OTA" \
+                   --notes "Canal rolante de atualizações OTA para Orange Pi ($arch)."
+            gh release upload "$chan" "$dir"/*.tar.gz "$dir"/manifest.json -R "$GITHUB_REPOSITORY" --clobber
+          done

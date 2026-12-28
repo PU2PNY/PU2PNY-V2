@@ -1,0 +1,6 @@
+config BR2_PACKAGE_PU2PNY_UWE5622_FIRMWARE
+	bool "pu2pny-uwe5622-firmware"
+	help
+	  Firmware blobs (wcnmodem.bin, wifi_2355b001_1ant.ini) for Unisoc
+	  UWE5622 Wi-Fi/BT on Orange Pi Zero 2W and Orange Pi Zero 3 boards
+	  (pinned from armbian/firmware).

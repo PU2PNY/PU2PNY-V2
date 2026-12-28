@@ -1,0 +1,9 @@
+# PU2PNY-V2 — Orange Pi Zero 3 (Allwinner H618, 64-bit ARM64)
+# Base defconfig: orangepi_zero3_defconfig aligned to Linux 6.8.6 + U-Boot 2024.01 + ATF v2.10
+# Header 26-pin: UART5 (/dev/ttyS5) on pins 8/10 -> MMDVM_HS | I2C3 (/dev/i2c-3) on pins 3/5 -> OLED | Gigabit Ethernet + UWE5622 Wi-Fi 5
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 Orange Pi Zero 3 (Allwinner H618 ARM64)"
+# BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_7 is not set
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_8=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.8.6"
+BR2_PACKAGE_PU2PNY_UWE5622=y
+BR2_PACKAGE_PU2PNY_UWE5622_FIRMWARE=y

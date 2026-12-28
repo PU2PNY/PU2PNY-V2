@@ -1,0 +1,16 @@
+From: PU2PNY-V2 <pu2pny@users.noreply.github.com>
+Subject: [PATCH] ARM: dts: orange-pi-zero: enable I2C0 on 26-pin header for OLED hotspot display
+
+--- a/arch/arm/boot/dts/allwinner/sun8i-h2-plus-orangepi-zero.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-h2-plus-orangepi-zero.dts
+@@ -131,6 +131,10 @@
+ 	status = "okay";
+ };
+ 
++&i2c0 {
++	status = "okay";
++};
++
+ &mmc0 {
+ 	vmmc-supply = <&reg_vcc3v3>;
+ 	bus-width = <4>;

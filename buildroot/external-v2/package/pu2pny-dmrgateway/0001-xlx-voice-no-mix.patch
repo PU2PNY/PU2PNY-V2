@@ -1,0 +1,52 @@
+From: PU2PNY-V2
+Subject: [PATCH] Hold back the XLX audio while the link announcement is played
+
+Both were interleaved in the same slot when a call was in progress at link time.
+
+---
+diff --git a/DMRGateway.cpp b/DMRGateway.cpp
+index 6af71d9..037183b 100644
+--- a/DMRGateway.cpp
++++ b/DMRGateway.cpp
+@@ -683,6 +683,11 @@ int CDMRGateway::run()
+ 
+ 		if (m_networkXlxEnabled && (m_xlxNetwork != nullptr)) {
+ 			ret = m_xlxNetwork->read(data);
++			// PU2PNY-V2: hold back the reflector audio while the link announcement is
++			// being played, otherwise both are interleaved in the same slot. The call in
++			// progress is picked up again by late entry as soon as it ends.
++			if (ret && m_xlxVoice != nullptr && m_xlxVoice->isActive())
++				ret = false;
+ 			if (ret) {
+ 				if (m_extStatus[m_xlxSlot].m_status == DMRGW_STATUS::NONE ||
+ 					m_extStatus[m_xlxSlot].m_status == DMRGW_STATUS::XLXREFLECTOR
+diff --git a/XLXVoice.cpp b/XLXVoice.cpp
+index fb69efa..1eec71c 100644
+--- a/XLXVoice.cpp
++++ b/XLXVoice.cpp
+@@ -283,6 +283,11 @@ void CXLXVoice::reset()
+ 	m_sent = 0U;
+ }
+ 
++bool CXLXVoice::isActive() const
++{
++	return m_status != XLXVOICE_STATUS::NONE;
++}
++
+ bool CXLXVoice::read(CDMRData& data)
+ {
+ 	if (m_status != XLXVOICE_STATUS::SENDING)
+diff --git a/XLXVoice.h b/XLXVoice.h
+index b3ee302..ef0474a 100644
+--- a/XLXVoice.h
++++ b/XLXVoice.h
+@@ -52,6 +52,9 @@ public:
+ 
+ 	void reset();
+ 
++	// True from the moment an announcement is queued until its last frame is sent
++	bool isActive() const;
++
+ 	bool read(CDMRData& data);
+ 
+ 	void clock(unsigned int ms);

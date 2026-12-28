@@ -24,7 +24,10 @@ stop_ap() {
 
 start_ap() {
 	mkdir -p /run/pu2pny
-	modprobe brcmfmac 2>/dev/null || true
+	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
+	for m in ${PU2PNY_WIFI_MODS:-brcmfmac xradio_wlan uwe5622_bsp_sdio sprdwl_ng}; do
+		modprobe "$m" 2>/dev/null || true
+	done
 	i=0
 	while [ "$i" -lt 30 ] && [ ! -e "/sys/class/net/$AP_IF" ]; do
 		sleep 1

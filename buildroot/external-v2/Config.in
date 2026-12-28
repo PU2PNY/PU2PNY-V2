@@ -14,4 +14,6 @@ source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-m17gateway/Config.
 source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-aprsgateway/Config.in"
 source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-fmgateway/Config.in"
 source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-xombe/Config.in"
+source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-uwe5622/Config.in"
+source "$BR2_EXTERNAL_PU2PNY_V2_UNIVERSAL_PATH/package/pu2pny-uwe5622-firmware/Config.in"
 endmenu

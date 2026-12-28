@@ -1,0 +1,7 @@
+config BR2_PACKAGE_PU2PNY_UWE5622
+	bool "pu2pny-uwe5622"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Unisoc/Spreadtrum UWE5622 SDIO Wi-Fi/BT kernel modules
+	  (uwe5622_bsp_sdio, sprdwl_ng, sprdbt_tty) for Allwinner H616/H618
+	  Orange Pi Zero 2W and Orange Pi Zero 3 boards (from armbian/drivers).

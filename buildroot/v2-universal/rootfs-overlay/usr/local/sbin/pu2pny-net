@@ -29,12 +29,34 @@ stop_sta() {
 	rm -f "/var/run/wpa_supplicant/$IFACE" 2>/dev/null || true
 }
 
+load_wifi_modules() {
+	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
+	for m in ${PU2PNY_WIFI_MODS:-brcmfmac xradio_wlan uwe5622_bsp_sdio sprdwl_ng}; do
+		modprobe "$m" 2>/dev/null || true
+	done
+}
+
 reset_wifi_driver() {
 	stop_sta
 	/usr/local/sbin/pu2pny-ap stop 2>/dev/null || true
-	rmmod brcmfmac_wcc brcmfmac 2>/dev/null || true
-	sleep 1
-	modprobe brcmfmac 2>/dev/null || true
+	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
+	case "${PU2PNY_WIFI_MODS:-brcmfmac}" in
+		*sprdwl_ng*)
+			rmmod sprdwl_ng 2>/dev/null || true
+			sleep 1
+			modprobe sprdwl_ng 2>/dev/null || true
+			;;
+		*xradio_wlan*)
+			rmmod xradio_wlan 2>/dev/null || true
+			sleep 1
+			modprobe xradio_wlan 2>/dev/null || true
+			;;
+		*)
+			rmmod brcmfmac_wcc brcmfmac 2>/dev/null || true
+			sleep 1
+			modprobe brcmfmac 2>/dev/null || true
+			;;
+	esac
 	sleep 2
 }
 
@@ -44,7 +66,7 @@ connect_sta() {
 	[ -f "$CONF" ] || { echo "FAIL:config_missing"; exit 2; }
 	mkdir -p "$PID_DIR" /var/run/wpa_supplicant
 
-	modprobe brcmfmac 2>/dev/null || true
+	load_wifi_modules
 	i=0
 	while [ "$i" -lt 20 ] && [ ! -e "/sys/class/net/$IFACE" ]; do
 		sleep 0.5 2>/dev/null || sleep 1

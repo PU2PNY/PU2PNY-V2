@@ -126,7 +126,7 @@ func restartRadio() {
 }
 
 func raspberryModel() string {
-	for _, p := range []string{"/proc/device-tree/model", "/sys/firmware/devicetree/base/model"} {
+	for _, p := range []string{boardModelFile, "/sys/firmware/devicetree/base/model"} {
 		if b, err := os.ReadFile(p); err == nil {
 			return strings.TrimRight(string(b), "\x00\n ")
 		}
@@ -135,10 +135,19 @@ func raspberryModel() string {
 }
 
 func detectModemPortPath() string {
-	for _, p := range []string{"/dev/serial0", "/dev/ttyAMA0", "/dev/ttyACM0", "/dev/ttyUSB0"} {
+	prof := currentBoardProfile()
+	for _, p := range prof.ModemCandidates {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
+	}
+	for _, p := range []string{"/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS1", "/dev/ttyS5", "/dev/ttyACM0", "/dev/ttyUSB0"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	if prof.DefaultModemPort != "" {
+		return prof.DefaultModemPort
 	}
 	return "/dev/ttyAMA0"
 }
@@ -197,13 +206,17 @@ func hardwareScan(force bool) map[string]any {
 	}
 	hwMu.Unlock()
 
+	prof := currentBoardProfile()
 	port := detectModemPortPath()
 	detected, fw, note := probeModemVersion(port)
 	cleanModel, variant, duplexCapable, boardLabel := classifyModemFirmware(fw)
 	disp := detectDisplays()
+	model := nonEmpty(raspberryModel(), prof.Label)
 	res := map[string]any{
-		"raspberry_model": raspberryModel(),
-		"model":           raspberryModel(),
+		"raspberry_model": model,
+		"model":           model,
+		"board_id":        prof.ID,
+		"board_family":    prof.Family,
 		"arch":            strings.TrimSpace(runOut("uname -m")),
 		"kernel":          strings.TrimSpace(readFile("/proc/sys/kernel/osrelease")),
 		"mmdvm": map[string]any{

@@ -1,0 +1,152 @@
+From: PU2PNY-V2 <pu2pny@users.noreply.github.com>
+Subject: [PATCH] bcm2835: allow Linux /dev/i2c-* OLED without BCM /dev/mem mmap on Orange Pi
+
+On non-Raspberry Pi SBCs (such as Orange Pi Zero/LTS, Zero 2W, Zero 3), mmap() of
+hardcoded BCM2835 physical addresses fails or crashes. Detect non-BCM device trees,
+skip BCM register mmap/GPIO writes, and open Linux I2C via PU2PNY_I2C_DEV or bus probe.
+
+--- a/bcm2835.c
++++ b/bcm2835.c
+@@ -148,12 +148,33 @@
+ 
+ 
+ 
++// Non-BCM Linux I2C support (Orange Pi / Allwinner / generic SBCs)
++static int bcm2835_non_bcm = 0;
++
++static int bcm2835_is_raspberry_pi(void)
++{
++	FILE *f = fopen("/proc/device-tree/compatible", "rb");
++	if (!f)
++		return 1;
++	char buf[256];
++	size_t n = fread(buf, 1, sizeof(buf) - 1, f);
++	fclose(f);
++	for (size_t i = 0; i < n; i++) {
++		if (buf[i] == '\0') buf[i] = ',';
++	}
++	buf[n] = '\0';
++	if (strstr(buf, "brcm,bcm283") || strstr(buf, "brcm,bcm271") || strstr(buf, "raspberrypi"))
++		return 1;
++	return 0;
++}
++
+ // safe read from peripheral
+ uint32_t bcm2835_peri_read(volatile uint32_t* paddr)
+ {
++	if (bcm2835_non_bcm) return 0;
+ 	if (debug)
+ 	{
+-		printf("bcm2835_peri_read  paddr %08X\n", (unsigned) paddr);
++		printf("bcm2835_peri_read  paddr %08lX\n", (unsigned long) paddr);
+ 		return 0;
+ 	}
+ 	else
+@@ -170,9 +191,10 @@
+ // read from peripheral without the read barrier
+ uint32_t bcm2835_peri_read_nb(volatile uint32_t* paddr)
+ {
++	if (bcm2835_non_bcm) return 0;
+ 	if (debug)
+ 	{
+-		printf("bcm2835_peri_read_nb  paddr %08X\n", (unsigned) paddr);
++		printf("bcm2835_peri_read_nb  paddr %08lX\n", (unsigned long) paddr);
+ 		return 0;
+ 	}
+ 	else
+@@ -184,9 +206,10 @@
+ // safe write to peripheral
+ void bcm2835_peri_write(volatile uint32_t* paddr, uint32_t value)
+ {
++   if (bcm2835_non_bcm) return;
+    if (debug)
+     {
+-	printf("bcm2835_peri_write paddr %08X, value %08X\n", (unsigned) paddr, value);
++	printf("bcm2835_peri_write paddr %08lX, value %08X\n", (unsigned long) paddr, value);
+     }
+     else
+     {
+@@ -200,10 +223,11 @@
+ // write to peripheral without the write barrier
+ void bcm2835_peri_write_nb(volatile uint32_t* paddr, uint32_t value)
+ {
++    if (bcm2835_non_bcm) return;
+     if (debug)
+     {
+-	printf("bcm2835_peri_write_nb paddr %08X, value %08X\n",
+-               (unsigned) paddr, value);
++	printf("bcm2835_peri_write_nb paddr %08lX, value %08X\n",
++               (unsigned long) paddr, value);
+     }
+     else
+     {
+@@ -214,6 +238,7 @@
+ // Set/clear only the bits in value covered by the mask
+ void bcm2835_peri_set_bits(volatile uint32_t* paddr, uint32_t value, uint32_t mask)
+ {
++    if (bcm2835_non_bcm) return;
+     uint32_t v = bcm2835_peri_read(paddr);
+     v = (v & ~mask) | (value & mask);
+     bcm2835_peri_write(paddr, v);
+@@ -814,20 +839,31 @@
+ 
+ int bcm2835_i2c_begin(void)
+ {
+-	int fd ;
+-
++	int fd = -1;
++	const char *env_dev = getenv("PU2PNY_I2C_DEV");
++	if (env_dev && env_dev[0] != '\0') {
++		fd = open(env_dev, O_RDWR);
++	}
++	if (fd < 0 && bcm2835_non_bcm) {
++		static const char *const cands[] = { "/dev/i2c-0", "/dev/i2c-1", "/dev/i2c-3", "/dev/i2c-2", NULL };
++		for (int i = 0; cands[i] != NULL && fd < 0; i++) {
++			fd = open(cands[i], O_RDWR);
++		}
++	}
++	if (fd < 0) {
+ #if BANANAPI
+-	if ((fd = open ("/dev/i2c-2", O_RDWR)) < 0)
++		fd = open("/dev/i2c-2", O_RDWR);
+ #else
+-	if ((fd = open (bcm2835_get_pi_version() == 1 ? "/dev/i2c-0":"/dev/i2c-1" , O_RDWR)) < 0)
++		fd = open(bcm2835_get_pi_version() == 1 ? "/dev/i2c-0" : "/dev/i2c-1", O_RDWR);
+ #endif
++	}
++	if (fd < 0)
+ 		return fd;
+-		
++
+ 	// Set i2c descriptor
+ 	i2c_fd = fd;
+ 
+-	return i2c_fd ;
+-		
++	return i2c_fd;
+ }
+ 
+ void bcm2835_i2c_end(void) 
+@@ -950,6 +986,13 @@
+ {
+ 	struct timeval tv ;
+ 	
++    if (!bcm2835_is_raspberry_pi())
++    {
++	bcm2835_non_bcm = 1;
++	gettimeofday(&tv, NULL);
++	epoch = (tv.tv_sec * 1000000 + tv.tv_usec) / 1000;
++	return 1;
++    }
+     if (debug) 
+     {
+ 	bcm2835_pads = (uint32_t*)BCM2835_GPIO_PADS;
+@@ -1019,7 +1062,7 @@
+ // Close this library and deallocate everything
+ int bcm2835_close(void)
+ {
+-    if (debug) return 1; // Success
++    if (debug || bcm2835_non_bcm) return 1; // Success
+     unmapmem((void**) &bcm2835_gpio, BCM2835_BLOCK_SIZE);
+     unmapmem((void**) &bcm2835_pwm,  BCM2835_BLOCK_SIZE);
+     unmapmem((void**) &bcm2835_clk,  BCM2835_BLOCK_SIZE);

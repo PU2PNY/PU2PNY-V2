@@ -1,0 +1,27 @@
+From: PU2PNY-V2
+Subject: [PATCH] Do not abort when the display is connected to the modem
+
+fd2 is -1 in that mode and FD_SET(-1) is fatal with _FORTIFY_SOURCE.
+
+---
+diff --git a/NextionDriver.c b/NextionDriver.c
+index 2c1da38..4597706 100644
+--- a/NextionDriver.c
++++ b/NextionDriver.c
+@@ -463,10 +463,14 @@ void handleButton(int received) {
+ 
+ void checkSerial(void) {
+     fd_set fds;
++    struct timeval t = {0, 100000};
++
++    // PU2PNY-V2: a display on the modem has no serial port of its own (fd2 = -1).
++    // FD_SET(-1) aborts the program; keep only the pause that select() used to give.
++    if (fd2 < 0) { select(0, NULL, NULL, NULL, &t); return; }
++
+     FD_ZERO(&fds);
+     FD_SET(fd2, &fds);
+-
+-    struct timeval t = {0, 100000};
+     int sel=select(fd2 + 1, &fds, NULL, NULL, &t);
+     if (sel<=0) return;
+ 

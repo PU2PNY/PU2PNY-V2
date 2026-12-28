@@ -152,18 +152,37 @@ func saveDisplayConfig(d DisplayConfig) error {
 func detectDisplays() map[string]any {
 	oledDetected := false
 	oledAddr := ""
-	if _, err := os.Stat("/dev/i2c-1"); err != nil {
-		// Load Raspberry Pi hardware I2C controller + i2c-dev on demand (also covers live OTA without reboot)
-		_ = runOut("modprobe i2c-bcm2835 2>/dev/null || modprobe i2c-bcm2708 2>/dev/null || true; modprobe i2c-dev 2>/dev/null || true")
+	prof := currentBoardProfile()
+	i2cDev, i2cNum := detectI2CBus()
+	if _, err := os.Stat(i2cDev); err != nil {
+		// Load hardware I2C controller (Allwinner i2c-mv64xxx / Raspberry Pi i2c-bcm2835) + i2c-dev on demand
+		for _, mod := range prof.I2CModules {
+			_ = runOut("modprobe " + mod + " 2>/dev/null || true")
+		}
+		i2cDev, i2cNum = detectI2CBus()
 	}
-	if _, err := os.Stat("/dev/i2c-1"); err == nil {
-		out := runOut("i2cdetect -y 1 2>/dev/null")
+	// Scan preferred bus first, then any remaining board I2C candidates until an OLED is found
+	scanOrder := append([]string{i2cDev}, prof.I2CCandidates...)
+	seenBus := map[string]bool{}
+	for _, dev := range scanOrder {
+		if dev == "" || seenBus[dev] {
+			continue
+		}
+		seenBus[dev] = true
+		if _, err := os.Stat(dev); err != nil {
+			continue
+		}
+		num := strings.TrimPrefix(filepath.Base(dev), "i2c-")
+		out := runOut("i2cdetect -y " + num + " 2>/dev/null")
 		if strings.Contains(out, " 3c ") || strings.Contains(out, " 3c\n") {
-			oledDetected, oledAddr = true, "0x3C"
+			oledDetected, oledAddr, i2cDev, i2cNum = true, "0x3C", dev, num
+			break
 		} else if strings.Contains(out, " 3d ") || strings.Contains(out, " 3d\n") {
-			oledDetected, oledAddr = true, "0x3D"
+			oledDetected, oledAddr, i2cDev, i2cNum = true, "0x3D", dev, num
+			break
 		}
 	}
+	_ = i2cNum
 	usbPorts := []string{}
 	for _, pat := range []string{"/dev/ttyUSB*", "/dev/ttyACM*"} {
 		matches, _ := filepath.Glob(pat)
@@ -172,12 +191,17 @@ func detectDisplays() map[string]any {
 		}
 	}
 
+	ledModel := "MMDVM_HS / Raspberry Pi Status LEDs"
+	if prof.Family == "orangepi" {
+		ledModel = "MMDVM_HS / Orange Pi Status LEDs"
+	}
+
 	displaysList := []map[string]any{
 		{
 			"class":      "oled",
 			"model":      "SSD1306/SH1106 I2C",
 			"resolution": "128x64",
-			"transport":  "/dev/i2c-1 " + oledAddr,
+			"transport":  strings.TrimSpace(i2cDev + " " + oledAddr),
 			"detected":   oledDetected,
 		},
 		{
@@ -189,7 +213,7 @@ func detectDisplays() map[string]any {
 		},
 		{
 			"class":      "led",
-			"model":      "MMDVM_HS / Raspberry Pi Status LEDs",
+			"model":      ledModel,
 			"resolution": "status",
 			"transport":  "hardware",
 			"detected":   true,
@@ -200,7 +224,7 @@ func detectDisplays() map[string]any {
 		"displays": displaysList,
 		"oled": map[string]any{
 			"detected": oledDetected,
-			"bus":      "/dev/i2c-1",
+			"bus":      i2cDev,
 			"address":  oledAddr,
 		},
 		"nextion": map[string]any{
@@ -254,9 +278,8 @@ func nextionNeedsTransparentData(d DisplayConfig) bool {
 	if d.Type != "nextion" {
 		return false
 	}
-	modemPort := detectModemPortPath()
 	nxPort := strings.TrimSpace(d.Port)
-	isModem := d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0"
+	isModem := d.Connection == "modem" || isBoardModemSerialPort(nxPort)
 	return isModem && d.Layout == 3
 }
 
@@ -282,12 +305,11 @@ func writeDisplayConfigsWithConfig(d DisplayConfig, c Config) error {
 		return nil
 	}
 
-	// Single-owner serial guard: NEVER let NextionDriver open /dev/ttyAMA0 or /dev/serial0 directly!
+	// Single-owner serial guard: NEVER let NextionDriver open the modem UART directly!
 	// - Modem + G4KLX (L0) / ON7LDS (L2): MMDVM-Display uses Port=modem via MQTT host/display-in.
 	// - Modem + ON7LDS L3 DIY (PD0DIB): NextionDriver uses Port=modem via UDP TransparentData (SendFrameType=1)
 	//   and exposes PTY /run/2pny-nextiondriver/ttyNextionDriver for MMDVM-Display (proven ON7LDS/PY3NZ flow).
 	// - USB-TTL dedicated (/dev/ttyUSB0): NextionDriver owns /dev/ttyUSB0 and exposes PTY for MMDVM-Display.
-	modemPort := detectModemPortPath()
 	nxPort := strings.TrimSpace(d.Port)
 	useNxDrv := false
 	nxDrvPort := nxPort
@@ -295,7 +317,7 @@ func writeDisplayConfigsWithConfig(d DisplayConfig, c Config) error {
 	useTransparent := false
 
 	if t == "nextion" {
-		isModem := d.Connection == "modem" || nxPort == "" || nxPort == "modem" || nxPort == modemPort || nxPort == "/dev/serial0" || nxPort == "/dev/ttyAMA0"
+		isModem := d.Connection == "modem" || isBoardModemSerialPort(nxPort)
 		if isModem {
 			if d.Layout == 3 {
 				useNxDrv = true

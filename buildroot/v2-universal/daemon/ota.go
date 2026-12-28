@@ -27,7 +27,7 @@ import (
 // - Atomic backup + auto-rollback on apply failure + sanitized stamped diagnostic report
 
 var (
-	otaManifestURL = envOr("PU2PNY_OTA_MANIFEST_URL", "https://github.com/PU2PNY/PU2PNY-V2/releases/download/v2-universal-ota/manifest.json")
+	otaManifestURL = resolveOTAManifestURL()
 	otaVersionFile = envOr("PU2PNY_VERSION_FILE", "/etc/pu2pny/version")
 	otaBackupDir   = envOr("PU2PNY_OTA_BACKUP_DIR", "/var/lib/pu2pny/ota-backup")
 )
@@ -59,10 +59,13 @@ func stampedReport() string {
 	c := loadConfig()
 	call := nonEmpty(c.Callsign, "—")
 	name := nonEmpty(c.OperatorName, "—")
+	prof := currentBoardProfile()
+	i2cDev, i2cNum := detectI2CBus()
 	var b strings.Builder
 	fmt.Fprintf(&b, "=== PU2PNY-V2 — RELATÓRIO COMPLETO ===\n")
 	fmt.Fprintf(&b, "indicativo: %s\n", call)
 	fmt.Fprintf(&b, "operador: %s\n", name)
+	fmt.Fprintf(&b, "placa: %s (%s)\n", nonEmpty(raspberryModel(), prof.Label), prof.ID)
 	fmt.Fprintf(&b, "data (UTC): %s\n", time.Now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "versão: %s %s\nhostname: %s\n", currentRevision(), currentVersion(), hostname())
 	fmt.Fprintf(&b, "================================================\n\n")
@@ -73,8 +76,8 @@ func stampedReport() string {
 		argv []string
 	}{
 		{[]string{"ps"}},
-		{[]string{"i2cdetect", "-y", "1"}},
-		{[]string{"ls", "-l", "/dev/ttyAMA0", "/dev/serial0", "/dev/ttyUSB0", "/dev/i2c-1"}},
+		{[]string{"i2cdetect", "-y", i2cNum}},
+		{[]string{"ls", "-l", "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0", "/dev/ttyS1", "/dev/ttyS5", "/dev/ttyUSB0", i2cDev}},
 		{[]string{"lsmod"}},
 		{[]string{"dmesg"}},
 	} {
