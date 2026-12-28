@@ -212,6 +212,11 @@ func (m *mdnsNaming) choose(ask func([]byte)) {
 	}
 }
 
+func lowerIPv4(mine net.IP, other string) bool {
+	a, b := mine.To4(), net.ParseIP(other).To4()
+	return a != nil && b != nil && binary.BigEndian.Uint32(a) < binary.BigEndian.Uint32(b)
+}
+
 // review runs every few seconds with the answers heard in the meantime.
 func (m *mdnsNaming) review(mine net.IP, ask func([]byte)) {
 	main := mdnsHosts[0]
@@ -219,18 +224,23 @@ func (m *mdnsNaming) review(mine net.IP, ask func([]byte)) {
 	n, borrow, since, quiet := m.n, m.borrow, m.since, m.quiet
 	seen := m.other[main].at
 	m.mu.Unlock()
+	if n >= 2 { // two hotspots may have taken the same number at the same moment
+		if ip := m.rival(mdnsNumbered(n), time.Now().Add(-mdnsPatience/2)); ip != "" && !lowerIPv4(mine, ip) {
+			m.yield(ask)
+			return
+		}
+	}
 	switch {
 	case n == 1:
 		ip := m.rival(main, time.Now().Add(-mdnsPatience/2))
 		if ip == "" {
 			return
 		}
-		other := net.ParseIP(ip).To4()
 		if since.IsZero() {
 			m.mu.Lock()
 			m.since = time.Now()
 			m.mu.Unlock()
-			if other != nil && mine != nil && binary.BigEndian.Uint32(mine.To4()) < binary.BigEndian.Uint32(other) {
+			if lowerIPv4(mine, ip) {
 				ask(mdnsQuestion(main))
 				return // the other one should leave; if it is an old version, it will not
 			}
@@ -246,8 +256,21 @@ func (m *mdnsNaming) review(mine net.IP, ask func([]byte)) {
 		}
 		m.yield(ask)
 	case n >= 2 && borrow:
-		if m.rival(main, time.Now().Add(-mdnsPatience/2)) != "" {
-			m.set(n, false)
+		ip := m.rival(main, time.Now().Add(-mdnsPatience/2))
+		switch {
+		case ip == "":
+			if !since.IsZero() {
+				m.mu.Lock()
+				m.since = time.Time{}
+				m.mu.Unlock()
+			}
+		case !lowerIPv4(mine, ip) || (!since.IsZero() && time.Since(since) > mdnsPatience):
+			m.set(n, false) // the owner is back, or another borrower stays
+		case since.IsZero():
+			// If it is only borrowing too, it leaves at once and somebody keeps answering.
+			m.mu.Lock()
+			m.since = time.Now()
+			m.mu.Unlock()
 		}
 	case n >= 2:
 		if seen.After(quiet) {

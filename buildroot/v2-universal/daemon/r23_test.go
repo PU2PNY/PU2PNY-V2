@@ -56,8 +56,10 @@ func TestR23TwoHotspotsTwoNames(t *testing.T) {
 		t.Fatal("ninguém responde pelo nome principal", m.names())
 	}
 	other = house(m, map[string]string{main: "192.168.0.30"}) // the owner is back
-	other(mdnsQuestion(main))
-	m.review(mine, other)
+	for end := time.Now().Add(3 * time.Second); m.borrow && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		other(mdnsQuestion(main))
+		m.review(mine, other)
+	}
 	if m.borrow {
 		t.Fatal("não devolveu o nome")
 	}
@@ -111,5 +113,39 @@ func TestR23DirectReadyWithoutReload(t *testing.T) {
 	_, m := c.do("GET", "/api/direct", "")
 	if m["name"] != "PU2AAA" || m["available"] != false || m["enabled"] != true {
 		t.Fatal(m)
+	}
+}
+
+// Two new hotspots enter together: both took number 2, and both answer for the owner who
+// went away. Each conflict must leave exactly one of them.
+func TestR23SameMoment(t *testing.T) {
+	mdnsTestTimes(t)
+	ip := []net.IP{net.IPv4(192, 168, 0, 20), net.IPv4(192, 168, 0, 21)}
+	m := []*mdnsNaming{{n: 2, borrow: true}, {n: 2, borrow: true}}
+	ask := func(me int) func([]byte) {
+		return func(q []byte) {
+			name, _, _ := decodeDNSName(q, 12)
+			for _, x := range m[1-me].names() {
+				if x == name {
+					m[me].heard(buildMDNSResponse(0, name, ip[1-me]))
+				}
+			}
+		}
+	}
+	for k := 0; k < 12; k++ {
+		for i := range m {
+			ask(i)(mdnsQuestion(mdnsHosts[0]))
+			ask(i)(mdnsQuestion("pu2pny-v2-2.local"))
+		}
+		for i := range m {
+			m[i].review(ip[i], ask(i))
+		}
+		if !m[0].borrow && !m[1].borrow {
+			t.Fatal("ninguém ficou com o nome principal")
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if m[0].n != 2 || m[1].n != 3 || !m[0].borrow || m[1].borrow {
+		t.Fatal(m[0].names(), m[1].names())
 	}
 }
