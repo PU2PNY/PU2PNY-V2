@@ -645,13 +645,21 @@ Port=7642
 	)
 }
 
+// aside counts the short jobs that go on after the answer, so that the tests can wait.
+var aside sync.WaitGroup
+
+func goAside(f func()) {
+	aside.Add(1)
+	go func() { defer aside.Done(); f() }()
+}
+
 func writeAllRadioConfigs(c Config) error {
 	ensureHostsSeeded()
 	migrateLegacyIDList()
 	// 300 thousand lines take several seconds on a Pi Zero. Once a usable list exists,
 	// refresh it aside instead of keeping the panel waiting.
 	if st, err := os.Stat(displayIDsPath()); err == nil && st.Size() > 0 {
-		go func() { _, _ = buildDisplayIDs(c) }()
+		goAside(func() { _, _ = buildDisplayIDs(c) })
 	} else {
 		_, _ = buildDisplayIDs(c)
 	}

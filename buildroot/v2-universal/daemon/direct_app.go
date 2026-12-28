@@ -196,6 +196,7 @@ func (a *directApp) step() {
 	}
 	a.node = n
 	go n.friends(friendKeys(n))
+	broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 }
 
 func (a *directApp) Proto() string { return strings.ToUpper(loadConfig().Protocol) }
@@ -517,6 +518,9 @@ func directHandler(w http.ResponseWriter, r *http.Request) {
 	_, can := directModes[proto]
 	out["ok"], out["enabled"], out["auto"], out["error"] = true, d.Enabled, d.Auto, errText
 	out["contacts"], out["groups"], out["blocked"], out["missed"] = contacts, append([]directGroup{}, d.Groups...), append([]string{}, d.Blocked...), append([]directMissed{}, d.Missed...)
+	if n == nil { // still starting: the page needs the name from the first moment
+		out["name"], out["available"] = strings.ToUpper(strings.TrimSpace(loadConfig().Callsign)), false
+	}
 	if n != nil {
 		out["code"] = directCode(n.name, n.keys)
 	}

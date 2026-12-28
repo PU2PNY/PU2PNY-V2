@@ -74,13 +74,13 @@ func screenWake() {
 		return
 	}
 	d := loadDisplayConfig()
-	go func() {
+	goAside(func() {
 		// In a call the Nextion receives the full brightness from the drawing program.
 		if !callActive() || hasOLED(d) {
 			screenSend(d, true)
 		}
 		publishDisplayInfoMQTT()
-	}()
+	})
 }
 
 // screenStep decides once; superviseScreen calls it every few seconds.

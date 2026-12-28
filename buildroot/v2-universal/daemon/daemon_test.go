@@ -16,8 +16,10 @@ import (
 
 func setupTestEnv(t *testing.T) (tmp string) {
 	t.Helper()
+	aside.Wait()
 	resetOperatorLookups()
 	t.Cleanup(resetOperatorLookups)
+	t.Cleanup(aside.Wait)
 	tmp = t.TempDir()
 	setupDataDir = filepath.Join(tmp, "data")
 	dataDir = setupDataDir

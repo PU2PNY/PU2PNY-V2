@@ -460,7 +460,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               </div>
               <div class="kv">
                 <span>Endereço na rede</span>
-                <b class="mono">{(conn.ipv4 || [])[0] || '—'} · pu2pny-v2.local</b>
+                <b class="mono">{(conn.ipv4 || [])[0] || '—'} · {conn.mdns_host || 'pu2pny-v2.local'}</b>
               </div>
             </div>
           </div>

@@ -1,34 +1,22 @@
 {
-  "revisao": "R22",
-  "titulo": "Chamada direta e mensagens entre hotspots",
+  "revisao": "R23",
+  "titulo": "Endereço do painel e página Direct corrigidos",
   "mudancas": [
     {
-      "tipo": "Novo",
-      "texto": "Chame outro PU2PNY-V2 direto, de hotspot para hotspot, em DMR, D-Star ou C4FM."
+      "tipo": "Corrigido",
+      "texto": "A página Direct abre na hora ao tocar em Ficar disponível, sem precisar atualizar a página."
     },
     {
-      "tipo": "Novo",
-      "texto": "Converse em grupo de até 5 pessoas, cada uma no seu rádio."
+      "tipo": "Corrigido",
+      "texto": "Com dois hotspots na mesma casa, cada um tem o seu endereço: pu2pny-v2.local e pu2pny-v2-2.local."
     },
     {
-      "tipo": "Novo",
-      "texto": "Mensagens de texto particulares e em grupo, com aviso de entrega."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Voz e texto vão criptografados pela internet. Você pode bloquear ou aceitar só contatos."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Escolha com servidor, só pelo indicativo, ou sem servidor, trocando um código uma vez."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Chame, atenda e encerre pelo rádio. Veja os comandos nos ajustes da página Direct."
+      "tipo": "Corrigido",
+      "texto": "Se a conexão falhar, o painel procura primeiro pelo nome e só depois mostra o IP."
     },
     {
       "tipo": "Melhorado",
-      "texto": "A página Direct foi refeita e se adapta a celular, tablet e computador."
+      "texto": "A página Direct explica como conversar por texto e por voz."
     }
   ]
 }

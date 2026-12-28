@@ -163,7 +163,7 @@ export function App() {
         }
       }
       setDash(d);
-      rememberDevice(d.device_id, d.connectivity?.ipv4?.[0]);
+      rememberDevice(d.device_id, d.connectivity?.ipv4?.[0], d.connectivity?.mdns_host);
       rememberRun(d.run_id);
       onRestart(d.restarting, d.run_id);
       netRef.current = d.connectivity?.internet ?? null;
