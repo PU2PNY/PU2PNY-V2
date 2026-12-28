@@ -139,12 +139,17 @@ func waitRadioQuiet(quiet time.Duration) {
 		liveMu.Lock()
 		if liveActive != nil {
 			last = time.Now()
+		} else if liveLastSignal.After(last) { // a short call between two looks
+			last = liveLastSignal
 		}
 		liveMu.Unlock()
 	}
 }
 
 func applyDMRBuffer() {
+	if !nxHostOn() { // the operator turned the radio off meanwhile: leave it off
+		return
+	}
 	c := loadConfig()
 	if !strings.EqualFold(c.Protocol, "DMR") || c.DMRJitter >= lossMaxBuff {
 		return
