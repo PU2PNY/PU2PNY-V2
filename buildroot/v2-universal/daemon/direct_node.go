@@ -221,6 +221,11 @@ func (n *directNode) registerLoop() {
 			for _, x := range names {
 				if n.offers[x] {
 					n.name, n.confirmed = x, true
+					for _, p := range n.peers { // the key of what is sent depends on the name
+						if tx, err := directCipher(p.shared, x, p.name, n.epoch); err == nil {
+							p.tx = tx
+						}
+					}
 					break
 				}
 			}

@@ -299,7 +299,14 @@ func TestDirectIdentity(t *testing.T) {
 	// Second hotspot of the same operator.
 	h2 := &fakeHost{proto: "DMR"}
 	n2 := station(t, srv, "PU2BBB", h2)
+	hc := &fakeHost{proto: "DMR", policy: "ask"}
+	c := station(t, srv, "PU2CCC", hc)
+	n2.friends(map[string]string{"PU2CCC": c.keys.xPub()}) // a contact loaded before the name is settled
 	until(t, "segundo hotspot", func() bool { s := n2.Snapshot(); return s["available"] == true && s["name"] == "PU2BBB-1" })
+	if err := n2.Call([]string{"PU2CCC"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "contato antigo recebe a chamada do nome novo", func() bool { return hc.saw("incoming:PU2BBB-1") })
 }
 
 func TestDirectPacketSecurity(t *testing.T) {
@@ -672,4 +679,27 @@ func TestDirectRepairsLoss(t *testing.T) {
 	})
 	ha.out(dmrFrame(99, false))
 	until(t, "voz pelo servidor", func() bool { return hb.count() == 61 })
+}
+
+func TestDirectRadioOffKeepsItOff(t *testing.T) {
+	c := authEnv(t)("192.168.0.10")
+	starts := 0
+	old := rfCmdApply
+	rfCmdApply = func() { starts++ }
+	defer func() { rfCmdApply = old; directHeld.Store(false); direct.node = nil }()
+	k, _ := newDirectKeys()
+	n, err := newDirectNode(&direct, k, "PU2AAA", "", quick, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	direct.node, direct.owner, direct.before = n, "x", &ProtocolProfile{Protocol: "DSTAR", RXHz: 433500000}
+	directHeld.Store(true)
+	n.mu.Lock()
+	n.session = &directSession{ID: "x", Proto: "DMR", Joined: true, Caller: true, Began: time.Now(), Members: map[string]*directMember{"PU2BBB": {Name: "PU2BBB", State: "ringing"}}}
+	n.mu.Unlock()
+	c.do("POST", "/api/system", `{"action":"operational-off"}`)
+	if n.Snapshot()["state"] != "idle" || directHeld.Load() || starts != 0 {
+		t.Fatal("a chamada continuou, ou religou o rádio", starts)
+	}
 }
