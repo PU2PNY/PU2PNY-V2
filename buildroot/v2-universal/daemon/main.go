@@ -266,6 +266,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		"hardware":             hardware(),
 		"config":               cfg,
 		"link":                 link,
+		"direct":               directSummary(),
 		"uptime_sec":           uptimeSec(),
 		"wifi_configured":      wifiConfigured(),
 		"network_runtime":      map[string]any{"server_name": cfg["server_name"], "protocol": cfg["protocol"], "linked": link["state"] == linkConnected, "linked_to": link["server"]},
@@ -345,6 +346,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			"generated":    time.Now().UTC().Format(time.RFC3339),
 		})
 	case "operational-off":
+		direct.abandon() // or the end of the call would turn the radio on again
 		endActiveCall("radio off")
 		resetGatewayLinks()
 		out, err := run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "stop")
@@ -421,7 +423,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -522,9 +524,8 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/aprs", aprsHandler)
 	mux.HandleFunc("/api/aprs/message", aprsMessageHandler)
 	mux.HandleFunc("/api/direct", directHandler)
-	mux.HandleFunc("/api/direct/call", directCallHandler)
-	mux.HandleFunc("/api/direct/group", directGroupHandler)
-	mux.HandleFunc("/api/direct/hangup", directHangupHandler)
+	mux.HandleFunc("/api/direct/action", directActionHandler)
+	mux.HandleFunc("/api/direct/chat", directChatHandler)
 	mux.HandleFunc("/api/netdiag", netdiagHandler)
 	mux.HandleFunc("/api/identity/apply", identityHandler)
 	mux.HandleFunc("/api/servers", serversHandler)
@@ -557,6 +558,7 @@ func main() {
 	go startAutoHostSync()
 	go startUpdateWatch()
 	go superviseGateways()
+	go direct.supervise()
 	go superviseLive()
 	go startOperatorSaver()
 	go startHourlyVoiceAnnouncer()

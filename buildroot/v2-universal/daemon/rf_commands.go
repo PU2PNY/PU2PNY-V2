@@ -22,6 +22,13 @@ import (
 //	P25/NXDN TG  9001..9005     9011..9019
 //	C4FM  DG-ID  91..95         81..89       (99 turns the hotspot off)
 //
+// Direct calls, only while they are on in the panel:
+//
+//	             contact        answer       hang up
+//	D-Star  UR   DIR1..DIR9     SIM          FIM
+//	DMR     call 9021..9029     9010         9000
+//	C4FM  DG-ID  71..79         80           90
+//
 // POCSAG, FM and M17 are left out on purpose: there would be no way back by radio.
 
 var rfCmdModes = []string{"DMR", "DSTAR", "YSF", "P25", "NXDN"}
@@ -39,8 +46,10 @@ type rfCommandState struct {
 }
 
 type rfCommand struct {
-	Mode   string
-	Memory int
+	Mode    string
+	Memory  int
+	Contact int
+	Direct  string // answer or hangup
 }
 
 var (
@@ -109,6 +118,75 @@ func parseRFCommand(mode, dst, dgid string, group bool) (rfCommand, bool) {
 	return rfCommand{}, false
 }
 
+// parseDirectCommand reads the destinations of the Direct calls.
+func parseDirectCommand(mode, dst, dgid string, group bool) (rfCommand, bool) {
+	number := func(text string, contacts, answer, hangup int) (rfCommand, bool) {
+		n, err := strconv.Atoi(text)
+		switch {
+		case err != nil:
+		case n == answer:
+			return rfCommand{Direct: "answer"}, true
+		case n == hangup:
+			return rfCommand{Direct: "hangup"}, true
+		case n > contacts && n <= contacts+9:
+			return rfCommand{Contact: n - contacts}, true
+		}
+		return rfCommand{}, false
+	}
+	switch mode {
+	case "DSTAR":
+		d := strings.ToUpper(strings.TrimSpace(dst))
+		switch {
+		case d == "SIM":
+			return rfCommand{Direct: "answer"}, true
+		case d == "FIM":
+			return rfCommand{Direct: "hangup"}, true
+		case len(d) == 4 && strings.HasPrefix(d, "DIR") && d[3] >= '1' && d[3] <= '9':
+			return rfCommand{Contact: int(d[3] - '0')}, true
+		}
+	case "YSF":
+		return number(dgid, 70, 80, 90)
+	case "DMR":
+		if !group {
+			return number(dst, 9020, 9010, 9000)
+		}
+	}
+	return rfCommand{}, false
+}
+
+func runDirectCommand(cmd rfCommand) (string, bool) {
+	n := direct.get()
+	if n == nil {
+		return "a chamada direta está desligada", false
+	}
+	switch {
+	case cmd.Direct == "answer":
+		if err := n.Answer(true); err != nil {
+			return err.Error(), false
+		}
+		return "chamada atendida", true
+	case cmd.Direct == "hangup":
+		n.mu.Lock()
+		talking := n.session != nil
+		n.mu.Unlock()
+		if !talking {
+			_ = n.Answer(false)
+			return "chamada recusada", true
+		}
+		n.Hangup()
+		return "chamada encerrada", true
+	}
+	d := loadDirectStore()
+	if cmd.Contact > len(d.Contacts) {
+		return fmt.Sprintf("contato %d vazio", cmd.Contact), false
+	}
+	who := d.Contacts[cmd.Contact-1].Callsign
+	if err := n.Call([]string{who}, ""); err != nil {
+		return err.Error(), false
+	}
+	return "chamando " + who, true
+}
+
 func isOwnerCall(c Config, call, dmrID string) bool {
 	own, id := strings.TrimSpace(c.Callsign), strings.TrimSpace(c.DMRID)
 	return (own != "" && strings.EqualFold(strings.TrimSpace(call), own)) || (id != "" && dmrID != "" && strings.HasPrefix(dmrID, id))
@@ -134,6 +212,9 @@ func currentProfile(c Config) ProtocolProfile {
 func runRFCommand(cmd rfCommand) (string, bool) {
 	if !waitRadioFree() {
 		return "ninguém soltou o PTT a tempo, nada mudou", false
+	}
+	if cmd.Direct != "" || cmd.Contact > 0 {
+		return runDirectCommand(cmd)
 	}
 	c := loadConfig()
 	var p ProtocolProfile
@@ -205,6 +286,9 @@ func activateProfile(p ProtocolProfile) error {
 // when that transmission is a command, which is not a destination to be shown.
 func noteRFCommand(c Config, mode, call, dmrID, dst, dgid string, group bool) bool {
 	cmd, ok := parseRFCommand(mode, dst, dgid, group)
+	if !ok && direct.get() != nil {
+		cmd, ok = parseDirectCommand(mode, dst, dgid, group)
+	}
 	if !ok || !isOwnerCall(c, call, dmrID) || loadRFCommands().Off {
 		return false
 	}

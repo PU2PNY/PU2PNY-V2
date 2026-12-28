@@ -115,6 +115,7 @@ func procAlive(name string) bool {
 }
 
 func restartRadio() {
+	direct.abandon() // a change of configuration ends the Direct call
 	radioBusy.Add(1)
 	defer radioBusy.Add(-1)
 	broadcastEvent(map[string]any{"reason": "radio", "run_id": runID})

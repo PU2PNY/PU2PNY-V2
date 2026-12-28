@@ -227,6 +227,7 @@ func TestR21ScreenTime(t *testing.T) {
 	if screenIsDark() {
 		t.Fatal("a chamada não acendeu a tela")
 	}
+	time.Sleep(50 * time.Millisecond) // the wake runs on its own while the call is on
 	if screenStep(now.Add(5 * time.Hour)); screenIsDark() {
 		t.Fatal("apagou durante a conversa")
 	}
