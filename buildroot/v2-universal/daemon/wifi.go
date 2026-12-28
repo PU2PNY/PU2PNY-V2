@@ -165,14 +165,14 @@ func bootNetworkManager() {
 		if st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != "" {
 			setWifi("connecting", "Conectando à rede principal "+st.Primary.SSID+"...", nil)
 			if ip, err := connectProfile(*st.Primary, st.Country, 20); err == nil {
-				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://pu2pny-v2.local", map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
+				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 				return
 			}
 			if isBoot {
 				time.Sleep(2 * time.Second)
 				setWifi("connecting", "Tentando novamente rede principal "+st.Primary.SSID+"...", nil)
 				if ip, err := connectProfile(*st.Primary, st.Country, 22); err == nil {
-					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://pu2pny-v2.local", map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
+					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 					return
 				}
 			}
@@ -180,7 +180,7 @@ func bootNetworkManager() {
 		if st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != "" {
 			setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
 			if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
-				setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://pu2pny-v2.local", map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
+				setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
 				return
 			}
 		}
@@ -386,7 +386,7 @@ func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
 		"ok":          true,
 		"state":       "connecting",
 		"eta_seconds": 30,
-		"resume_urls": []string{"http://pu2pny-v2.local", "http://pu2pny.local"},
+		"resume_urls": resumeNames(),
 		"message":     "O hotspot vai desconectar do AP PU2PNY-V2 e conectar na rede " + ssid + ". Reconecte seu dispositivo à sua rede Wi-Fi e aguarde o retorno automático em http://pu2pny-v2.local (se falhar, o AP PU2PNY-V2 volta automaticamente).",
 	})
 }
@@ -415,7 +415,7 @@ func joinNetworkTransactional(newProf WifiProfile) {
 		st.Country = country
 		_ = saveWifiProfiles(st)
 		cleanIP := strings.Split(ip, "/")[0]
-		resumeURLs := []string{"http://pu2pny-v2.local", "http://pu2pny.local"}
+		resumeURLs := resumeNames()
 		if cleanIP != "" {
 			resumeURLs = append(resumeURLs, "http://"+cleanIP)
 		}
@@ -463,7 +463,7 @@ func wifiStatusHandler(w http.ResponseWriter, r *http.Request) {
 	st := getWifi()
 	if st["state"] == "connected" {
 		if _, ok := st["resume_urls"]; !ok {
-			urls := []string{"http://pu2pny-v2.local", "http://pu2pny.local"}
+			urls := resumeNames()
 			if ip, ok := st["ip"].(string); ok && ip != "" {
 				urls = append(urls, "http://"+strings.Split(ip, "/")[0])
 			}
@@ -579,4 +579,15 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação Wi-Fi inválida"})
 	}
+}
+
+// resumeNames are the names under which the panel may be found after a change of network.
+func resumeNames() []string {
+	out := []string{}
+	for _, h := range append([]string{mdnsHost()}, mdnsHosts...) {
+		if u := "http://" + h; len(out) == 0 || out[0] != u {
+			out = append(out, u)
+		}
+	}
+	return out
 }

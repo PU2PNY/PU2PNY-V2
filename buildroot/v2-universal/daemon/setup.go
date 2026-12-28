@@ -170,7 +170,7 @@ func healthzHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "pu2pnyd", "id": deviceID(), "version": currentVersion(), "run_id": runID})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "service": "pu2pnyd", "id": deviceID(), "version": currentVersion(), "run_id": runID, "host": mdnsHost()})
 }
 
 // deviceID lets the panel recognize this same hotspot after its IP address changed,

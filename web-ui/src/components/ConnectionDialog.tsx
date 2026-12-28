@@ -36,9 +36,10 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     if (!unreachable || busy) return;
     let on = true;
     const look = () => findMoved().then((m) => { if (on && m) { setMoved(true); setOpen(true); } });
-    look();
-    const iv = window.setInterval(look, 5000);
-    return () => { on = false; clearInterval(iv); };
+    // Nome que falhou por um instante costuma voltar sozinho: não manda ninguém para o IP antes disso.
+    const first = window.setTimeout(look, /\.local$/.test(location.hostname) ? 12000 : 0);
+    const iv = window.setInterval(look, 15000);
+    return () => { on = false; clearTimeout(first); clearInterval(iv); };
   }, [unreachable, busy]);
 
   // enquanto a janela está aberta, confere mais rápido

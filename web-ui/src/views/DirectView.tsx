@@ -39,12 +39,20 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
     return () => { window.removeEventListener('pny-direct', loadChat); clearInterval(iv); };
   }, [open]);
 
+  // Logo depois de ligar, acompanha de segundo em segundo até ficar disponível.
+  const starting = Boolean(d?.enabled) && !d?.available;
+  useEffect(() => {
+    if (!starting) return;
+    const iv = window.setInterval(load, 1500);
+    return () => clearInterval(iv);
+  }, [starting]);
+
   async function run(action: string, body: any = {}) {
     setNote(['', '']);
     try {
       const r = await act(action, body);
       if (r.message && !['send', 'read'].includes(action)) setNote(['ok', r.message]);
-      load(); loadChat();
+      await load(); loadChat();
       return true;
     } catch (e: any) { setNote(['err', e.message]); return false; }
   }
@@ -80,6 +88,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   return (
     <div class={`dx ${open ? 'has-open' : ''}`}>
       {calling && <Stage d={d} live={live} me={d.name} photoOf={(c) => info(c).photo} onHang={() => run('hangup')} />}
+      {starting && d.error && <div class="banner warn" role="status">Ainda não conectou: {d.error}. Tentando de novo.</div>}
       {!calling && d.last && <div class="banner warn" role="status">Última chamada: {d.last}.</div>}
       {note[1] && <div class={`banner ${note[0] === 'err' ? 'warn' : 'info'}`} role="status">{note[1]}</div>}
 
@@ -122,8 +131,11 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
           {!cur ? (
             <div class="dx-blank">
               <Orbit call={d.name} size={120} />
-              <b>Escolha uma conversa</b>
-              <span>Ou adicione um contato para começar.</span>
+              <b>{ids.length ? 'Escolha uma conversa' : 'Comece adicionando um contato'}</b>
+              <ul>
+                <li><b>Texto:</b> abra a conversa e escreva aqui no painel.</li>
+                <li><b>Voz:</b> abra a conversa e toque em Chamar. Quando a outra pessoa atender, fale pelo PTT do seu rádio.</li>
+              </ul>
             </div>
           ) : (
             <>
