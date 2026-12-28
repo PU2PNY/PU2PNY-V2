@@ -464,7 +464,8 @@ func recordMQTTMessage(topic string, payload []byte) {
 	if mode == "DSTAR" && dir == "Network" && action == "start" && ownTimeCall(call, suffix) {
 		return // the hotspot itself telling the time
 	}
-	if dir == "RF" && (action == "start" || action == "late_entry") {
+	group := strings.EqualFold(strField(m, "group"), "yes")
+	if dir == "RF" && (action == "start" || action == "late_entry") && !noteRFCommand(cfgNow, mode, call, dmrID, dstRaw, dgidStr, group) {
 		if n, err := strconv.Atoi(dgidStr); err == nil {
 			noteRFDestination(mode, dgidLabel(n))
 		} else {
@@ -571,6 +572,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 	liveMu.Unlock()
 	if changed {
+		screenWake()
 		broadcastLiveSSE()
 	}
 	if isRFEnded {
@@ -829,18 +831,27 @@ func buildCPUInfoJSON() []byte {
 }
 
 func publishDisplayInfoMQTT() {
+	if screenIsDark() {
+		return
+	}
 	mqttPublish("info/json", buildHostConfigInfoJSON())
 	mqttPublish("info/json", buildAddressesInfoJSON())
 	mqttPublish("info/json", buildCPUInfoJSON())
 }
 
 func publishDisplayInfoMQTTWithConfig(c Config) {
+	if screenIsDark() {
+		return
+	}
 	mqttPublish("info/json", buildHostConfigInfoJSONFrom(c))
 	mqttPublish("info/json", buildAddressesInfoJSON())
 	mqttPublish("info/json", buildCPUInfoJSON())
 }
 
 func handleDisplayInfoCommand(cmd string) {
+	if screenIsDark() {
+		return
+	}
 	lc := strings.ToLower(strings.TrimSpace(cmd))
 	switch {
 	case strings.HasPrefix(lc, "config"):

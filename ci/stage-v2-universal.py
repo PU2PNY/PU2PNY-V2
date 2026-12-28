@@ -10,6 +10,7 @@ Combines:
   - Version stamp (/etc/pu2pny/version)
 """
 import argparse
+import json
 import shutil
 from pathlib import Path
 
@@ -128,6 +129,9 @@ def stage(overlay: Path, daemon: Path, version: str) -> None:
     ver_file = overlay / "etc/pu2pny/version"
     ver_file.parent.mkdir(parents=True, exist_ok=True)
     ver_file.write_text(version.strip() + "\n", encoding="utf-8")
+
+    rev = json.loads((ROOT / "ota-notas.json").read_text(encoding="utf-8"))["revisao"]
+    (overlay / "etc/pu2pny/revision").write_text(rev + "\n", encoding="utf-8")
 
     print(f"V2_UNIVERSAL_OVERLAY_STAGED version={version}")
 

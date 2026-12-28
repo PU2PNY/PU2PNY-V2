@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tarfile
 from pathlib import Path
 
@@ -35,6 +36,12 @@ def load_notes(previous: Path | None, version: str) -> tuple[str, list[dict]]:
         assert old.get("version") == version or old.get("changes") != changes, \
             "ota-notas.json ainda descreve a atualização anterior; escreva o que mudou agora"
     return title, changes
+
+
+def revision() -> str:
+    rev = json.loads(NOTES.read_text(encoding="utf-8"))["revisao"]
+    assert re.fullmatch(r"R\d+", rev), "revisao: R e o número, como R21"
+    return rev
 
 
 def allowed(target: str) -> bool:
@@ -94,6 +101,7 @@ def main() -> None:
     manifest = {
         "schema": 1,
         "version": args.version,
+        "revision": revision(),
         "kind": "Atualização",
         "package": BASE_URL + package_name,
         "sha256": sha,

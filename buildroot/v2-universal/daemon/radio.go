@@ -120,6 +120,7 @@ func restartRadio() {
 	broadcastEvent(map[string]any{"reason": "radio", "run_id": runID})
 	resetGatewayLinks()
 	endActiveCall("restart")
+	screenWake()
 	_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
 }
 

@@ -316,6 +316,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			"local":        time.Now().Format(time.RFC3339),
 			"timezone":     tz,
 			"timezone_set": timezoneSet(),
+			"ssh_active":   procAlive("dropbear"),
 			"operational":  procAlive("MMDVM-Host"),
 			"uptime_sec":   uptimeSec(),
 			"arch":         strings.TrimSpace(runOut("uname -m")),
@@ -420,7 +421,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -491,6 +492,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
 	mux.HandleFunc("/api/voice", voiceHandler)
+	mux.HandleFunc("/api/rf/commands", rfCommandsHandler)
 	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
 	mux.HandleFunc("/wizard", wizardHandler)
 	mux.HandleFunc("/api/system", systemHandler)
@@ -516,6 +518,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/display/detection", displayDetectionHandler)
 	mux.HandleFunc("/api/display/override", displayOverrideHandler)
 	mux.HandleFunc("/api/display/test", displayTestHandler)
+	mux.HandleFunc("/api/display/screen-on", screenTimeHandler)
 	mux.HandleFunc("/api/aprs", aprsHandler)
 	mux.HandleFunc("/api/aprs/message", aprsMessageHandler)
 	mux.HandleFunc("/api/direct", directHandler)
@@ -559,6 +562,7 @@ func main() {
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
 	go autoDetectDisplay()
+	go superviseScreen()
 	go func() {
 		// Start radio stack once boot settles if already configured.
 		// Probe modem hardware FIRST (before MMDVM-Host holds UART) so Simplex vs Dual is known.

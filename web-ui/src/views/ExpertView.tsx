@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { closeOp, postJSON, startOp } from '../api';
+import { api, closeOp, postJSON, startOp } from '../api';
 import { PowerPanel } from '../components/PowerPanel';
 import { VoicePanel } from '../components/VoicePanel';
 import { ChangeList, useUpdate } from '../components/Update';
-import { checkUpdate, install, reboot, rollbackTo, searchUpdate, shortVer, startDownload } from '../update';
+import { checkUpdate, install, reboot, rollbackTo, searchUpdate, fullVer, startDownload } from '../update';
 
 const QUICK_CMDS = [
   { label: 'Uptime & RAM', cmd: 'uptime && free -m' },
+  { label: 'Ver meu IP', cmd: "ip -4 -o addr show scope global | awk '{sub(/\\/.*/, \"\", $4); print ($2 ~ /^wl/ ? \"Wi-Fi\" : \"Cabo\") \": \" $4}'" },
   { label: 'IP & Rotas', cmd: 'ip -4 addr && ip route' },
   { label: 'Wi-Fi Link', cmd: 'iw dev wlan0 link' },
   { label: 'I2C / OLED', cmd: 'i2cdetect -y 1' },
@@ -41,7 +42,17 @@ export function ExpertView() {
   const [sshActive, setSshActive] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { checkUpdate(true); }, []);
+  const [ips, setIps] = useState<string[]>([]);
+  const [netName, setNetName] = useState('');
+  const loadIp = () => api('/api/dashboard').then((d) => {
+    const c = d.connectivity || {};
+    setIps(c.ipv4 || []); setNetName(c.wifi_ssid ? `Wi-Fi ${c.wifi_ssid}` : c.ethernet ? 'cabo de rede' : 'rede própria do hotspot');
+  }).catch(() => {});
+
+  useEffect(() => {
+    checkUpdate(true); loadIp();
+    api('/api/system').then((s) => setSshActive(!!s.ssh_active)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (termOutRef.current) termOutRef.current.scrollTop = termOutRef.current.scrollHeight;
@@ -170,13 +181,16 @@ export function ExpertView() {
         <section class="panel">
           <div class="panel-head">
             <h2>Atualizações</h2>
-            <span class="dim mono" style="font-size:11px">versão {shortVer(info?.current) || '—'}</span>
+          </div>
+          <div class="kv-list" style="margin-bottom:10px">
+            <div class="kv"><span>Versão instalada</span><b class="mono">{(info && fullVer(info.currentRev, info.current)) || '—'}</b></div>
+            <div class="kv"><span>Última versão publicada</span><b class={`mono ${info?.available ? 'warn' : 'ok'}`}>{info?.checkError ? 'não consultada' : (info && fullVer(info.latestRev, info.latest)) || '—'}</b></div>
           </div>
           {info?.checkError ? (
             <p class="warn" style="margin:0 0 10px">Não foi possível consultar agora. Confira a internet e tente de novo.</p>
           ) : info?.available ? (
             <>
-              <strong>Atualização {shortVer(info.latest)}</strong>
+              <strong>O que muda</strong>
               <ChangeList items={info.changes} />
             </>
           ) : (
@@ -213,11 +227,25 @@ export function ExpertView() {
           <div class="btn-row" style="margin-bottom:12px">
             <button type="button" class="btn" onClick={generateReport}>Gerar relatório</button>
             <a class="btn" href="/api/diagnostics/download">Baixar relatório</a>
-            <button type="button" class="btn" onClick={() => toggleSsh(!sshActive)}>{sshActive ? 'Desativar SSH' : 'Ativar SSH (22)'}</button>
             <button type="button" class="btn danger" onClick={factoryReset}>Reset de fábrica</button>
           </div>
         </section>
       </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Rede e acesso SSH</h2>
+          <span class={`chip ${sshActive ? 'live-rx' : 'live-stby'}`}>{sshActive ? 'SSH ligado' : 'SSH desligado'}</span>
+        </div>
+        <div class="kv-list">
+          <div class="kv"><span>IP do hotspot{netName ? ` (${netName})` : ''}</span><b class="mono ip-now">{ips.join(', ') || '—'}</b></div>
+          {sshActive && ips[0] && <div class="kv"><span>Comando para entrar por SSH</span><b class="mono">ssh root@{ips[0]}</b></div>}
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button type="button" class="btn" onClick={loadIp}>Atualizar IP</button>
+          <button type="button" class="btn" onClick={() => toggleSsh(!sshActive)}>{sshActive ? 'Desativar SSH' : 'Ativar SSH (porta 22)'}</button>
+        </div>
+      </section>
 
       <VoicePanel />
       <PowerPanel />

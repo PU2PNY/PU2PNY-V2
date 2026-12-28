@@ -64,7 +64,7 @@ func stampedReport() string {
 	fmt.Fprintf(&b, "indicativo: %s\n", call)
 	fmt.Fprintf(&b, "operador: %s\n", name)
 	fmt.Fprintf(&b, "data (UTC): %s\n", time.Now().UTC().Format(time.RFC3339))
-	fmt.Fprintf(&b, "versão: %s\nhostname: %s\n", currentVersion(), hostname())
+	fmt.Fprintf(&b, "versão: %s %s\nhostname: %s\n", currentRevision(), currentVersion(), hostname())
 	fmt.Fprintf(&b, "================================================\n\n")
 	fmt.Fprintf(&b, "[registro das atualizações: antes e depois]\n%s\n\n", nonEmpty(tailLines(updateLogPath(), 120), "nenhuma atualização registrada"))
 	b.WriteString(buildReport())
@@ -110,6 +110,11 @@ func stampedReport() string {
 	return sanitize(b.String())
 }
 
+// currentRevision is the friendly number of this version (R21); older ones had none.
+func currentRevision() string {
+	return readTrim(filepath.Join(filepath.Dir(otaVersionFile), "revision"))
+}
+
 // ---- OTA manifest & download -----------------------------------------------
 
 type otaManifest struct {
@@ -119,6 +124,7 @@ type otaManifest struct {
 	Package  string `json:"package"`
 	Sha256   string `json:"sha256"`
 	Notes    string `json:"notes"`
+	Revision string `json:"revision,omitempty"` // R21, for people
 	Kind     string `json:"kind,omitempty"` // Correção or Adição de serviço
 	// Plain-language list shown to the operator.
 	Changes []otaChange `json:"changes,omitempty"`
@@ -507,9 +513,10 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		if hasStaged {
 			up["staged"] = map[string]any{"verified": true, "version": stagedV}
 		}
-		resp := map[string]any{"current": cur, "updater": up}
+		resp := map[string]any{"current": cur, "updater": up, "current_revision": currentRevision()}
 		if m, err := fetchManifestCached(ctx, forceCheck); err == nil {
 			resp["latest"] = m.Version
+			resp["latest_revision"] = m.Revision
 			resp["available"] = m.Version != cur
 			resp["notes"] = m.Notes
 			resp["changes"] = m.Changes

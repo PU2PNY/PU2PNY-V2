@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { movedUrl } from '../moved';
-import { Change, checkUpdate, closeUpdate, install, Phase, shortVer, startDownload, subscribeUpdate, UpdateState } from '../update';
+import { Change, checkUpdate, closeUpdate, install, fullVer, Phase, startDownload, subscribeUpdate, UpdateState } from '../update';
 
 export function useUpdate(): UpdateState {
   const [s, set] = useState<UpdateState>(null as any);
@@ -24,7 +24,7 @@ export function UpdateBanner() {
   return (
     <div class="update-banner blink" role="status">
       <div class="upd-text">
-        <strong>Nova atualização {shortVer(u.info.latest)}</strong>
+        <strong>Nova atualização {fullVer(u.info.latestRev, u.info.latest)}</strong>
         <ChangeList items={u.info.changes} />
       </div>
       <div class="btn-row">
@@ -61,8 +61,8 @@ export function UpdateDialog() {
   const at = STEPS.findIndex((s) => s.id === phase);
   const steps = u.kind === 'reboot' ? STEPS.slice(2) : u.kind === 'rollback' ? STEPS.slice(1) : STEPS;
   const title: Record<Phase, string> = {
-    closed: '', checking: 'Procurando atualização', none: 'Seu hotspot está atualizado', found: `Nova atualização ${shortVer(u.info.latest)}`, offline: 'Não deu para procurar agora',
-    downloading: `Baixando a atualização ${shortVer(u.info.latest)}`, ready: 'Download concluído: 100%',
+    closed: '', checking: 'Procurando atualização', none: 'Seu hotspot está atualizado', found: `Nova atualização ${fullVer(u.info.latestRev, u.info.latest)}`, offline: 'Não deu para procurar agora',
+    downloading: `Baixando a atualização ${fullVer(u.info.latestRev, u.info.latest)}`, ready: 'Download concluído: 100%',
     backup: 'Instalando a atualização', installing: u.kind === 'rollback' ? 'Reinstalando a versão anterior' : 'Instalando a atualização',
     restarting: 'O hotspot está reiniciando', done: 'Tudo pronto', error: 'Não deu certo', setup: 'O hotspot está reiniciando',
   };
@@ -79,7 +79,7 @@ export function UpdateDialog() {
       )}
       {phase === 'none' && (
         <>
-          <p role="status">Não há atualização nova. Você já usa a última versão ({shortVer(u.info.current) || '—'}).</p>
+          <p role="status">Não há atualização nova. Você já usa a última versão ({fullVer(u.info.currentRev, u.info.current) || '—'}).</p>
           <div class="btn-row end"><button type="button" class="btn primary" autoFocus onClick={closeUpdate}>Sair</button></div>
         </>
       )}
