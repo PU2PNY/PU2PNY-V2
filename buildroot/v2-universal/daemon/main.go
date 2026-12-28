@@ -551,6 +551,7 @@ func main() {
 	go bootNetworkManager()
 	go startMQTTLiveSubscriber()
 	go startAutoHostSync()
+	go startUpdateWatch()
 	go superviseGateways()
 	go superviseLive()
 	go startOperatorSaver()

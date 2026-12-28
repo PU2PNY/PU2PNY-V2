@@ -188,7 +188,7 @@ export function App() {
           } catch {}
         });
         es.addEventListener('restart', (e: any) => {
-          try { const d = JSON.parse(e.data); if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
+          try { const d = JSON.parse(e.data); if (d.reason === 'update') checkUpdatesSilently(); else if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
         });
         es.addEventListener('meter', (e: any) => {
           try {

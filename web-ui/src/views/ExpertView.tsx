@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { closeOp, postJSON, startOp } from '../api';
 import { PowerPanel } from '../components/PowerPanel';
 import { ChangeList, useUpdate } from '../components/Update';
-import { checkUpdate, install, reboot, rollbackTo, shortVer, startDownload } from '../update';
+import { checkUpdate, install, reboot, rollbackTo, searchUpdate, shortVer, startDownload } from '../update';
 
 const QUICK_CMDS = [
   { label: 'Uptime & RAM', cmd: 'uptime && free -m' },
@@ -185,7 +185,7 @@ export function ExpertView() {
             {info?.available && (info.staged
               ? <button type="button" class="btn primary" onClick={install}>Instalar agora</button>
               : <button type="button" class="btn primary" onClick={startDownload}>Baixar</button>)}
-            <button type="button" class="btn" onClick={() => checkUpdate(true)}>Verificar agora</button>
+            <button type="button" class="btn" onClick={searchUpdate}>Verificar agora</button>
           </div>
           {backups.length > 0 && (
             <details class="fold" style="margin-top:12px">

@@ -167,7 +167,7 @@ jobs:
           sudo losetup -d "$loop"
           trap - EXIT
 
-          IMG_REV="r18"
+          IMG_REV="r19"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           IMG_BASE="pu2pny-v2-${IMG_REV}-${SHORT_SHA}"
           echo "IMG_REV=$IMG_REV" >> "$GITHUB_ENV"

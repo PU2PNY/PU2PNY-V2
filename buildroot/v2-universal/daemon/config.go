@@ -1009,7 +1009,7 @@ Longitude=%.4f
 Height=0
 Location=%s
 Description=PU2PNY-V2
-URL=https://pu2pny.local
+URL=https://pu2pny-v2.local
 
 [XLX Network]
 Enabled=%d
@@ -1221,7 +1221,7 @@ latitude=%.4f
 longitude=%.4f
 description1=PU2PNY-V2
 description2=Hotspot
-url=https://pu2pny.local
+url=https://pu2pny-v2.local
 language=%s
 
 [ircddb_1]

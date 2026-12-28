@@ -3,7 +3,7 @@ import { findMoved, openMoved } from './moved';
 
 export interface Change { kind: string; text: string }
 export interface UpdateInfo { available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
-export type Phase = 'closed' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
+export type Phase = 'closed' | 'checking' | 'none' | 'found' | 'offline' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
 export type Kind = 'update' | 'rollback' | 'reboot';
 export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; kind: Kind; moved: boolean }
 
@@ -36,6 +36,15 @@ export async function checkUpdate(force = false) {
   try {
     set({ info: readInfo(await api(`/api/update${force ? '?refresh=1' : ''}`, { timeoutMs: 18000 })) });
   } catch (e: any) { if (force) set({ info: { ...st.info, checkError: e.message } }); }
+}
+
+/** Botão "Verificar agora": mostra a janela enquanto procura e depois o resultado. */
+export async function searchUpdate() {
+  if (st.phase !== 'closed') return;
+  set({ phase: 'checking', error: '', kind: 'update' });
+  await Promise.all([checkUpdate(true), wait(1200)]);
+  if ((st.phase as Phase) !== 'checking') return;
+  set({ phase: st.info.checkError ? 'offline' : st.info.available ? 'found' : 'none' });
 }
 
 const fail = (error: string) => set({ phase: 'error', error });

@@ -369,7 +369,7 @@ func connectivityV3() map[string]any {
 		"wifi":               staUp,
 		"ap_active":          apActive,
 		"ap_ssid":            "PU2PNY-V2",
-		"mdns_host":          "pu2pny.local",
+		"mdns_host":          "pu2pny-v2.local",
 	}
 	if client != "" {
 		c["ipv4"] = ipv4Of(client)

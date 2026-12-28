@@ -1,33 +1,21 @@
 {
-  "titulo": "Tela Nextion, voz do DMR e modo semipúblico",
+  "titulo": "Endereço do painel, busca de atualização e módulos do D-Star",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "A tela Nextion ligada na placa MMDVM não mostrava nada no modo recomendado."
+      "tipo": "Melhorado",
+      "texto": "O endereço do painel agora é http://pu2pny-v2.local em todas as telas."
     },
     {
       "tipo": "Novo",
-      "texto": "A tela Nextion é identificada sozinha, sem precisar escolher o formato."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "No DMR, o aviso de conexão não se mistura mais com a voz do servidor."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Modo Semipúblico: você escolhe quem pode falar pelo seu hotspot."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Aviso na tela quando o rádio reinicia, até conectar de novo."
+      "texto": "O hotspot procura atualização sozinho toda vez que conecta na internet."
     },
     {
       "tipo": "Melhorado",
-      "texto": "A lista de servidores é atualizada sempre que o hotspot liga."
+      "texto": "Em Expert, o botão Verificar agora mostra quando está procurando e avisa se não há nada novo."
     },
     {
       "tipo": "Melhorado",
-      "texto": "O hotspot percebe quando o Wi-Fi trava e reconecta sozinho."
+      "texto": "No D-Star ficou mais fácil escolher o módulo do refletor, de A a Z."
     }
   ]
 }

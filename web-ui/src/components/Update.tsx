@@ -61,7 +61,8 @@ export function UpdateDialog() {
   const at = STEPS.findIndex((s) => s.id === phase);
   const steps = u.kind === 'reboot' ? STEPS.slice(2) : u.kind === 'rollback' ? STEPS.slice(1) : STEPS;
   const title: Record<Phase, string> = {
-    closed: '', downloading: `Baixando a atualização ${shortVer(u.info.latest)}`, ready: 'Download concluído: 100%',
+    closed: '', checking: 'Procurando atualização', none: 'Seu hotspot está atualizado', found: `Nova atualização ${shortVer(u.info.latest)}`, offline: 'Não deu para procurar agora',
+    downloading: `Baixando a atualização ${shortVer(u.info.latest)}`, ready: 'Download concluído: 100%',
     backup: 'Instalando a atualização', installing: u.kind === 'rollback' ? 'Reinstalando a versão anterior' : 'Instalando a atualização',
     restarting: 'O hotspot está reiniciando', done: 'Tudo pronto', error: 'Não deu certo', setup: 'O hotspot está reiniciando',
   };
@@ -69,6 +70,36 @@ export function UpdateDialog() {
     <dialog ref={ref} class="pny-dialog upd" aria-labelledby="upd-title" onCancel={(e) => { e.preventDefault(); if (!locked && phase !== 'done') closeUpdate(); }}>
       <h1 id="upd-title">{title[phase]}</h1>
       {locked && <p class="upd-warn" role="alert">Não feche nem saia desta tela, e não tire o hotspot da tomada.</p>}
+
+      {phase === 'checking' && (
+        <>
+          <div class="prog-track"><div class="prog-bar indet" /></div>
+          <p role="status">Aguarde, estou vendo se existe uma versão nova.</p>
+        </>
+      )}
+      {phase === 'none' && (
+        <>
+          <p role="status">Não há atualização nova. Você já usa a última versão ({shortVer(u.info.current) || '—'}).</p>
+          <div class="btn-row end"><button type="button" class="btn primary" autoFocus onClick={closeUpdate}>Sair</button></div>
+        </>
+      )}
+      {phase === 'found' && (
+        <>
+          <ChangeList items={u.info.changes} />
+          <div class="btn-row end">
+            <button type="button" class="btn" onClick={closeUpdate}>Sair</button>
+            {u.info.staged
+              ? <button type="button" class="btn primary" onClick={install}>Instalar agora</button>
+              : <button type="button" class="btn primary" onClick={startDownload}>Baixar</button>}
+          </div>
+        </>
+      )}
+      {phase === 'offline' && (
+        <>
+          <p role="status">Confira se o hotspot está com internet e tente de novo.</p>
+          <div class="btn-row end"><button type="button" class="btn primary" autoFocus onClick={closeUpdate}>Sair</button></div>
+        </>
+      )}
 
       {phase === 'downloading' && (
         <>

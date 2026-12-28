@@ -63,7 +63,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
     const ssid = ssidManual.trim() || ssidSel;
     if (!ssid) return;
     if (formMode === 'primary') {
-      if (!confirm(`O hotspot vai desconectar da rede atual (ou AP PU2PNY-V2) e conectar em "${ssid}". Conecte seu aparelho na mesma rede e aguarde o retorno em http://pu2pny.local. Continuar?`)) return;
+      if (!confirm(`O hotspot vai desconectar da rede atual (ou AP PU2PNY-V2) e conectar em "${ssid}". Conecte seu aparelho na mesma rede e aguarde o retorno em http://pu2pny-v2.local. Continuar?`)) return;
       const op = startOp(`Conectando em ${ssid}`, 'Trocando rede Wi-Fi. Se falhar, a rede anterior ou o AP PU2PNY-V2 retorna automaticamente...');
       try {
         await postJSON('/api/network/connect', { ssid, password: pass, label }, 10000).catch(() => ({}));
@@ -80,16 +80,16 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
             if (st.state === 'error' || st.state === 'recovery_ap') throw new Error(st.message || 'Falha ao conectar; rede anterior restaurada.');
           } catch (e: any) {
             if (/Falha|restaurada/i.test(e?.message || '')) throw e;
-            op.step(`Aguardando o hotspot reaparecer em http://pu2pny.local (${ssid})...`);
+            op.step(`Aguardando o hotspot reaparecer em http://pu2pny-v2.local (${ssid})...`);
             try {
-              await fetch(`http://pu2pny.local/healthz?ts=${Date.now()}`, { mode: 'no-cors', cache: 'no-store' });
-              op.done('Conexão restabelecida em http://pu2pny.local!');
-              window.setTimeout(() => location.replace('http://pu2pny.local/internet'), 900);
+              await fetch(`http://pu2pny-v2.local/healthz?ts=${Date.now()}`, { mode: 'no-cors', cache: 'no-store' });
+              op.done('Conexão restabelecida em http://pu2pny-v2.local!');
+              window.setTimeout(() => location.replace('http://pu2pny-v2.local/internet'), 900);
               return;
             } catch {}
           }
         }
-        op.error('Verifique se o seu dispositivo voltou à rede Wi-Fi e acesse http://pu2pny.local.');
+        op.error('Verifique se o seu dispositivo voltou à rede Wi-Fi e acesse http://pu2pny-v2.local.');
       } catch (e: any) {
         op.error(e.message);
       }
@@ -144,7 +144,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
             <div class="kv"><span>Rede Wi-Fi</span><b class="mono">{conn.wifi_ssid || '—'}</b></div>
             <div class="kv"><span>Sinal</span><b class="mono">{conn.wifi_signal != null ? `${conn.wifi_signal}% (${conn.wifi_rssi_dbm} dBm)` : '—'}</b></div>
             <div class="kv"><span>IP</span><b class="mono">{(conn.ipv4 || []).join(', ') || '—'}</b></div>
-            <div class="kv"><span>Endereço do painel</span><b class="mono">http://pu2pny.local</b></div>
+            <div class="kv"><span>Endereço do painel</span><b class="mono">http://pu2pny-v2.local</b></div>
           </div>
         </section>
 

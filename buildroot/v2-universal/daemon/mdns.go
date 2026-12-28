@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-// Zero-dependency RFC 6762 mDNS responder for pu2pny.local and pu2pny-v2.local.
+// Zero-dependency RFC 6762 mDNS responder for pu2pny-v2.local (official) and pu2pny.local (old name, still answered).
 // Runs in ~0 MB overhead with no D-Bus/Avahi dependency and always resolves to
 // the hotspot's active Ethernet, Wi-Fi STA, or Recovery AP IPv4 address.
 
 var (
 	mdnsRunning atomic.Bool
-	mdnsHosts   = []string{"pu2pny.local", "pu2pny-v2.local"}
+	mdnsHosts   = []string{"pu2pny-v2.local", "pu2pny.local"}
 )
 
 func activePrimaryIPv4() net.IP {

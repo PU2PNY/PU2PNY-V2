@@ -13,7 +13,7 @@ const DEFS: Record<string, { label: string; help: string; families: [string, str
   },
   DSTAR: {
     label: 'D-Star',
-    help: 'XLX, REF/DPlus, XRF/DExtra e DCS · Módulo local RPT1 (padrão B) e módulo remoto A–Z.',
+    help: 'XLX, REF/DPlus, XRF/DExtra e DCS · Escolha o refletor e o módulo, de A a Z.',
     families: [['XLX', 'XLX'], ['DPlus', 'REF / DPlus'], ['DExtra', 'XRF / DExtra'], ['DCS', 'DCS']],
   },
   YSF: {
@@ -537,25 +537,17 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           )}
 
           {selected === 'DSTAR' && (
-            <div class="grid-2" style="margin-bottom:10px">
-              <div class="field">
-                <label>Módulo local (RPT1)</label>
-                <select value={dstarLocal} onChange={(e: any) => setDstarLocal(e.currentTarget.value)}>
-                  {['A', 'B', 'C', 'D'].map((m) => <option key={m} value={m}>{m}{m === 'B' ? ' (padrão)' : ''}</option>)}
-                </select>
-              </div>
-              <div class="field">
-                <label>Módulo remoto refletor</label>
-                <select value={remoteMod} onChange={(e: any) => setRemoteMod(e.currentTarget.value)}>
-                  {AZ.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              </div>
+            <div class="field" style="margin-bottom:10px">
+              <label>Módulo do refletor (A a Z)</label>
+              <select value={remoteMod} onChange={(e: any) => setRemoteMod(e.currentTarget.value)}>
+                {AZ.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
             </div>
           )}
 
           {showModule && selected !== 'DSTAR' && (
             <div class="field" style="margin-bottom:10px">
-              <label>Módulo remoto (A–Z)</label>
+              <label>Módulo do refletor (A a Z)</label>
               <select value={remoteMod} onChange={(e: any) => setRemoteMod(e.currentTarget.value)}>
                 {AZ.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
@@ -671,6 +663,14 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           <details class="fold" style="margin-bottom:12px">
             <summary>Ajustes avançados</summary>
             <div class="grid-3" style="margin-top:8px">
+              {selected === 'DSTAR' && (
+                <div class="field">
+                  <label>Módulo do seu rádio (RPT1)</label>
+                  <select value={dstarLocal} onChange={(e: any) => setDstarLocal(e.currentTarget.value)}>
+                    {['A', 'B', 'C', 'D'].map((m) => <option key={m} value={m}>{m}{m === 'B' ? ' (padrão)' : ''}</option>)}
+                  </select>
+                </div>
+              )}
               <div class="field"><label>Nome</label><input value={serverName} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
               <div class="field"><label>Host / IP</label><input value={address} onInput={(e: any) => setAddress(e.currentTarget.value)} /></div>
               <div class="field"><label>Porta</label><input type="number" value={port} onInput={(e: any) => setPort(e.currentTarget.value)} placeholder={selected === 'DSTAR' ? 'Auto' : '62031'} /></div>
