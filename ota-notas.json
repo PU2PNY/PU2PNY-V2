@@ -1,22 +1,18 @@
 {
-  "revisao": "R23",
-  "titulo": "Endereço do painel e página Direct corrigidos",
+  "revisao": "R24",
+  "titulo": "Endereço pu2pny-v2.local firme no Wi-Fi e Direct atualiza na hora",
   "mudancas": [
     {
       "tipo": "Corrigido",
-      "texto": "A página Direct abre na hora ao tocar em Ficar disponível, sem precisar atualizar a página."
+      "texto": "O endereço pu2pny-v2.local continua funcionando depois de conectar no Wi-Fi, sem mandar para o IP sem necessidade."
     },
     {
       "tipo": "Corrigido",
-      "texto": "Com dois hotspots na mesma casa, cada um tem o seu endereço: pu2pny-v2.local e pu2pny-v2-2.local."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "Se a conexão falhar, o painel procura primeiro pelo nome e só depois mostra o IP."
+      "texto": "Ao ativar a chamada direta no menu Direct, a tela abre na hora, sem precisar recarregar a página."
     },
     {
       "tipo": "Melhorado",
-      "texto": "A página Direct explica como conversar por texto e por voz."
+      "texto": "Na troca do Wi-Fi inicial, o hotspot anuncia o nome na rede imediatamente e responde também por unicast."
     }
   ]
 }

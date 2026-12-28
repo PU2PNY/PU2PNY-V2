@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -15,13 +16,26 @@ import (
 var (
 	mdnsRunning atomic.Bool
 	mdnsHosts   = []string{"pu2pny-v2.local", "pu2pny.local"}
+	mdnsKick    = make(chan struct{}, 1)
 )
 
-func activePrimaryIPv4() net.IP {
-	for _, ifc := range []string{"eth0", apIface} {
-		for _, s := range ipv4Of(ifc) {
+func kickMDNS() {
+	select {
+	case mdnsKick <- struct{}{}:
+	default:
+	}
+}
+
+func isAPIPv4(ip net.IP) bool {
+	return ip != nil && ip.Equal(net.IPv4(10, 43, 0, 1))
+}
+
+func activePrimaryIfaceAndIP() (*net.Interface, net.IP) {
+	for _, name := range []string{"eth0", apIface} {
+		for _, s := range ipv4Of(name) {
 			if ip := net.ParseIP(s).To4(); ip != nil && !ip.IsLoopback() {
-				return ip
+				ifi, _ := net.InterfaceByName(name)
+				return ifi, ip
 			}
 		}
 	}
@@ -35,13 +49,34 @@ func activePrimaryIPv4() net.IP {
 			for _, a := range addrs {
 				if ipnet, ok := a.(*net.IPNet); ok {
 					if ip4 := ipnet.IP.To4(); ip4 != nil {
-						return ip4
+						ifi := ifc
+						return &ifi, ip4
 					}
 				}
 			}
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+func activePrimaryIPv4() net.IP {
+	_, ip := activePrimaryIfaceAndIP()
+	return ip
+}
+
+func configureMDNSSocket(conn *net.UDPConn, ip4 net.IP) {
+	v4 := ip4.To4()
+	if v4 == nil || conn == nil {
+		return
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = raw.Control(func(fd uintptr) {
+		_ = syscall.SetsockoptInet4Addr(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_IF, [4]byte{v4[0], v4[1], v4[2], v4[3]})
+		_ = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_TTL, 255)
+	})
 }
 
 func encodeDNSName(name string) []byte {
@@ -145,7 +180,12 @@ func legacyMDNS(query, reply []byte) []byte {
 	return out
 }
 
-func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
+type mdnsReply struct {
+	pkt     []byte
+	unicast bool
+}
+
+func handleMDNSQueryDetailed(pkt []byte, ip4 net.IP) []mdnsReply {
 	if len(pkt) < 12 || ip4 == nil || ip4.To4() == nil {
 		return nil
 	}
@@ -156,24 +196,40 @@ func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
 	txID := binary.BigEndian.Uint16(pkt[0:2])
 	qdCount := int(binary.BigEndian.Uint16(pkt[4:6]))
 	off := 12
-	var replies [][]byte
+	var replies []mdnsReply
 	for i := 0; i < qdCount && off < len(pkt); i++ {
 		name, next, ok := decodeDNSName(pkt, off)
 		if !ok || next+4 > len(pkt) {
 			break
 		}
 		qtype := binary.BigEndian.Uint16(pkt[next : next+2])
+		qclass := binary.BigEndian.Uint16(pkt[next+2 : next+4])
+		unicast := qclass&0x8000 != 0
 		off = next + 4
 		for _, host := range mdnsName.names() {
 			if name != host {
 				continue
 			}
+			var p []byte
 			if qtype != 1 && qtype != 255 { // neither A nor ANY
-				replies = append(replies, mdnsNoRecord(txID, host))
+				p = mdnsNoRecord(txID, host)
 			} else {
-				replies = append(replies, buildMDNSResponse(txID, host, ip4))
+				p = buildMDNSResponse(txID, host, ip4)
 			}
+			replies = append(replies, mdnsReply{pkt: p, unicast: unicast})
 		}
+	}
+	return replies
+}
+
+func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
+	detailed := handleMDNSQueryDetailed(pkt, ip4)
+	if len(detailed) == 0 {
+		return nil
+	}
+	replies := make([][]byte, 0, len(detailed))
+	for _, r := range detailed {
+		replies = append(replies, r.pkt)
 	}
 	return replies
 }
@@ -182,24 +238,41 @@ func handleMDNSQuery(pkt []byte, ip4 net.IP) [][]byte {
 // have not run out, so one lost question on the Wi-Fi does not make the panel vanish. When
 // the address changes, or nothing was heard for some minutes, it closes the socket: the new
 // one joins the group again on the current network.
-func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, ready *atomic.Bool, heard *atomic.Int64, done <-chan struct{}) {
-	first := activePrimaryIPv4()
+func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface, first net.IP, ready *atomic.Bool, heard *atomic.Int64, done <-chan struct{}) {
 	ask := func(q []byte) { _, _ = conn.WriteToUDP(q, mcast) }
-	if first != nil {
+	onAP := isAPIPv4(first)
+	if first != nil && !onAP {
 		mdnsName.choose(ask)
 	}
 	ready.Store(true)
+	if first != nil && !onAP {
+		for k := 0; k < 2; k++ {
+			for _, host := range mdnsName.names() {
+				ask(buildMDNSResponse(0, host, first))
+			}
+			if k == 0 {
+				select {
+				case <-done:
+					return
+				case <-mdnsKick:
+					_ = conn.Close()
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		}
+	}
 	for i := 0; ; i++ {
-		ip4 := activePrimaryIPv4()
-		if !ip4.Equal(first) || time.Since(time.Unix(heard.Load(), 0)) > 5*time.Minute {
+		curIfi, ip4 := activePrimaryIfaceAndIP()
+		if !ip4.Equal(first) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) || time.Since(time.Unix(heard.Load(), 0)) > 5*time.Minute {
 			_ = conn.Close()
 			return
 		}
-		if ip4 != nil {
+		if ip4 != nil && !isAPIPv4(ip4) {
 			before := strings.Join(mdnsName.names(), " ")
 			mdnsName.review(ip4, ask)
 			names := mdnsName.names()
-			if i < 2 || i%9 == 0 || before != strings.Join(names, " ") {
+			if i < 3 || i%4 == 0 || before != strings.Join(names, " ") {
 				for _, host := range names {
 					ask(buildMDNSResponse(0, host, ip4))
 				}
@@ -209,6 +282,9 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, ready *atomic.Bool, hea
 		select {
 		case <-done:
 			return
+		case <-mdnsKick:
+			_ = conn.Close()
+			return
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -217,18 +293,34 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, ready *atomic.Bool, hea
 func startMDNS() {
 	mcast := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 	for {
-		conn, err := net.ListenMulticastUDP("udp4", nil, mcast)
-		if err != nil {
+		ifi, ip4 := activePrimaryIfaceAndIP()
+		if ip4 == nil {
 			mdnsRunning.Store(false)
-			time.Sleep(5 * time.Second)
+			select {
+			case <-mdnsKick:
+			case <-time.After(time.Second):
+			}
 			continue
 		}
+		conn, err := net.ListenMulticastUDP("udp4", ifi, mcast)
+		if err != nil && ifi != nil {
+			conn, err = net.ListenMulticastUDP("udp4", nil, mcast)
+		}
+		if err != nil {
+			mdnsRunning.Store(false)
+			select {
+			case <-mdnsKick:
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+		configureMDNSSocket(conn, ip4)
 		mdnsRunning.Store(true)
 		done := make(chan struct{})
 		var ready atomic.Bool
 		var heard atomic.Int64
 		heard.Store(time.Now().Unix())
-		go announceMDNS(conn, mcast, &ready, &heard, done)
+		go announceMDNS(conn, mcast, ifi, ip4, &ready, &heard, done)
 		buf := make([]byte, 9000)
 		for {
 			n, src, err := conn.ReadFromUDP(buf)
@@ -237,20 +329,26 @@ func startMDNS() {
 			}
 			heard.Store(time.Now().Unix())
 			mdnsName.heard(buf[:n])
-			ip4 := activePrimaryIPv4()
-			if ip4 == nil || !ready.Load() {
+			curIP := activePrimaryIPv4()
+			if curIP == nil || !ready.Load() {
 				continue
 			}
-			for _, reply := range handleMDNSQuery(buf[:n], ip4) {
-				_, _ = conn.WriteToUDP(reply, mcast)
+			for _, reply := range handleMDNSQueryDetailed(buf[:n], curIP) {
+				mcastReply := append([]byte(nil), reply.pkt...)
+				if len(mcastReply) >= 2 {
+					mcastReply[0], mcastReply[1] = 0, 0 // RFC 6762 §18.1
+				}
+				_, _ = conn.WriteToUDP(mcastReply, mcast)
 				if src != nil && src.Port != 5353 {
-					_, _ = conn.WriteToUDP(legacyMDNS(buf[:n], reply), src)
+					_, _ = conn.WriteToUDP(legacyMDNS(buf[:n], reply.pkt), src)
+				} else if src != nil && reply.unicast {
+					_, _ = conn.WriteToUDP(reply.pkt, src)
 				}
 			}
 		}
 		close(done)
 		_ = conn.Close()
 		mdnsRunning.Store(false)
-		time.Sleep(time.Second)
+		time.Sleep(300 * time.Millisecond)
 	}
 }

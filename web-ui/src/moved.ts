@@ -13,13 +13,13 @@ export function rememberDevice(v?: string, addr?: string, name?: string) {
 }
 export const movedUrl = () => found;
 
-async function ask(url: string): Promise<{ run: string; url: string }> {
+async function ask(url: string): Promise<{ run: string; url: string; host: string }> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 4000);
   try {
     const d = await (await fetch(`${url}/healthz`, { cache: 'no-store', signal: ctl.signal })).json();
     if (d.id !== id) throw new Error('outro hotspot');
-    return { run: d.run_id || '', url };
+    return { run: d.run_id || '', url, host: typeof d.host === 'string' ? d.host : '' };
   } finally { clearTimeout(t); }
 }
 
@@ -29,10 +29,34 @@ export async function findMoved(): Promise<{ run: string } | null> {
   try {
     // O nome vem primeiro, porque continua valendo se o roteador trocar o endereço. O IP
     // responde mais rápido, então só entra se nenhum nome responder.
-    const m = await Promise.any(other([`http://${host}`, 'http://pu2pny-v2.local', 'http://pu2pny.local']).map(ask))
-      .catch(() => Promise.any(other(ip ? [`http://${ip}`] : []).map(ask)));
+    const names = [`http://${host}`, 'http://pu2pny-v2.local', 'http://pu2pny.local', 'http://pu2pny-v2-2.local', 'http://pu2pny-v2-3.local'];
+    const m = await Promise.any(other(names).map(ask));
     found = m.url;
     return { run: m.run };
-  } catch { return null; }
+  } catch {
+    if (!ip) return null;
+    try {
+      const m = await ask(`http://${ip}`);
+      if (m.host && /^[a-z0-9-]+\.local$/.test(m.host)) {
+        host = m.host;
+        const nameUrl = `http://${m.host}`;
+        if (nameUrl !== location.origin) {
+          try {
+            const byName = await ask(nameUrl);
+            found = nameUrl;
+            return { run: byName.run };
+          } catch {}
+        } else {
+          // O próprio nome .local desta aba pode ter falhado por um instante; confirma antes de sugerir o IP.
+          try {
+            await ask(location.origin);
+            return null;
+          } catch {}
+        }
+      }
+      found = m.url;
+      return { run: m.run };
+    } catch { return null; }
+  }
 }
 export const openMoved = () => location.replace(found + location.pathname);

@@ -162,6 +162,16 @@ func (a *directApp) supervise() {
 	}
 }
 
+func (a *directApp) setErr(msg string) {
+	a.mu.Lock()
+	changed := a.err != msg
+	a.err = msg
+	a.mu.Unlock()
+	if changed {
+		broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
+	}
+}
+
 func (a *directApp) step() {
 	a.stepMu.Lock()
 	defer a.stepMu.Unlock()
@@ -174,10 +184,22 @@ func (a *directApp) step() {
 		n.Close()
 		a.mu.Lock()
 		a.node = nil
+		a.err = ""
 		a.mu.Unlock()
 		n = nil
+		if !on {
+			broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
+		}
 	}
-	if n != nil || !on || !directNameRx.MatchString(call) || !internetUp() || time.Now().Year() < 2025 {
+	if n != nil || !on || !directNameRx.MatchString(call) {
+		return
+	}
+	if !internetUp() {
+		a.setErr("sem acesso à internet no momento")
+		return
+	}
+	if time.Now().Year() < 2025 {
+		a.setErr("acertando o relógio do hotspot")
 		return
 	}
 	keys, _, err := loadDirectKeys()
@@ -188,13 +210,14 @@ func (a *directApp) step() {
 		}
 		n, err = newDirectNode(a, keys, name, map[bool]string{false: directServer}[st.NoServer], directDefaults, false)
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.err = ""; err != nil {
-		a.err = err.Error()
+	if err != nil {
+		a.setErr(err.Error())
 		return
 	}
+	a.mu.Lock()
+	a.err = ""
 	a.node = n
+	a.mu.Unlock()
 	go n.friends(friendKeys(n))
 	broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 }
@@ -490,12 +513,7 @@ func checkContacts() {
 	}
 }
 
-func directHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "GET", http.StatusMethodNotAllowed)
-		return
-	}
-	checkContacts()
+func directPayload() map[string]any {
 	n := direct.get()
 	d, out := loadDirectStore(), directSummary()
 	contacts := []map[string]any{}
@@ -516,8 +534,17 @@ func directHandler(w http.ResponseWriter, r *http.Request) {
 	direct.mu.Unlock()
 	proto := strings.ToUpper(loadConfig().Protocol)
 	_, can := directModes[proto]
+	groups := make([]directGroup, len(d.Groups))
+	copy(groups, d.Groups)
+	for i := range groups {
+		groups[i].Keys = nil
+	}
+	blocked := make([]string, len(d.Blocked))
+	copy(blocked, d.Blocked)
+	missed := make([]directMissed, len(d.Missed))
+	copy(missed, d.Missed)
 	out["ok"], out["enabled"], out["auto"], out["error"] = true, d.Enabled, d.Auto, errText
-	out["contacts"], out["groups"], out["blocked"], out["missed"] = contacts, append([]directGroup{}, d.Groups...), append([]string{}, d.Blocked...), append([]directMissed{}, d.Missed...)
+	out["contacts"], out["groups"], out["blocked"], out["missed"] = contacts, groups, blocked, missed
 	if n == nil { // still starting: the page needs the name from the first moment
 		out["name"], out["available"] = strings.ToUpper(strings.TrimSpace(loadConfig().Callsign)), false
 	}
@@ -526,11 +553,17 @@ func directHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	out["only"] = d.OnlyContacts
 	out["no_server"], out["board"] = d.NoServer, raspberryModel()
-	for i := range d.Groups {
-		d.Groups[i].Keys = nil
-	}
 	out["max_people"], out["current_protocol"], out["can_call"] = directMaxPeople, proto, can
-	writeJSON(w, 200, out)
+	return out
+}
+
+func directHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET", http.StatusMethodNotAllowed)
+		return
+	}
+	checkContacts()
+	writeJSON(w, 200, directPayload())
 }
 
 func directActionHandler(w http.ResponseWriter, r *http.Request) {
@@ -579,7 +612,10 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = editDirectStore(func(d *directStore) error { d.Enabled = in.On; return nil })
-		go direct.step()
+		if err == nil {
+			broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
+			go direct.step()
+		}
 		msg = map[bool]string{true: "Você está disponível para chamadas.", false: "Chamadas desligadas."}[in.On]
 	case "auto":
 		err = editDirectStore(func(d *directStore) error { d.Auto = in.On; return nil })
@@ -779,7 +815,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 		fail(409, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "message": msg})
+	writeJSON(w, 200, map[string]any{"ok": true, "message": msg, "direct": directPayload()})
 }
 
 func directChatHandler(w http.ResponseWriter, r *http.Request) {

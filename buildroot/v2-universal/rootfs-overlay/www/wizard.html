@@ -457,23 +457,49 @@ p{color:var(--muted);margin:0 0 16px}
     applyLanguage();
   }
 
+  var wizardDeviceId="";
+
   async function reachable(base){
+    var tm=null;
     try{
       var ctl=window.AbortController?new AbortController():null;
-      var tm=ctl?setTimeout(function(){ctl.abort()},1200):null;
-      await fetch(base+"/healthz?ts="+Date.now(),{mode:"no-cors",cache:"no-store",signal:ctl?ctl.signal:undefined});
-      if(tm)clearTimeout(tm);
-      return true;
-    }catch(_){return false}
+      tm=ctl?setTimeout(function(){ctl.abort()},1200):null;
+      var res=await fetch(base+"/healthz?ts="+Date.now(),{cache:"no-store",signal:ctl?ctl.signal:undefined});
+      if(!res.ok)return null;
+      var d=await res.json().catch(function(){return {}});
+      if(wizardDeviceId&&d.id&&d.id!==wizardDeviceId)return null;
+      return {base:base,host:typeof d.host==="string"?d.host:""};
+    }catch(_){return null}
+    finally{if(tm)clearTimeout(tm)}
   }
 
   async function findReconnectedBase(){
-    var list=["http://pu2pny-v2.local","http://pu2pny.local"].concat(reconnectCandidates);
-    if(location.hostname!=="10.43.0.1")list.unshift(location.origin);
-    var uniq=[];
-    list.forEach(function(u){u=String(u||"").replace(/\/$/,"");if(u&&uniq.indexOf(u)<0)uniq.push(u)});
-    for(var i=0;i<uniq.length;i++){
-      if(await reachable(uniq[i]))return uniq[i];
+    var raw=["http://pu2pny-v2.local","http://pu2pny.local"].concat(reconnectCandidates);
+    if(location.hostname!=="10.43.0.1")raw.unshift(location.origin);
+    var names=[],ips=[];
+    raw.forEach(function(u){
+      u=String(u||"").replace(/\/$/,"");
+      if(!u)return;
+      if(/\.local(?:$|:)/i.test(u)){if(names.indexOf(u)<0)names.push(u)}
+      else{if(ips.indexOf(u)<0)ips.push(u)}
+    });
+    for(var i=0;i<names.length;i++){
+      var ok=await reachable(names[i]);
+      if(ok)return ok.base;
+    }
+    for(var j=0;j<ips.length;j++){
+      var ipRes=await reachable(ips[j]);
+      if(ipRes){
+        if(ipRes.host&&/^[a-z0-9-]+\.local$/i.test(ipRes.host)){
+          var nameUrl="http://"+ipRes.host;
+          for(var a=0;a<2;a++){
+            var byName=await reachable(nameUrl);
+            if(byName)return byName.base;
+            await new Promise(function(r){setTimeout(r,700)});
+          }
+        }
+        return ipRes.base;
+      }
     }
     return "";
   }
@@ -605,6 +631,10 @@ p{color:var(--muted);margin:0 0 16px}
   $("finishButton").onclick=finishSetup;
 
   async function boot(){
+    try{
+      var h=await api("/healthz");
+      if(h&&h.id)wizardDeviceId=String(h.id);
+    }catch(e){}
     try{
       var l=await api("/api/language");
       language=(l.language==="pt"||l.language==="en"||l.language==="es")?l.language:"pt";

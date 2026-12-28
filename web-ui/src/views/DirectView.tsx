@@ -15,11 +15,12 @@ const day = (iso?: string) => {
 };
 
 export function DirectView({ live, dash }: { live: any; dash: any }) {
-  const { d, load } = useDirect(6000);
+  const { d, load, apply } = useDirect(6000);
   const [box, setBox] = useState<any>({ conversations: [], messages: [] });
   const [open, setOpen] = useState('');
   const [sheet, setSheet] = useState<'' | 'add' | 'group' | 'settings'>('');
   const [note, setNote] = useState<[string, string]>(['', '']);
+  const [busy, setBusy] = useState(false);
   const openRef = useRef('');
   openRef.current = open;
 
@@ -28,7 +29,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
     return api(`/api/direct/chat?c=${encodeURIComponent(c)}`).then((r: any) => {
       if (c !== openRef.current) return;
       setBox(r);
-      const row = r.conversations.find((x: any) => x.id === c);
+      const row = (r?.conversations || []).find((x: any) => x.id === c);
       if (row?.unread && !document.hidden) act('read', { id: c }).then(load).catch(() => {});
     }).catch(() => {});
   };
@@ -49,12 +50,22 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
 
   async function run(action: string, body: any = {}) {
     setNote(['', '']);
+    if (action === 'enable') setBusy(true);
     try {
       const r = await act(action, body);
-      if (r.message && !['send', 'read'].includes(action)) setNote(['ok', r.message]);
-      await load(); loadChat();
+      if (r?.direct) apply(r.direct);
+      if (action === 'enable') setSheet('');
+      if (r?.message && !['send', 'read'].includes(action)) setNote(['ok', r.message]);
+      window.dispatchEvent(new Event('pny-direct'));
+      await load();
+      loadChat();
       return true;
-    } catch (e: any) { setNote(['err', e.message]); return false; }
+    } catch (e: any) {
+      setNote(['err', e.message]);
+      return false;
+    } finally {
+      if (action === 'enable') setBusy(false);
+    }
   }
 
   if (!d) return <section class="panel dim">Carregando...</section>;
@@ -62,7 +73,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const contacts: any[] = d.contacts || [];
   const groups: any[] = d.groups || [];
   const info = (id: string) => {
-    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? g.members.join(', ') : '', photo: '', online: false }; }
+    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? (g.members || []).join(', ') : '', photo: '', online: false }; }
     const c = contacts.find((x) => x.callsign === id);
     return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online) };
   };
@@ -78,7 +89,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
         <h1>Fale direto, de hotspot para hotspot</h1>
         <p>Chame outra estação PU2PNY-V2 pelo indicativo, em particular ou em grupo de até {d.max_people} pessoas. Você conversa pelo seu rádio e troca mensagens por aqui.</p>
         <ServerChoice d={d} run={run} />
-        <button type="button" class="dx-cta" onClick={() => run('enable', { on: true })}>Ficar disponível</button>
+        <button type="button" class="dx-cta" disabled={busy} onClick={() => run('enable', { on: true })}>{busy ? 'Ativando...' : 'Ficar disponível'}</button>
         {note[1] && <p class={note[0]} role="status">{note[1]}</p>}
         <p class="dim">Voz e mensagens seguem criptografadas pela internet. No ar, entre o rádio e o hotspot, a voz é aberta, como em todo rádio amador.</p>
       </section>
@@ -117,7 +128,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                     <Orbit call={i.title} photo={i.photo} tone={i.online ? 'on' : ''} group={id.startsWith('#')} />
                     <span class="dx-row-text">
                       <b>{i.title}{i.sub && !i.group && <em> {i.sub}</em>}</b>
-                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${i.group.members.length} pessoas` : i.online ? 'Disponível' : 'Indisponível agora'}</small>
+                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${(i.group.members || []).length} pessoas` : i.online ? 'Disponível' : 'Indisponível agora'}</small>
                     </span>
                     <span class="dx-row-end"><small>{day(c?.at)}</small>{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
                   </button>

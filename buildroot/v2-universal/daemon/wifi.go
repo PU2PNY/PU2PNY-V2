@@ -165,6 +165,7 @@ func bootNetworkManager() {
 		if st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != "" {
 			setWifi("connecting", "Conectando à rede principal "+st.Primary.SSID+"...", nil)
 			if ip, err := connectProfile(*st.Primary, st.Country, 20); err == nil {
+				kickMDNS()
 				setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 				return
 			}
@@ -172,6 +173,7 @@ func bootNetworkManager() {
 				time.Sleep(2 * time.Second)
 				setWifi("connecting", "Tentando novamente rede principal "+st.Primary.SSID+"...", nil)
 				if ip, err := connectProfile(*st.Primary, st.Country, 22); err == nil {
+					kickMDNS()
 					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
 					return
 				}
@@ -180,6 +182,7 @@ func bootNetworkManager() {
 		if st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != "" {
 			setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
 			if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
+				kickMDNS()
 				setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
 				return
 			}
@@ -411,6 +414,7 @@ func joinNetworkTransactional(newProf WifiProfile) {
 	}
 
 	if ip, err := connectProfile(newProf, country, 24); err == nil {
+		kickMDNS()
 		st.Primary = &newProf
 		st.Country = country
 		_ = saveWifiProfiles(st)
