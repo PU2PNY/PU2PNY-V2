@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,7 +38,7 @@ func r21Setup(t *testing.T) (*atomic.Int32, func(string, string, string) (int, m
 	r20Reset()
 	var n atomic.Int32
 	oa, ot := rfCmdApply, rfCmdTail
-	rfCmdApply, rfCmdTail = func() { n.Add(1) }, 0
+	rfCmdApply, rfCmdTail = func() { n.Add(1) }, 60*time.Millisecond
 	t.Cleanup(func() { rfCmdApply, rfCmdTail = oa, ot; r20Reset() })
 	c := loadConfig()
 	c.Callsign, c.DMRID = "PU2PNY", "7241465"
@@ -140,5 +141,47 @@ func TestR21MemoriesAndSwitch(t *testing.T) {
 	}
 	if code, b := do("POST", "/api/rf/commands", `{"action":"delete","n":1}`); code != 200 || len(b["slots"].([]any)) != 1 {
 		t.Fatalf("%d %v", code, b)
+	}
+}
+
+func TestR21NeverCutsAnotherCall(t *testing.T) {
+	n, _ := r21Setup(t)
+	ol := rfCmdLimit
+	rfCmdTail, rfCmdLimit = 200*time.Millisecond, 900*time.Millisecond
+	defer func() { rfCmdLimit = ol }()
+	start := []byte(`{"D-Star":{"source":"rf","action":"start","src_callsign":"PU2PNY","src_ext":"","dst_callsign":"DMR","reflector":""}}`)
+	other := []byte(`{"D-Star":{"source":"network","action":"start","src_callsign":"PY2XXX","src_ext":"","dst_callsign":"CQCQCQ","reflector":"XLX026"}}`)
+	end := []byte(`{"D-Star":{"action":"end","duration":1}}`)
+	recordMQTTMessage("host/json", start)
+	recordMQTTMessage("host/json", end)
+	time.Sleep(80 * time.Millisecond)
+	recordMQTTMessage("host/json", other) // someone answers before the change
+	time.Sleep(400 * time.Millisecond)
+	if n.Load() != 0 {
+		t.Fatal("cortou a conversa de outra estação")
+	}
+	recordMQTTMessage("host/json", end)
+	r21Wait(t, n, 1)
+	// PTT never released: gives up
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"source":"rf","action":"start","slot":2,"src_id":7241465,"dst_id":9002,"group":"no","src_info":"PU2PNY"}}`))
+	time.Sleep(1200 * time.Millisecond)
+	if n.Load() != 1 || rfCmdBusy.Load() {
+		t.Fatal("trocou com o PTT apertado")
+	}
+}
+
+func TestR21MemoryInUseIsNotRestarted(t *testing.T) {
+	n, do := r21Setup(t)
+	_, _ = do("POST", "/api/rf/commands", `{"action":"store","n":1}`)
+	old := dstarLogP
+	dstarLogP = t.TempDir() + "/d.log"
+	defer func() { dstarLogP = old }()
+	_ = os.WriteFile(dstarLogP, []byte("DCS link to XLX026 D established\n"), 0o644)
+	if msg, ok := runRFCommand(rfCommand{Memory: 1}); ok || n.Load() != 0 {
+		t.Fatal(msg)
+	}
+	_ = os.WriteFile(dstarLogP, []byte("DCS link to XLX300 A established\n"), 0o644)
+	if msg, ok := runRFCommand(rfCommand{Memory: 1}); !ok {
+		t.Fatal(msg)
 	}
 }

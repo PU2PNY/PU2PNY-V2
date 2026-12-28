@@ -11,7 +11,11 @@
     },
     {
       "tipo": "Novo",
-      "texto": "Em Protocolos, Comandos pelo rádio mostra a lista de comandos e permite desligar a função."
+      "texto": "Em Protocolos, passe o mouse no protocolo ou toque no i para ver como usar os comandos, passo a passo."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "A troca pelo rádio só obedece ao dono e pode ser desligada em Protocolos."
     }
   ]
 }

@@ -1,4 +1,5 @@
-import { RadioCommands } from '../components/RadioCommands';
+import { HowTo } from '../components/HowTo';
+import { CommandTip, hasCommands, RadioCommands } from '../components/RadioCommands';
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
 import { accessName, AccessPanel } from '../components/AccessPanel';
@@ -332,7 +333,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           {ORDER.map((p) => {
             const prof = profiles[p];
             const ok = !!(prof && prof.rx_hz);
-            return (
+            const btn = (
               <button
                 key={p}
                 type="button"
@@ -345,6 +346,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                 {ok && <small>{(prof.rx_hz / 1e6).toFixed(3)}</small>}
               </button>
             );
+            return hasCommands(p) ? <HowTo key={p} label={`comandos em ${DEFS[p].label}`} tip={<CommandTip proto={p} />}>{btn}</HowTo> : btn;
           })}
         </div>
       </section>

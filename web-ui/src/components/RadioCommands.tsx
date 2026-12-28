@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON } from '../api';
 import { radioBusyNow } from '../watch';
+import { HowTo } from './HowTo';
 
 const MODES: [string, string, number][] = [['DMR', 'DMR', 1], ['DSTAR', 'D-Star', 2], ['YSF', 'C4FM', 3], ['P25', 'P25', 4], ['NXDN', 'NXDN', 5]];
 const label = (p: string) => MODES.find((m) => m[0] === p)?.[1] || p;
@@ -30,6 +31,42 @@ const modeCmd = (p: string, m: [string, string, number]) =>
   p === 'DSTAR' ? `UR: ${m[1] === 'D-Star' ? 'DSTAR' : m[1]}` : p === 'YSF' ? `DG-ID 9${m[2]}` : p === 'DMR' ? `Chamada privada 900${m[2]}` : `TG 900${m[2]}`;
 const memCmd = (p: string, n: number) =>
   p === 'DSTAR' ? `UR: MEM${n}` : p === 'YSF' ? `DG-ID 8${n}` : p === 'DMR' ? `Chamada privada 901${n}` : `TG 901${n}`;
+
+// Como enviar um comando em cada tipo de rádio.
+const STEPS: Record<string, [string, string]> = {
+  DMR: ['Digite o número no rádio e escolha chamada privada (Private Call). Em muitos rádios, a tecla # alterna entre grupo e privada.', 'Volte para o seu TG de costume.'],
+  DSTAR: ['No campo UR (YOUR) do rádio, escreva o comando em letras maiúsculas.', 'Volte o campo UR para CQCQCQ.'],
+  YSF: ['No rádio, mude o DG-ID de transmissão (TX) para o número do comando.', 'Volte o DG-ID para 00 ou para o que você usa.'],
+  P25: ['Selecione no rádio um canal programado com o TG do comando.', 'Volte para o TG de costume.'],
+  NXDN: ['Selecione no rádio um canal programado com o TG do comando.', 'Volte para o TG de costume.'],
+};
+export const hasCommands = (p: string) => Boolean(STEPS[p]);
+
+/** Dica do "i": passo a passo e os comandos do protocolo. */
+export function CommandTip({ proto }: { proto: string }) {
+  const other = MODES.filter((m) => m[0] !== proto);
+  return (
+    <>
+      <b class="howto-title">Comandos com o rádio em {label(proto)}</b>
+      <ol>
+        <li>{STEPS[proto][0]}</li>
+        <li>Aperte o PTT por 1 segundo e solte.</li>
+        <li>Espere alguns segundos: o hotspot troca sozinho.</li>
+        <li>{STEPS[proto][1]}</li>
+      </ol>
+      <table>
+        <tbody>
+          <tr><th colSpan={2}>Trocar de modo</th></tr>
+          {other.map((m) => <tr key={m[0]}><td>{m[1]}</td><td>{modeCmd(proto, m)}</td></tr>)}
+          <tr><th colSpan={2}>Trocar de servidor</th></tr>
+          {SERVER[proto].map(([a, b]) => <tr key={a}><td>{a}</td><td>{b}</td></tr>)}
+          <tr><td>Memória 1 a 9</td><td>{memCmd(proto, 1)} a {proto === 'DSTAR' ? 'MEM9' : proto === 'YSF' ? '89' : '9019'}</td></tr>
+        </tbody>
+      </table>
+      <p>Exemplo: para ir a {other[0][1]}, use <b>{modeCmd(proto, other[0])}</b>. Se trocar de modo, mude também o modo do seu rádio.</p>
+    </>
+  );
+}
 
 /** Troca de modo e de servidor pelo rádio do dono, com nove memórias. */
 export function RadioCommands({ dash }: { dash: any }) {
@@ -65,11 +102,13 @@ export function RadioCommands({ dash }: { dash: any }) {
           <span>Aceitar troca pelo rádio</span>
         </label>
       </div>
-      <p class="dim" style="margin:0 0 10px">Só obedece ao seu rádio ({dash?.config?.callsign || 'dono'}). Aperte o PTT por 1 segundo e solte: a troca acontece depois de soltar.</p>
+      <p class="dim" style="margin:0 0 10px">Só obedece ao seu rádio ({dash?.config?.callsign || 'dono'}). Aperte o PTT por 1 segundo e solte: a troca acontece depois de soltar. Passe o mouse no protocolo, ou toque no <b>i</b>, para ver o passo a passo.</p>
 
       <div class="profile-strip" style="margin-bottom:12px">
         {MODES.map(([id, nm]) => (
-          <button key={id} type="button" class={`prof-btn ${proto === id ? 'active' : ''}`} aria-pressed={proto === id} onClick={() => setView(id)}>Rádio em {nm}</button>
+          <HowTo key={id} label={`comandos em ${nm}`} tip={<CommandTip proto={id} />}>
+            <button type="button" class={`prof-btn ${proto === id ? 'active' : ''}`} aria-pressed={proto === id} onClick={() => setView(id)}>Rádio em {nm}</button>
+          </HowTo>
         ))}
       </div>
 

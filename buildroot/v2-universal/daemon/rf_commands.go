@@ -47,6 +47,7 @@ var (
 	rfCmdMu    sync.Mutex
 	rfCmdBusy  atomic.Bool
 	rfCmdTail  = 1500 * time.Millisecond
+	rfCmdLimit = 2 * liveMaxCall
 	rfCmdApply = restartRadio
 )
 
@@ -131,10 +132,9 @@ func currentProfile(c Config) ProtocolProfile {
 // runRFCommand waits for the operator to release the PTT and then changes. It answers
 // whether anything changed, for the log and the tests.
 func runRFCommand(cmd rfCommand) (string, bool) {
-	for i := 0; i < 400 && callActive(); i++ {
-		time.Sleep(50 * time.Millisecond)
+	if !waitRadioFree() {
+		return "ninguém soltou o PTT a tempo, nada mudou", false
 	}
-	time.Sleep(rfCmdTail)
 	c := loadConfig()
 	var p ProtocolProfile
 	what := cmd.Mode
@@ -144,6 +144,9 @@ func runRFCommand(cmd rfCommand) (string, bool) {
 			return fmt.Sprintf("memória %d vazia", cmd.Memory), false
 		}
 		p, what = m.Profile, fmt.Sprintf("memória %d (%s)", cmd.Memory, m.Name)
+		if currentProfile(c) == p && linkedTo(c, p) {
+			return what + " já estava ativa", false
+		}
 	} else {
 		if c.Protocol == cmd.Mode {
 			return cmd.Mode + " já estava ativo", false
@@ -157,6 +160,31 @@ func runRFCommand(cmd rfCommand) (string, bool) {
 		return "não foi possível salvar", false
 	}
 	return "trocado para " + what, true
+}
+
+// waitRadioFree returns true after the radio has been silent for rfCmdTail. A call may
+// last as long as MMDVM-Host allows, and another one may start right after it.
+func waitRadioFree() bool {
+	limit := time.Now().Add(rfCmdLimit)
+	free := time.Now()
+	for time.Now().Before(limit) {
+		if callActive() {
+			free = time.Now()
+		} else if time.Since(free) >= rfCmdTail {
+			return true
+		}
+		time.Sleep(rfCmdTail/30 + time.Millisecond)
+	}
+	return false
+}
+
+// linkedTo tells whether the gateway really is on the server of the profile: by radio the
+// operator may have gone to another one, and then calling the memory has to bring it back.
+func linkedTo(c Config, p ProtocolProfile) bool {
+	l, name := gatewayLinkFor(c)
+	return l.State == linkConnected &&
+		(l.Module == "" || strings.EqualFold(l.Module, p.Module)) &&
+		(name == "" || strings.Contains(strings.ToUpper(p.ServerName), strings.ToUpper(name)))
 }
 
 func activateProfile(p ProtocolProfile) error {
