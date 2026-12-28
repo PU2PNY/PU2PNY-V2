@@ -465,7 +465,7 @@ RFLevel=%d
 TXDCOffset=0
 RXDCOffset=0
 UseCOSAsLockout=0
-Trace=0
+%sTrace=0
 Debug=0
 
 [Transparent Data]
@@ -622,7 +622,7 @@ Port=7642
 		port, modemBaud, rxHz, txHz,
 		c.TXInvert, c.RXInvert, c.PTTInvert,
 		c.RXOffset, c.TXOffset,
-		c.RXLevel, c.TXLevel, c.RFLevel,
+		c.RXLevel, c.TXLevel, c.RFLevel, rssiMappingLine(),
 		boolInt(nextionNeedsTransparentData(loadDisplayConfig())),
 		protoOn(c.Protocol, "DSTAR"), mod, selfOnly, dstarWhiteList(c),
 		protoOn(c.Protocol, "DMR"), ccVal, dmrSelfOnly, dmrList, boolInt(c.TalkerAlias),

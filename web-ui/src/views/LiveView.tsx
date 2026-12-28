@@ -21,6 +21,30 @@ function fmtDur(sec?: number): string {
   return `${mm}:${ss}`;
 }
 
+// Onde a conversa está: no D-Star o módulo do refletor, no DMR o TG, no C4FM o DG-ID.
+function destination(ev: any, link: any): [string, string] {
+  const mode = String(ev?.mode || '').toUpperCase().replace('-', '');
+  const tg = String(ev?.target || '').replace(/^TG\s*/i, '');
+  if (mode === 'DSTAR' || mode === 'M17') return ['Módulo do refletor', ev?.module || '—'];
+  if (mode === 'YSF') return ['DG-ID', String(ev?.module || '').replace(/^DG-/, '') || '—'];
+  if (mode === 'DMR') {
+    const mod = /^XLX/i.test(link?.server || '') && link?.dest_kind === 'module' && link.dest ? ` · módulo ${link.dest}` : '';
+    return ['TG', tg ? `${tg}${mod}` : '—'];
+  }
+  if (mode === 'P25' || mode === 'NXDN') return ['TG', tg || '—'];
+  return ['Destino', ev?.target || ev?.module || '—'];
+}
+
+function PowerBars({ level, on }: { level: number; on: boolean }) {
+  return (
+    <span class="smeter" aria-hidden="true">
+      {Array.from({ length: 10 }, (_, i) => (
+        <i key={i} class={on && i < Math.round(level / 10) ? 'on tx' : ''} style={{ blockSize: `${4 + i}px` }} />
+      ))}
+    </span>
+  );
+}
+
 function SMeter({ rssi }: { rssi?: number }) {
   const val = rssi || -130;
   const bars = Math.max(0, Math.min(10, Math.round((val + 125) / 7)));
@@ -224,7 +248,9 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
 
   const heroClass = `panel live-hero ${active ? (isRF ? 'state-rf' : 'state-net') : 'state-wait'} ${totClass}`;
   const gwDisplay = active?.gateway || '—';
-  const modDisplay = active?.module || active?.target || '—';
+  const [destLabel, destValue] = destination(active, dash?.link);
+  const rfLevel = Number(cfg.rf_level) || 100;
+  const hotspotTX = Boolean(active && !isRF);
 
   return (
     <>
@@ -320,7 +346,10 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <span class="signal-ring" />
             </div>
             <div style="min-inline-size:0">
-              <div class="op-call">{shownCall}</div>
+              <div class="op-call">
+                {shownCall}
+                {active.call_module && <span class="op-letter" title="Letra (sufixo) usada no rádio D-Star">{active.call_module}</span>}
+              </div>
               {shownName && <div class="op-name">{shownName}</div>}
               {(shownCityState || shownCountry) && (
                 <div class="op-qth">
@@ -353,14 +382,14 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           )}
 
           {/* Dense 3-box console strip (XLX-Modern-Dashboard style) + RF stats */}
-          {active && <div class="grid-4" style="margin-top:12px">
+          {active && <div class="grid-4 hero-stats" style="margin-top:12px">
             <div class="stat-box">
               <small>Origem</small>
               <strong style="font-size:13.5px">{gwDisplay}</strong>
             </div>
             <div class="stat-box">
-              <small>Destino</small>
-              <strong style="font-size:13.5px">{modDisplay}</strong>
+              <small>{destLabel}</small>
+              <strong style="font-size:13.5px">{destValue}</strong>
             </div>
             <div class="stat-box">
               <small>Qualidade (BER)</small>
@@ -370,9 +399,13 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
             </div>
             <div class="stat-box">
               <small>{tr(lang, 'signal')}</small>
-              <div style="display:flex;align-items:center;gap:6px;margin-top:4px">
-                <strong style="font-size:13.5px;margin:0;white-space:nowrap">{active?.rssi ? `${active.rssi} dBm` : '—'}</strong>
-                <SMeter rssi={active?.rssi} />
+              <div class="sig-row" title="RX: força com que o hotspot recebe o seu rádio">
+                <b class="mono">RX</b><SMeter rssi={isRF ? active?.rssi : undefined} />
+                <span class="mono">{isRF && active?.rssi ? `${active.rssi} dBm` : '—'}</span>
+              </div>
+              <div class="sig-row" title="TX: potência ajustada no hotspot. A placa não mede o sinal que chega ao seu rádio.">
+                <b class="mono">TX</b><PowerBars level={rfLevel} on={hotspotTX} />
+                <span class="mono">{hotspotTX ? `${rfLevel}%` : '—'}</span>
               </div>
             </div>
           </div>}

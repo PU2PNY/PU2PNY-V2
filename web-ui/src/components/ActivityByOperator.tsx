@@ -72,7 +72,7 @@ export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; 
                           title={isOpen ? 'Fechar histórico' : 'Ver histórico deste operador'}>
                           <span class="op-arrow" aria-hidden="true">›</span>
                           {photo && <img class="mini-av" style="margin:0" src={photo} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
-                          <b class="mono">{ev.callsign}</b>
+                          <b class="mono">{[ev.callsign, ev.call_module].filter(Boolean).join(' ')}</b>
                           <span class="dim">({evs.length})</span>
                         </button>
                       </td>

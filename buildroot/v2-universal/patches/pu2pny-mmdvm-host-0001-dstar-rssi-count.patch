@@ -1,0 +1,61 @@
+From: Andy Taylor <andy@mw0mwz.co.uk>
+Subject: [PATCH] D-Star: count RSSI readings for the periodic RSSI message separately
+
+Backport of upstream g4klx/MMDVM-Host commit 83bb6b0e3e19d359e96f382d6ca1d1f3f8d5cad1.
+Without it the program divides by zero when a D-Star transmission ends on the frame that
+resets the counter, which only happens once the RSSI readings are enabled.
+
+---
+diff --git a/DStarControl.cpp b/DStarControl.cpp
+index 3e943ec..3182579 100644
+--- a/DStarControl.cpp
++++ b/DStarControl.cpp
+@@ -196,6 +196,7 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
+ 		m_rssiCountTotal++;
+ 
+ 		m_rssiAccum += m_rssi;
++		m_rssiCount++;
+ 	}
+ 
+ 	// Have we got RSSI bytes on the end of D-Star data?
+@@ -218,6 +219,7 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
+ 		m_rssiCountTotal++;
+ 
+ 		m_rssiAccum += m_rssi;
++		m_rssiCount++;
+ 	}
+ 
+ 	if (type == TAG_HEADER) {
+@@ -583,6 +585,9 @@ bool CDStarControl::writeModem(unsigned char *data, unsigned int len)
+ 			m_aveRSSI = m_rssi;
+ 			m_rssiCountTotal = 1U;
+ 
++			m_rssiAccum = m_rssi;
++			m_rssiCount = 1U;
++
+ 			if (m_duplex) {
+ 				unsigned char start[DSTAR_HEADER_LENGTH_BYTES + 1U];
+ 				start[0U] = TAG_HEADER;
+@@ -1431,18 +1436,18 @@ void CDStarControl::writeJSONRSSI()
+ 	if (m_rssi == 0)
+ 		return;
+ 
+-	if (m_rssiCountTotal >= RSSI_COUNT) {
++	if (m_rssiCount >= RSSI_COUNT) {
+ 		nlohmann::json json;
+ 
+ 		json["timestamp"] = CUtils::createTimestamp();
+ 		json["mode"]      = "D-Star";
+ 
+-		json["value"]     = m_rssiAccum / int(m_rssiCountTotal);
++		json["value"]     = m_rssiAccum / int(m_rssiCount);
+ 
+ 		WriteJSON("RSSI", json);
+ 
+-		m_rssiAccum      = 0;
+-		m_rssiCountTotal = 0U;
++		m_rssiAccum = 0;
++		m_rssiCount = 0U;
+ 	}
+ }
+ 

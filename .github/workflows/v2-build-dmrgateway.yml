@@ -2,7 +2,7 @@ name: PU2PNY-V2 — Compilar programas de rádio corrigidos
 # Só compila e guarda o arquivo neste ramo, para conferência. Não publica nada para os hotspots.
 on:
   push:
-    branches: ['fix/dmr-aviso']
+    branches: ['fix/r20-ajustes']
     paths: ['buildroot/v2-universal/patches/**', '.github/workflows/v2-build-dmrgateway.yml']
   workflow_dispatch:
 permissions:
@@ -31,31 +31,32 @@ jobs:
           make BR2_EXTERNAL="$GITHUB_WORKSPACE/buildroot/external-v2" raspberrypi0w_defconfig
           cat "$GITHUB_WORKSPACE/buildroot/v2-universal/universal.fragment" >> .config
           make olddefconfig
-          grep -qx BR2_PACKAGE_PU2PNY_DMRGATEWAY=y .config
-          make -j"$(nproc)" pu2pny-dmrgateway pu2pny-nextiondriver > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
-          grep -n "0001-xlx-voice-no-mix" ../build.log
-          grep -n "0001-modem-display-no-abort" ../build.log
+          grep -qx BR2_PACKAGE_PU2PNY_MMDVM_HOST=y .config
+          make -j"$(nproc)" pu2pny-mmdvm-host > ../build.log 2>&1 || { tail -80 ../build.log; exit 1; }
+          grep -n "0001-dstar-rssi-count" ../build.log
           mkdir -p ../out
-          for b in DMRGateway NextionDriver-pu2pny; do
+          for b in MMDVM-Host; do
             cp "output/target/usr/local/bin/$b" ../out/
             output/host/bin/arm-buildroot-linux-gnueabihf-strip "../out/$b" || output/host/bin/arm-*-strip "../out/$b"
           done
-          cd ../out && file DMRGateway NextionDriver-pu2pny && sha256sum DMRGateway NextionDriver-pu2pny | tee SHA256
+          cd ../out && file MMDVM-Host && sha256sum MMDVM-Host | tee SHA256
       - uses: actions/upload-artifact@v4
         with:
-          name: dmrgateway-armv6
+          name: mmdvm-host-armv6
           path: out/
       - name: Guardar o programa no ramo de trabalho
-        if: github.ref == 'refs/heads/fix/dmr-aviso'
+        if: github.ref == 'refs/heads/fix/r20-ajustes'
         shell: bash
         run: |
           set -euo pipefail
           D=buildroot/v2-universal/rootfs-overlay/usr/local/bin
           mkdir -p "$D"
-          install -m 0755 out/DMRGateway out/NextionDriver-pu2pny "$D/"
+          install -m 0755 out/MMDVM-Host "$D/"
+          # Marca lida pelo pu2pnyd: só liga a leitura de sinal com este MMDVM-Host.
+          cut -d' ' -f1 out/SHA256 > buildroot/v2-universal/rootfs-overlay/etc/pu2pny/mmdvm-host-rssi
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add "$D"
-          git commit -m "build: DMRGateway e NextionDriver corrigidos (ARMv6)"
-          git pull -q --rebase origin fix/dmr-aviso
-          git push origin HEAD:fix/dmr-aviso
+          git add "$D" buildroot/v2-universal/rootfs-overlay/etc/pu2pny/mmdvm-host-rssi
+          git commit -m "build: MMDVM-Host corrigido (ARMv6)"
+          git pull -q --rebase origin fix/r20-ajustes
+          git push origin HEAD:fix/r20-ajustes

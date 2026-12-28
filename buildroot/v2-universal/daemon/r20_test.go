@@ -1,0 +1,95 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func r20Reset() {
+	liveMu.Lock()
+	liveActive, liveHistory = nil, nil
+	liveMu.Unlock()
+}
+
+func TestR20DStarLetters(t *testing.T) {
+	r20Reset()
+	defer r20Reset()
+	// Same order and format as MMDVM-Host: the log line first, then the cut JSON.
+	recordMQTTMessage("host/log", []byte("M: 2026-12-28 11:00:00.000 D-Star, received network header from PU2PNY C/ID51 to CQCQCQ   via XLX026 D"))
+	recordMQTTMessage("host/json", []byte(`{"D-Star":{"source":"network","action":"start","src_callsign":"PU2PNY","src_ext":"ID51","dst_callsign":"CQCQCQ","reflector":"XLX026"}}`))
+	liveMu.Lock()
+	ev := *liveActive
+	liveMu.Unlock()
+	if ev.Callsign != "PU2PNY" || ev.CallModule != "C" || ev.Module != "D" || ev.Gateway != "XLX026" {
+		t.Fatalf("%+v", ev)
+	}
+	recordMQTTMessage("host/json", []byte(`{"D-Star":{"action":"end","duration":4.2,"loss":0}}`))
+	liveMu.Lock()
+	if len(liveHistory) != 1 || liveHistory[0].CallModule != "C" || liveHistory[0].Module != "D" {
+		t.Fatalf("%+v", liveHistory)
+	}
+	liveMu.Unlock()
+	// A header from another station never lends its letter.
+	recordMQTTMessage("host/json", []byte(`{"D-Star":{"source":"rf","action":"start","src_callsign":"PY2AAA","src_ext":"9700","dst_callsign":"CQCQCQ","reflector":""}}`))
+	liveMu.Lock()
+	defer liveMu.Unlock()
+	if liveActive.CallModule != "" {
+		t.Fatalf("%+v", liveActive)
+	}
+}
+
+func TestR20ModuleFollowsRealLink(t *testing.T) {
+	dir := t.TempDir()
+	old := dstarLogP
+	dstarLogP = filepath.Join(dir, "d.log")
+	defer func() { dstarLogP = old }()
+	c := Config{Protocol: "DSTAR", Module: "C"}
+	if m := linkedModule(c); m != "C" {
+		t.Fatal(m)
+	}
+	_ = os.WriteFile(dstarLogP, []byte("DCS link to XLX026 E established\n"), 0o644)
+	if m := linkedModule(c); m != "E" {
+		t.Fatal(m)
+	}
+}
+
+func TestR20RSSINeedsCorrectedHost(t *testing.T) {
+	oldDir, oldMark := mmdvmDir, rssiHostMark
+	mmdvmDir = t.TempDir()
+	rssiHostMark = filepath.Join(mmdvmDir, "mark")
+	defer func() { mmdvmDir, rssiHostMark = oldDir, oldMark }()
+	if s := renderMMDVMHostINI(defaultConfig()); strings.Contains(s, "RSSIMappingFile") || strings.Contains(s, "%!") {
+		t.Fatal(s)
+	}
+	_ = os.WriteFile(rssiHostMark, []byte("1"), 0o644)
+	if s := renderMMDVMHostINI(defaultConfig()); !strings.Contains(s, "RSSIMappingFile="+rssiMapPath()+"\nTrace=0") {
+		t.Fatal(s)
+	}
+}
+
+func TestR20LossRaisesBufferOnce(t *testing.T) {
+	r20Reset()
+	oldQ, oldA := lossQuiet, lossApply
+	n := make(chan bool, 9)
+	lossQuiet, lossApply = 20*time.Millisecond, func() { n <- true }
+	defer func() { lossQuiet, lossApply = oldQ, oldA }()
+	noteNetworkLoss("DSTAR", 50, 10)
+	noteNetworkLoss("DMR", 50, 1) // too short
+	noteNetworkLoss("DMR", 5, 10)
+	noteNetworkLoss("DMR", 0, 10)
+	noteNetworkLoss("DMR", 5, 10)
+	select {
+	case <-n:
+		t.Fatal("cedo demais")
+	case <-time.After(80 * time.Millisecond):
+	}
+	noteNetworkLoss("DMR", 5, 10)
+	select {
+	case <-n:
+	case <-time.After(3 * time.Second):
+		t.Fatal("não aumentou")
+	}
+}

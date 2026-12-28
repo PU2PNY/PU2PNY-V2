@@ -124,7 +124,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                           onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
                         />
                       )}
-                      <b class="mono">{ev.callsign}</b>
+                      <b class="mono">{[ev.callsign, ev.call_module].filter(Boolean).join(' ')}</b>
                       {ev.dmr_id ? <span class="mono dim" style="font-size:10.5px;margin-left:5px">{ev.dmr_id}</span> : null}
                     </td>
                     <td><OperatorLinks callsign={ev.callsign} id={ev.dmr_id} /></td>

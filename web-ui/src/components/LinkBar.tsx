@@ -28,10 +28,10 @@ export function LinkBar({ link }: { link: any }) {
   const xlxMod = link.dest_kind === 'dgid' && /XLX/i.test(link.server || '') && n >= 10 && n <= 35
     ? ` (módulo ${String.fromCharCode(55 + n)})` : '';
   return (
-    <section class="link-bar" aria-label="Conexão com o servidor">
+    <section class={`link-bar ${cls}`} aria-label="Conexão com o servidor">
       <div class="link-cell">
         <div style="min-inline-size:0">
-          <small>Servidor</small>
+          <small>{/^(XLX|XRF|REF|DCS)/i.test(link.server || '') ? 'Refletor' : 'Servidor'}</small>
           <strong>{link.server || '—'}</strong>
         </div>
         <div class={`link-state ${cls}`}>{label}{why && <small>{why}</small>}</div>

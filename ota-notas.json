@@ -1,21 +1,33 @@
 {
-  "titulo": "Endereço do painel, busca de atualização e módulos do D-Star",
+  "titulo": "Sinal do rádio, menu, servidor em destaque e letra do D-Star",
   "mudancas": [
     {
-      "tipo": "Melhorado",
-      "texto": "O endereço do painel agora é http://pu2pny-v2.local em todas as telas."
+      "tipo": "Corrigido",
+      "texto": "O quadro Sinal mostra a força do seu rádio (RX) e a potência do hotspot (TX)."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "O botão de menu abre e fecha o menu também no computador."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "No D-Star aparece o módulo do refletor realmente conectado, e não sempre o mesmo."
     },
     {
       "tipo": "Novo",
-      "texto": "O hotspot procura atualização sozinho toda vez que conecta na internet."
+      "texto": "A letra usada no rádio D-Star aparece junto do indicativo, por exemplo PU2PNY C."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Em Expert, o botão Verificar agora mostra quando está procurando e avisa se não há nada novo."
+      "texto": "Servidor, módulo, TG ou DG-ID conectado em destaque na tela Ao Vivo."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Se a voz do DMR chegar com falhas da internet, o hotspot aumenta a proteção sozinho."
     },
     {
       "tipo": "Melhorado",
-      "texto": "No D-Star ficou mais fácil escolher o módulo do refletor, de A a Z."
+      "texto": "Ao aplicar a Nextion, ela mostra por alguns segundos o layout e o modelo da tela."
     }
   ]
 }
