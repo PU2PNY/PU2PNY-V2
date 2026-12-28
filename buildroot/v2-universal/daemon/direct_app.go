@@ -614,7 +614,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 		err = editDirectStore(func(d *directStore) error { d.Enabled = in.On; return nil })
 		if err == nil {
 			broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
-			go direct.step()
+			goAside(direct.step)
 		}
 		msg = map[bool]string{true: "Você está disponível para chamadas.", false: "Chamadas desligadas."}[in.On]
 	case "auto":
@@ -779,7 +779,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	case "server":
 		err = editDirectStore(func(d *directStore) error { d.NoServer = !in.On; return nil })
-		go direct.step()
+		goAside(direct.step)
 		msg = map[bool]string{true: "Usando o servidor XLX026 para encontrar as estações.", false: "Sem servidor: só com quem trocou código com você."}[in.On]
 	case "suffix":
 		base := strings.ToUpper(loadConfig().Callsign)
@@ -797,7 +797,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 			direct.node = nil
 			direct.mu.Unlock()
 		}
-		go direct.step()
+		goAside(direct.step)
 	case "send":
 		err, msg = sendChat(n, in.ID, in.Text), "Enviada."
 	case "read":
