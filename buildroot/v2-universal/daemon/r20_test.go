@@ -93,3 +93,24 @@ func TestR20LossRaisesBufferOnce(t *testing.T) {
 		t.Fatal("não aumentou")
 	}
 }
+
+func TestR20NextionShowsWhatWasApplied(t *testing.T) {
+	r20Reset()
+	os1, oh, ow, oc := nxSend, nxHostOn, nxWait, nxConfirmShow
+	t.Cleanup(func() { nxSend, nxHostOn, nxWait, nxConfirmShow = os1, oh, ow, oc })
+	nxHostOn, nxWait, nxConfirmShow = func() bool { return true }, 60*time.Millisecond, 10*time.Millisecond
+	var sent []string
+	nxSend = func(f []byte) {
+		s := strings.TrimRight(string(f), "\xff")
+		sent = append(sent, s)
+		if s == "connect" {
+			go noteNextionReply([]byte("comok 1,101,NX4024T032_011R,163,61488,E460,4194304\xff\xff\xff"))
+		}
+	}
+	confirmNextion(DisplayConfig{Type: "nextion", Connection: "modem", Layout: 2})
+	all := strings.Join(sent, "\n")
+	i, j := strings.Index(all, `t0.txt="ON7LDS L2"`), strings.Index(all, `t1.txt="NX4024T032_011R"`)
+	if i < 0 || j < i || !strings.HasSuffix(all, `t1.txt="MMDVM IDLE"`) {
+		t.Fatal(all)
+	}
+}
