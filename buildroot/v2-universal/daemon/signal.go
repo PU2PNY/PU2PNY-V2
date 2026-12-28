@@ -97,9 +97,7 @@ const (
 var (
 	lossMu    sync.Mutex
 	lossCalls []bool
-	lossQuiet = 60 * time.Second
 	lossApply = applyDMRBuffer
-	lossBusy  bool
 )
 
 func noteNetworkLoss(mode string, loss, dur float64) {
@@ -118,38 +116,16 @@ func noteNetworkLoss(mode string, loss, dur float64) {
 			bad++
 		}
 	}
-	if bad < lossNeeded || lossBusy || loadConfig().DMRJitter >= lossMaxBuff {
+	if bad < lossNeeded || loadConfig().DMRJitter >= lossMaxBuff {
 		return
 	}
-	lossCalls, lossBusy = nil, true
-	go func() {
-		waitRadioQuiet(lossQuiet)
-		lossApply()
-		lossMu.Lock()
-		lossBusy = false
-		lossMu.Unlock()
-	}()
+	lossCalls = nil
+	lossApply()
 }
 
-// waitRadioQuiet returns after nobody has talked for the given time.
-func waitRadioQuiet(quiet time.Duration) {
-	last := time.Now()
-	for time.Since(last) < quiet {
-		time.Sleep(quiet / 20)
-		liveMu.Lock()
-		if liveActive != nil {
-			last = time.Now()
-		} else if liveLastSignal.After(last) { // a short call between two looks
-			last = liveLastSignal
-		}
-		liveMu.Unlock()
-	}
-}
-
+// applyDMRBuffer only saves the new value. The radio is never restarted for it: it takes
+// effect the next time the radio starts, so the hotspot stays on the air.
 func applyDMRBuffer() {
-	if !nxHostOn() { // the operator turned the radio off meanwhile: leave it off
-		return
-	}
 	c := loadConfig()
 	if !strings.EqualFold(c.Protocol, "DMR") || c.DMRJitter >= lossMaxBuff {
 		return
@@ -159,6 +135,5 @@ func applyDMRBuffer() {
 	if saveConfig(c) != nil {
 		return
 	}
-	netLog("voz do DMR chegando com falhas: proteção aumentada de %d para %d ms", old, c.DMRJitter)
-	restartRadio()
+	netLog("voz do DMR chegando com falhas: proteção aumentada de %d para %d ms, vale na próxima partida", old, c.DMRJitter)
 }

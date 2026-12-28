@@ -9,6 +9,6 @@ Nível: **SW**. HW: **PENDENTE** (sinal, D-Star e DMR TX/RX, Nextion).
 - **LIVE-R20-3:** o quadro Destino mostrava o módulo salvo na configuração. Agora: módulo real do refletor (D-Star), TG (DMR), DG-ID (C4FM).
 - **LIVE-R20-4:** letra do indicativo D-Star. O JSON do MMDVM-Host corta no primeiro espaço; a letra vem da linha de registro publicada antes.
 - **DISPLAY-R20-1:** a tela preta com linhas é a abertura do NextionDriver ("NextionDriver", "1.26", "Started") e só existe no L3. Na simulação, L2 vai direto à tela de espera e atualiza. Ao aplicar, a Nextion passa a mostrar layout e modelo por 5 s, e o relatório registra se ela respondeu.
-- **NET-R20-1:** DMR: 3 de 6 chamadas da rede com 3% ou mais de perda aumentam a proteção (Jitter) para 600 ms, após 60 s sem conversa. Pacote que não chegou não pode ser recuperado.
+- **NET-R20-1:** DMR: 3 de 6 chamadas da rede com 3% ou mais de perda aumentam a proteção (Jitter) para 600 ms. Só salva: vale na próxima partida do rádio, que nunca é reiniciado por isso (decisão do Dario: sistema sempre ativo). Pacote que não chegou não pode ser recuperado.
 
 Reversão: a versão anterior regenera o `MMDVM-Host.ini` sem `RSSIMappingFile`.

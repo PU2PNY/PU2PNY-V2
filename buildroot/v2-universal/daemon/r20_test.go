@@ -72,10 +72,10 @@ func TestR20RSSINeedsCorrectedHost(t *testing.T) {
 
 func TestR20LossRaisesBufferOnce(t *testing.T) {
 	r20Reset()
-	oldQ, oldA := lossQuiet, lossApply
+	oldA := lossApply
 	n := make(chan bool, 9)
-	lossQuiet, lossApply = 20*time.Millisecond, func() { n <- true }
-	defer func() { lossQuiet, lossApply = oldQ, oldA }()
+	lossApply = func() { n <- true }
+	defer func() { lossApply = oldA }()
 	noteNetworkLoss("DSTAR", 50, 10)
 	noteNetworkLoss("DMR", 50, 1) // too short
 	noteNetworkLoss("DMR", 5, 10)
@@ -115,33 +115,23 @@ func TestR20NextionShowsWhatWasApplied(t *testing.T) {
 	}
 }
 
-func TestR20ShortCallRestartsQuietTime(t *testing.T) {
-	r20Reset()
-	defer r20Reset()
-	begin := time.Now()
-	done := make(chan time.Duration, 1)
-	go func() { waitRadioQuiet(400 * time.Millisecond); done <- time.Since(begin) }()
-	time.Sleep(210 * time.Millisecond)
-	// starts and ends between two looks
-	recordMQTTMessage("host/json", []byte(`{"DMR":{"source":"network","action":"start","slot":2,"src_id":7241465,"dst_id":6,"group":"yes","src_info":"PU2PNY"}}`))
-	recordMQTTMessage("host/json", []byte(`{"DMR":{"action":"end","slot":2,"duration":1}}`))
-	if d := <-done; d < 600*time.Millisecond {
-		t.Fatalf("esperou só %v", d)
-	}
-}
-
-func TestR20BufferLeavesStoppedRadioAlone(t *testing.T) {
+func TestR20BufferNeverRestartsRadio(t *testing.T) {
 	authEnv(t)
-	old := nxHostOn
-	nxHostOn = func() bool { return false }
-	defer func() { nxHostOn = old }()
 	c := loadConfig()
 	c.Protocol, c.DMRJitter = "DMR", 360
 	if err := saveConfig(c); err != nil {
 		t.Fatal(err)
 	}
+	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1), restart: make(chan []byte, 1)}
+	sseMu.Lock()
+	sseClients[cl] = struct{}{}
+	sseMu.Unlock()
+	defer func() { sseMu.Lock(); delete(sseClients, cl); sseMu.Unlock() }()
 	applyDMRBuffer()
-	if j := loadConfig().DMRJitter; j != 360 {
-		t.Fatalf("mudou para %d com o rádio desligado", j)
+	if j := loadConfig().DMRJitter; j != 600 {
+		t.Fatalf("proteção %d", j)
+	}
+	if len(cl.restart) != 0 { // restartRadio always announces itself here
+		t.Fatal("reiniciou o rádio")
 	}
 }

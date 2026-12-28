@@ -23,7 +23,7 @@
     },
     {
       "tipo": "Novo",
-      "texto": "Se a voz do DMR chegar com falhas da internet, o hotspot aumenta a proteção sozinho."
+      "texto": "Se a voz do DMR chegar com falhas, o hotspot aumenta a proteção sozinho na próxima vez que ligar."
     },
     {
       "tipo": "Melhorado",

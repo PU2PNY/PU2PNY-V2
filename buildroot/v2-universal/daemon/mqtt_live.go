@@ -174,7 +174,6 @@ func endActiveCall(why string) {
 	if ev.Duration == 0 {
 		ev.Duration = roundTo(liveLastSignal.Sub(liveSince).Seconds(), 1)
 	}
-	liveLastSignal = time.Now()
 	pushHistoryLocked(ev)
 	liveMu.Unlock()
 	fmt.Printf("live: call from %s closed without end event (%s)\n", ev.Callsign, why)
@@ -550,7 +549,6 @@ func recordMQTTMessage(topic string, payload []byte) {
 		}
 		enrichLiveEvent(&ev, false)
 		liveActive = nil
-		liveLastSignal = time.Now()
 		if ev.Callsign != "" || ev.DMRID != "" {
 			pushHistoryLocked(ev)
 		}
