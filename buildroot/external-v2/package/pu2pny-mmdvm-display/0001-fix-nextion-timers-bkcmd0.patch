@@ -1,0 +1,25 @@
+Fix MMDVM-Display Nextion SIGSEGV with ON7LDS NextionDriver (bkcmd=0).
+
+When NextionDriver sends bkcmd=0 the screen does not return command ACKs.
+Upstream waits 500 ms (m_waitingTimer) per command while m_clockDisplayTimer
+enqueues clock updates every 400 ms, overflowing m_output(2000U) in ~1 min.
+Set m_clockDisplayTimer to 1000 ms and m_waitingTimer to 100 ms (credits: PY3NZ).
+
+--- a/Nextion.cpp
++++ b/Nextion.cpp
+@@ -52,13 +52,13 @@ CNextion::CNextion(const std::string& callsign, unsigned int dmrid, ISerialPort*
+ m_utc(utc),
+ m_idleBrightness(idleBrightness),
+ m_screenLayout(0),
+-m_clockDisplayTimer(1000U, 0U, 400U),
++m_clockDisplayTimer(1000U, 0U, 1000U),
+ m_displayTempInF(displayTempInF),
+ m_output(2000U, "Nextion buffer"),
+ m_mutex(),
+ m_reply(nullptr),
+ m_waiting(false),
+-m_waitingTimer(1000U, 0U, 500U)
++m_waitingTimer(1000U, 0U, 100U)
+ {
+ 	assert(serial != nullptr);
+ 	assert((brightness >= 0U) && (brightness <= 100U));
