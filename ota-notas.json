@@ -1,5 +1,6 @@
 {
-  "titulo": "Troque de modo e de servidor usando o rádio",
+  "revisao": "R21",
+  "titulo": "Troca pelo rádio, tempo de tela ligada e versão no Expert",
   "mudancas": [
     {
       "tipo": "Novo",
@@ -16,6 +17,18 @@
     {
       "tipo": "Novo",
       "texto": "A troca pelo rádio só obedece ao dono e pode ser desligada em Protocolos."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Em Display, escolha quanto tempo a tela fica ligada: 10 minutos, 30 minutos, 1 hora ou sempre."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Em Display, a Nextion agora mostra só os modelos ON7LDS."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Em Expert aparecem a versão instalada e um atalho para ver o IP do hotspot na rede."
     }
   ]
 }

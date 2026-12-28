@@ -77,6 +77,15 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
     } catch (e: any) { op.error(e.message); }
   }
 
+  async function screenTime(minutes?: number) {
+    const op = startOp('Tempo de tela ligada', 'Aplicando...');
+    try {
+      const r = await postJSON('/api/display/screen-on', minutes === undefined ? {} : { minutes }, 15000);
+      setCfg((c: any) => ({ ...c, screen_on_min: r.screen_on_min }));
+      op.done(r.message, 1500);
+    } catch (e: any) { op.error(e.message); }
+  }
+
   const usbPorts: string[] = det?.nextion?.usb_ports || [];
   const radioCfg = dash?.config || {};
   const tel = dash?.telemetry || {};
@@ -134,9 +143,9 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
               <div class="field">
                 <label>Modelo de Tela (Layout)</label>
                 <select value={cfg.layout} onChange={(e: any) => setCfg({ ...cfg, layout: Number(e.currentTarget.value) })}>
-                  <option value={3}>ON7LDS L3 (com temperatura e nomes)</option>
-                  <option value={2}>ON7LDS L2 (simples)</option>
-                  <option value={0}>G4KLX (padrão antigo)</option>
+                  <option value={3}>ON7LDS L3</option>
+                  <option value={2}>ON7LDS L2</option>
+                  {cfg.layout === 0 && <option value={0}>Layout atual (G4KLX)</option>}
                 </select>
               </div>
               <div class="field">
@@ -214,6 +223,21 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
           <div class="grid-2" style="margin-bottom:12px">
             <div class="field"><label>Porta</label><input value={cfg.port} onInput={(e: any) => setCfg({ ...cfg, port: e.currentTarget.value })} /></div>
             <div class="field"><label>Brilho (%)</label><input type="number" min={10} max={100} value={cfg.brightness} onInput={(e: any) => setCfg({ ...cfg, brightness: Number(e.currentTarget.value) })} /></div>
+          </div>
+        )}
+
+        {(cfg.type === 'nextion' || cfg.type === 'oled') && (
+          <div class="field" style="margin-bottom:14px">
+            <label>Tempo de tela ligada</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <div class="seg" role="group" aria-label="Tempo de tela ligada">
+                {([[10, '10 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Sempre ligada']] as [number, string][]).map(([m, t]) => (
+                  <button key={m} type="button" class={(cfg.screen_on_min || 0) === m ? 'active' : ''} aria-pressed={(cfg.screen_on_min || 0) === m} onClick={() => screenTime(m)}>{t}</button>
+                ))}
+              </div>
+              {cfg.screen_on_min > 0 && <button type="button" class="btn sm" onClick={() => screenTime()}>Acender agora</button>}
+            </div>
+            <p class="dim" style="margin:6px 0 0;font-size:12px">Conta a partir da última conversa. A tela acende sozinha quando alguém transmite. Vale na hora, sem reiniciar o rádio.</p>
           </div>
         )}
 

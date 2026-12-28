@@ -610,6 +610,7 @@
   .howto-pop td { padding: 3px 0; border-block-start: 1px solid var(--border); vertical-align: top; }
   .howto-pop td:last-child { text-align: end; padding-inline-start: 12px; font-weight: 700; }
   .howto-pop p { margin: 9px 0 0; }
+  .ip-now { font-size: 17px; }
   .cmd-title { margin: 0 0 6px; font-size: 13px; }
   .cmd-kv b { text-align: right; font-weight: 600; }
   .kv.mem { flex-wrap: wrap; gap: 8px; }

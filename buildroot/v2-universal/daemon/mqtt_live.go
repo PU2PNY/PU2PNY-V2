@@ -572,6 +572,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 	liveMu.Unlock()
 	if changed {
+		screenWake()
 		broadcastLiveSSE()
 	}
 	if isRFEnded {
@@ -830,18 +831,27 @@ func buildCPUInfoJSON() []byte {
 }
 
 func publishDisplayInfoMQTT() {
+	if screenIsDark() {
+		return
+	}
 	mqttPublish("info/json", buildHostConfigInfoJSON())
 	mqttPublish("info/json", buildAddressesInfoJSON())
 	mqttPublish("info/json", buildCPUInfoJSON())
 }
 
 func publishDisplayInfoMQTTWithConfig(c Config) {
+	if screenIsDark() {
+		return
+	}
 	mqttPublish("info/json", buildHostConfigInfoJSONFrom(c))
 	mqttPublish("info/json", buildAddressesInfoJSON())
 	mqttPublish("info/json", buildCPUInfoJSON())
 }
 
 func handleDisplayInfoCommand(cmd string) {
+	if screenIsDark() {
+		return
+	}
 	lc := strings.ToLower(strings.TrimSpace(cmd))
 	switch {
 	case strings.HasPrefix(lc, "config"):

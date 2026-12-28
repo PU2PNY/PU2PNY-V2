@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -183,5 +184,65 @@ func TestR21MemoryInUseIsNotRestarted(t *testing.T) {
 	_ = os.WriteFile(dstarLogP, []byte("DCS link to XLX300 A established\n"), 0o644)
 	if msg, ok := runRFCommand(rfCommand{Memory: 1}); !ok {
 		t.Fatal(msg)
+	}
+}
+
+func TestR21ScreenTime(t *testing.T) {
+	cl := authEnv(t)("192.168.0.10")
+	r20Reset()
+	defer r20Reset()
+	var mu sync.Mutex
+	var sent []bool
+	os1 := screenSend
+	screenSend = func(_ DisplayConfig, on bool) { mu.Lock(); sent = append(sent, on); mu.Unlock() }
+	defer func() { screenSend = os1; screenWake() }()
+	got := func() string { mu.Lock(); defer mu.Unlock(); s := fmt.Sprint(sent); sent = nil; return s }
+
+	d := defaultDisplayConfig()
+	d.Type, d.ScreenType = "nextion", "nextion"
+	if err := saveDisplayConfig(d); err != nil {
+		t.Fatal(err)
+	}
+	screenWake()
+	if screenStep(time.Now().Add(9 * time.Hour)); got() != "[]" {
+		t.Fatal("apagou sem ninguém pedir")
+	}
+	if code, _ := cl.do("POST", "/api/display/screen-on", `{"minutes":7}`); code != 400 {
+		t.Fatal(code)
+	}
+	if code, b := cl.do("POST", "/api/display/screen-on", `{"minutes":10}`); code != 200 || b["screen_on_min"] != 10.0 {
+		t.Fatalf("%d %v", code, b)
+	}
+	now := time.Now()
+	if screenStep(now.Add(9 * time.Minute)); got() != "[]" {
+		t.Fatal("apagou cedo")
+	}
+	if screenStep(now.Add(11 * time.Minute)); got() != "[false]" || !screenIsDark() {
+		t.Fatal("não apagou")
+	}
+	if screenStep(now.Add(11*time.Minute + 5*time.Second)); got() != "[]" {
+		t.Fatal("repete sem parar")
+	}
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"source":"network","action":"start","slot":2,"src_id":7241465,"dst_id":6,"group":"yes","src_info":"PY2XXX"}}`))
+	if screenIsDark() {
+		t.Fatal("a chamada não acendeu a tela")
+	}
+	if screenStep(now.Add(5 * time.Hour)); screenIsDark() {
+		t.Fatal("apagou durante a conversa")
+	}
+	recordMQTTMessage("host/json", []byte(`{"DMR":{"action":"end","slot":2,"duration":1}}`))
+	screenMu.Lock()
+	screenLast = time.Now().Add(-11 * time.Minute)
+	screenMu.Unlock()
+	if screenStep(time.Now()); !screenIsDark() {
+		t.Fatal("não apagou depois da conversa")
+	}
+	got()
+	if _, _ = cl.do("POST", "/api/display/screen-on", `{"minutes":0}`); screenIsDark() || loadDisplayConfig().ScreenOnMin != 0 {
+		t.Fatal("sempre ligada não acendeu")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if s := got(); s != "[true]" {
+		t.Fatal(s)
 	}
 }

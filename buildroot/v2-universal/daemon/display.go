@@ -38,6 +38,7 @@ type DisplayConfig struct {
 	OLEDType       int    `json:"oled_type"`                 // 3=SSD1306 128x64 I2C, 6=SH1106 128x64 I2C
 	Scroll         bool   `json:"scroll"`
 	LogoSaver      bool   `json:"logo_saver"`
+	ScreenOnMin    int    `json:"screen_on_min"`             // minutes lit without calls; 0 = always
 	HD44780Rows    int    `json:"hd44780_rows,omitempty"`    // 2 or 4
 	HD44780Cols    int    `json:"hd44780_cols,omitempty"`    // 16 or 20
 	HD44780Addr    string `json:"hd44780_addr,omitempty"`    // 0x20, 0x27, 0x3F
@@ -100,6 +101,9 @@ func normalizeDisplayConfig(d *DisplayConfig) {
 	}
 	if d.Brightness < 0 || d.Brightness > 100 {
 		d.Brightness = 80
+	}
+	if !screenTimes[d.ScreenOnMin] {
+		d.ScreenOnMin = 0
 	}
 	if d.OLEDType == 0 {
 		d.OLEDType = 3

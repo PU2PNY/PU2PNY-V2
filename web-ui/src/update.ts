@@ -2,12 +2,12 @@ import { api, postJSON } from './api';
 import { findMoved, openMoved } from './moved';
 
 export interface Change { kind: string; text: string }
-export interface UpdateInfo { available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
+export interface UpdateInfo { currentRev: string; latestRev: string; available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
 export type Phase = 'closed' | 'checking' | 'none' | 'found' | 'offline' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
 export type Kind = 'update' | 'rollback' | 'reboot';
 export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; kind: Kind; moved: boolean }
 
-const none: UpdateInfo = { available: false, current: '', latest: '', changes: [], title: '', staged: false, backups: [], checkError: '' };
+const none: UpdateInfo = { currentRev: '', latestRev: '', available: false, current: '', latest: '', changes: [], title: '', staged: false, backups: [], checkError: '' };
 let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', kind: 'update', moved: false };
 const subs = new Set<(s: UpdateState) => void>();
 const set = (p: Partial<UpdateState>) => { st = { ...st, ...p }; subs.forEach((f) => f(st)); };
@@ -16,6 +16,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function subscribeUpdate(f: (s: UpdateState) => void) { subs.add(f); f(st); return () => { subs.delete(f); }; }
 export const updateBusy = () => ['downloading', 'backup', 'installing', 'restarting', 'done'].includes(st.phase);
 export const shortVer = (v?: string) => String(v || '').replace(/^v2-universal-/, '');
+/** R21 (5a0fb25) quando a versão tem número; senão, só o código. */
+export const fullVer = (rev: string, v?: string) => (rev ? `${rev} (${shortVer(v)})` : shortVer(v));
 export const closeUpdate = () => set({ phase: 'closed', error: '' });
 
 window.addEventListener('beforeunload', (e) => {
@@ -26,6 +28,7 @@ function readInfo(d: any): UpdateInfo {
   const up = d.updater || {};
   const changes: Change[] = Array.isArray(d.changes) && d.changes.length ? d.changes : d.notes ? [{ kind: 'Melhorado', text: d.notes }] : [];
   return {
+    currentRev: d.current_revision || '', latestRev: d.latest_revision || '',
     available: Boolean(d.available && d.latest && d.latest !== d.current), current: d.current || '', latest: d.latest || '',
     changes, title: d.notes || '', staged: Boolean(up.staged?.verified && up.staged.version === d.latest),
     backups: Array.isArray(up.backups) ? up.backups : [], checkError: d.check_error || '',
