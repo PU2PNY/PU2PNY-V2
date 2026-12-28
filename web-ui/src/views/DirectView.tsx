@@ -1,191 +1,377 @@
-import { useEffect, useState } from 'preact/hooks';
-import { api, flagEmoji, fmtTime, postJSON, startOp } from '../api';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { api, fmtTime } from '../api';
+import { act, MODE, useDirect } from '../direct';
+import { Orbit } from '../components/Orbit';
+import { PhoneIcon } from '../components/DirectRing';
 
-export function DirectView() {
-  const [data, setData] = useState<any>({});
-  const [peer, setPeer] = useState('');
-  const [groupName, setGroupName] = useState('');
-  const [groupSecret, setGroupSecret] = useState('');
-  const [membersText, setMembersText] = useState('');
+const STATE: Record<string, string> = {
+  searching: 'Procurando', ringing: 'Chamando', connected: 'Na conversa', offline: 'Indisponível', refused: 'Recusou',
+  busy: 'Ocupado', mode: 'Sem este modo', no_answer: 'Não atendeu', left: 'Saiu', error: 'Não conectou',
+};
+const day = (iso?: string) => {
+  if (!iso) return '';
+  const t = new Date(iso);
+  return t.toDateString() === new Date().toDateString() ? fmtTime(iso).slice(0, 5) : t.toLocaleDateString([], { day: '2-digit', month: '2-digit' });
+};
 
-  async function load() {
-    try { setData(await api('/api/direct')); } catch {}
-  }
+export function DirectView({ live, dash }: { live: any; dash: any }) {
+  const { d, load } = useDirect(6000);
+  const [box, setBox] = useState<any>({ conversations: [], messages: [] });
+  const [open, setOpen] = useState('');
+  const [sheet, setSheet] = useState<'' | 'add' | 'group' | 'settings'>('');
+  const [note, setNote] = useState<[string, string]>(['', '']);
+  const openRef = useRef('');
+  openRef.current = open;
 
+  const loadChat = () => {
+    const c = openRef.current;
+    return api(`/api/direct/chat?c=${encodeURIComponent(c)}`).then((r: any) => {
+      if (c !== openRef.current) return;
+      setBox(r);
+      const row = r.conversations.find((x: any) => x.id === c);
+      if (row?.unread && !document.hidden) act('read', { id: c }).then(load).catch(() => {});
+    }).catch(() => {});
+  };
   useEffect(() => {
-    load();
-    const iv = window.setInterval(load, 3000);
-    return () => clearInterval(iv);
-  }, []);
+    loadChat();
+    window.addEventListener('pny-direct', loadChat);
+    const iv = window.setInterval(() => { if (!document.hidden) loadChat(); }, 6000);
+    return () => { window.removeEventListener('pny-direct', loadChat); clearInterval(iv); };
+  }, [open]);
 
-  async function hangup() {
-    const op = startOp('Encerrando Direct', 'Restaurando protocolo e servidor anteriores...');
+  async function run(action: string, body: any = {}) {
+    setNote(['', '']);
     try {
-      const r = await postJSON('/api/direct/hangup', {});
-      op.done(r.message || 'Direct encerrado.');
-      load();
-    } catch (e: any) { op.error(e.message); }
+      const r = await act(action, body);
+      if (r.message && !['send', 'read'].includes(action)) setNote(['ok', r.message]);
+      load(); loadChat();
+      return true;
+    } catch (e: any) { setNote(['err', e.message]); return false; }
   }
 
-  async function createGroup() {
-    const name = groupName.trim();
-    if (!name) return;
-    const members = membersText.split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
-    const op = startOp('Salvando grupo Direct', `Registrando grupo privado ${name}...`);
-    try {
-      await postJSON('/api/direct/group', { action: 'create', name, secret: groupSecret, members });
-      op.done(`Grupo ${name} salvo.`);
-      setGroupName(''); setGroupSecret(''); setMembersText('');
-      load();
-    } catch (e: any) { op.error(e.message); }
-  }
+  if (!d) return <section class="panel dim">Carregando...</section>;
 
-  async function deleteGroup(name: string) {
-    if (!confirm(`Remover grupo "${name}"?`)) return;
-    const op = startOp('Removendo grupo', `Apagando ${name}...`);
-    try {
-      await postJSON('/api/direct/group', { action: 'delete', name });
-      op.done('Grupo removido.');
-      load();
-    } catch (e: any) { op.error(e.message); }
-  }
+  const contacts: any[] = d.contacts || [];
+  const groups: any[] = d.groups || [];
+  const info = (id: string) => {
+    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? g.members.join(', ') : '', photo: '', online: false }; }
+    const c = contacts.find((x) => x.callsign === id);
+    return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online) };
+  };
+  const ids = [...new Set<string>([...(box.conversations || []).map((c: any) => c.id), ...groups.map((g) => `#${g.id}`), ...contacts.map((c) => c.callsign)])];
+  const calling = d.state === 'calling' || d.state === 'active';
+  const cur = open ? info(open) : null;
+  const canCall = d.enabled && d.available && d.can_call && !calling;
 
-  const speaker = data.active_speaker || null;
-  const connected: any[] = Array.isArray(data.connected_peers) ? data.connected_peers : [];
-  const groups: any[] = Array.isArray(data.groups) ? data.groups : [];
-  const inSession = data.state && data.state !== 'idle';
+  if (!d.enabled) {
+    return (
+      <section class="dx dx-hero">
+        <Orbit call={dash?.config?.callsign || 'PU2'} size={148} tone="on" />
+        <h1>Fale direto, de hotspot para hotspot</h1>
+        <p>Chame outra estação PU2PNY-V2 pelo indicativo, em particular ou em grupo de até {d.max_people} pessoas. Você conversa pelo seu rádio e troca mensagens por aqui.</p>
+        <ServerChoice d={d} run={run} />
+        <button type="button" class="dx-cta" onClick={() => run('enable', { on: true })}>Ficar disponível</button>
+        {note[1] && <p class={note[0]} role="status">{note[1]}</p>}
+        <p class="dim">Voz e mensagens seguem criptografadas pela internet. No ar, entre o rádio e o hotspot, a voz é aberta, como em todo rádio amador.</p>
+      </section>
+    );
+  }
 
   return (
-    <>
-      <div class="banner warn">
-        <b>Chamada privada em construção.</b> Ainda não é possível chamar outro hotspot por aqui. Você já pode deixar seus grupos salvos para quando ela ficar pronta.
-      </div>
-      {/* Live Active Speaker + Connected Peers Presence */}
-      <div class="grid-2">
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Quem está falando agora</h2>
-            <span class={`chip mono ${speaker ? 'live-tx' : 'live-stby'}`}>
-              <span class={`led ${speaker ? 'r' : 'm'}`} />
-              {speaker ? `${speaker.direction || 'DIRECT'} · AO VIVO` : 'Silêncio'}
-            </span>
+    <div class={`dx ${open ? 'has-open' : ''}`}>
+      {calling && <Stage d={d} live={live} me={d.name} photoOf={(c) => info(c).photo} onHang={() => run('hangup')} />}
+      {!calling && d.last && <div class="banner warn" role="status">Última chamada: {d.last}.</div>}
+      {note[1] && <div class={`banner ${note[0] === 'err' ? 'warn' : 'info'}`} role="status">{note[1]}</div>}
+
+      <div class="dx-body">
+        <aside class="dx-list" aria-label="Conversas">
+          <header>
+            <div>
+              <b>{d.name}</b>
+              <small><span class={`led ${d.available ? 'g' : 'y'}`} /> {d.available ? (d.no_server ? 'Disponível, sem servidor' : 'Disponível') : 'Conectando...'}</small>
+            </div>
+            <button type="button" class="dx-icon" aria-label="Ajustes" title="Ajustes" onClick={() => setSheet('settings')}><Icon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 3.5c0-.5 0-.9-.1-1.3l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.3-1.3L15.200 2.800h-4l-.4 2.600a8 8 0 0 0-2.300 1.300l-2.400-1-2 3.400 2 1.600a8 8 0 0 0 0 2.600l-2 1.600 2 3.400 2.400-1a8 8 0 0 0 2.300 1.300l.4 2.600h4l.4-2.600a8 8 0 0 0 2.300-1.300l2.400 1 2-3.400-2-1.600c.1-.4.1-.8.1-1.300z" /></button>
+          </header>
+          <div class="dx-new">
+            <button type="button" onClick={() => setSheet('add')}>Novo contato</button>
+            <button type="button" onClick={() => setSheet('group')}>Novo grupo</button>
           </div>
-          {speaker ? (
-            <div class="op-card">
-              <div class="op-avatar" style="inline-size:68px;font-size:16px">
-                {speaker.photo_url ? <img src={speaker.photo_url} alt={speaker.callsign} /> : <span>{speaker.callsign}</span>}
-              </div>
-              <div>
-                <div class="op-call" style="font-size:20px">{speaker.callsign}</div>
-                {speaker.name && <div style="font-weight:700">{speaker.name}</div>}
-                <div class="op-meta">
-                  <span class="chip mono">{speaker.mode || 'Direct'}</span>
-                  {speaker.target && <span class="chip mono">{speaker.target}</span>}
-                  <span class="chip mono">{fmtTime(speaker.started_at)}</span>
+          <ul>
+            {ids.length === 0 && <li class="dx-empty">Adicione o indicativo de um amigo que usa PU2PNY-V2 para conversar.</li>}
+            {ids.map((id) => {
+              const i = info(id);
+              const c = (box.conversations || []).find((x: any) => x.id === id);
+              const missed = (d.missed || []).some((m: any) => m.callsign === id);
+              return (
+                <li key={id}>
+                  <button type="button" class={`dx-row ${open === id ? 'sel' : ''}`} onClick={() => { setOpen(id); if (missed) act('clear-missed').then(load).catch(() => {}); }}>
+                    <Orbit call={i.title} photo={i.photo} tone={i.online ? 'on' : ''} group={id.startsWith('#')} />
+                    <span class="dx-row-text">
+                      <b>{i.title}{i.sub && !i.group && <em> {i.sub}</em>}</b>
+                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${i.group.members.length} pessoas` : i.online ? 'Disponível' : 'Indisponível agora'}</small>
+                    </span>
+                    <span class="dx-row-end"><small>{day(c?.at)}</small>{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+
+        <section class="dx-chat" aria-label="Conversa">
+          {!cur ? (
+            <div class="dx-blank">
+              <Orbit call={d.name} size={120} />
+              <b>Escolha uma conversa</b>
+              <span>Ou adicione um contato para começar.</span>
+            </div>
+          ) : (
+            <>
+              <header>
+                <button type="button" class="dx-icon dx-back" aria-label="Voltar às conversas" onClick={() => setOpen('')}><Icon d="M15.500 4.500 8 12l7.500 7.500 1.500-1.500-6-6 6-6z" /></button>
+                <Orbit call={cur.title} photo={cur.photo} size={40} tone={cur.online ? 'on' : ''} group={Boolean(cur.group)} />
+                <div class="dx-title"><b>{cur.title}</b><small>{cur.group ? cur.sub : [cur.sub, cur.online ? 'disponível' : 'indisponível agora'].filter(Boolean).join(' · ')}</small></div>
+                <button type="button" class="dx-call" disabled={!canCall || (open.startsWith('#') && !cur.group)} title={!d.can_call ? 'Ative DMR, D-Star ou C4FM em Protocolos' : ''}
+                  onClick={() => (cur.group ? run('group-call', { id: cur.group.id }) : run('call', { callsign: open }))}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
+              </header>
+              {!cur.group && !cur.contact && (
+                <div class="dx-stranger">
+                  <span>{open} não está nos seus contatos.</span>
+                  <button type="button" class="btn sm" onClick={() => run('add', { callsign: open })}>Adicionar</button>
+                  <button type="button" class="btn sm danger" onClick={() => { if (confirm(`Bloquear ${open}?`)) run('block', { callsign: open }).then(() => setOpen('')); }}>Bloquear</button>
                 </div>
-              </div>
-            </div>
-          ) : (
-            <div class="dim" style="padding:10px 0">
-              Ninguém transmitindo no momento. {inSession ? `Sessão ativa com ${data.active_peer || data.active_group}.` : 'Inicie uma chamada Direct ou entre em um grupo privado.'}
-            </div>
-          )}
-        </section>
-
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Quem está conectado ({connected.length})</h2>
-            <span class="mono dim" style="font-size:11.5px">IP local: {data.local_ip || '—'}</span>
-          </div>
-          {connected.length === 0 ? (
-            <div class="dim" style="padding:10px 0">Nenhuma estação conectada nesta sessão.</div>
-          ) : (
-            <div class="table-wrap">
-              <table class="data">
-                <thead><tr><th>Estação</th><th>Função</th><th>Estado</th><th>Ação</th></tr></thead>
-                <tbody>
-                  {connected.map((p, i) => (
-                    <tr key={i}>
-                      <td>
-                        {p.photo_url && <img class="mini-av" src={p.photo_url} alt="" />}
-                        <b class="mono">{p.callsign}</b>
-                        {p.name ? <span class="dim"> · {p.name}</span> : null}
-                        {p.country_code ? ` ${flagEmoji(p.country_code)}` : ''}
-                      </td>
-                      <td class="dim">{p.role === 'local' ? 'Este hotspot' : p.role === 'group' ? 'Grupo' : 'Par'}</td>
-                      <td>
-                        <span class={`chip mono ${p.talking ? 'live-tx' : p.status === 'connected' || p.status === 'online' ? 'live-rx' : ''}`}>
-                          <span class={`led ${p.talking ? 'r' : p.status === 'connected' || p.status === 'online' ? 'g' : 'y'}`} />
-                          {p.talking ? 'Falando' : p.status === 'online' ? 'Online' : p.status === 'connected' ? 'Conectado' : p.status === 'calling' ? 'Chamando' : 'Pronto'}
-                        </span>
-                      </td>
-                      <td>
-                        {p.role !== 'local' && (
-                          <button type="button" class="btn sm" disabled>Chamar</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+              )}
+              <Messages list={box.messages || []} group={Boolean(cur.group)} key={open} />
+              <Composer max={d.max_text || 400} disabled={open.startsWith('#') && !cur.group} onSend={(text) => run('send', { id: open, text })} />
+              <footer class="dx-more">
+                <button type="button" class="dx-link" onClick={() => { if (confirm('Apagar as mensagens desta conversa neste hotspot?')) run('delete-chat', { id: open }); }}>Apagar mensagens</button>
+                {cur.contact && <button type="button" class="dx-link" onClick={() => { if (confirm(`Tirar ${open} dos contatos?`)) run('remove', { callsign: open }); }}>Tirar dos contatos</button>}
+                {cur.group && <button type="button" class="dx-link" onClick={() => { if (confirm(`Apagar o grupo ${cur.title} deste hotspot?`)) run('group-delete', { id: cur.group.id }).then(() => setOpen('')); }}>Apagar grupo</button>}
+              </footer>
+            </>
           )}
         </section>
       </div>
 
-      {/* Direct Call & Private Groups */}
-      <div class="grid-2">
-        <section class="panel">
-          <div class="panel-head">
-            <h2>Chamada Direct P2P</h2>
-            <span class={`chip mono ${inSession ? 'live-rx' : 'live-stby'}`}>{inSession ? `${data.state}: ${data.active_peer || data.active_group}` : 'Livre'}</span>
-          </div>
-          <div class="field" style="margin-bottom:10px">
-            <label>Indicativo ou endereço do par</label>
-            <div class="inline-input">
-              <input value={peer} onInput={(e: any) => setPeer(e.currentTarget.value.toUpperCase())} placeholder="Ex.: PU2XYZ ou 192.168.1.50" />
-              <button type="button" class="btn primary" disabled>Chamar</button>
-              {inSession && <button type="button" class="btn danger" onClick={hangup}>Desligar</button>}
-            </div>
-          </div>
-          <p class="dim" style="margin:0;font-size:11.5px">{data.cgnat_note}</p>
-        </section>
+      {sheet && (
+        <Sheet title={{ add: 'Novo contato', group: 'Novo grupo', settings: 'Ajustes da chamada direta' }[sheet]} onClose={() => setSheet('')}>
+          {sheet === 'add' && <AddContact d={d} run={run} done={(c: string) => { setSheet(''); if (c) setOpen(c); }} err={note[0] === 'err' ? note[1] : ''} />}
+          {sheet === 'group' && <NewGroup d={d} contacts={contacts} run={run} done={() => setSheet('')} err={note[0] === 'err' ? note[1] : ''} />}
+          {sheet === 'settings' && <Settings d={d} run={run} />}
+        </Sheet>
+      )}
+    </div>
+  );
+}
 
-        <section class="panel">
-          <div class="panel-head"><h2>Grupos privados Direct ({groups.length})</h2></div>
-          <div class="grid-2" style="margin-bottom:8px">
-            <div class="field"><label>Nome do grupo</label><input value={groupName} onInput={(e: any) => setGroupName(e.currentTarget.value)} placeholder="Ex.: Clube SP" /></div>
-            <div class="field"><label>Segredo / Chave</label><input type="password" value={groupSecret} onInput={(e: any) => setGroupSecret(e.currentTarget.value)} placeholder="Opcional" /></div>
-          </div>
-          <div class="field" style="margin-bottom:8px">
-            <label>Participantes (indicativos separados por vírgula)</label>
-            <input value={membersText} onInput={(e: any) => setMembersText(e.currentTarget.value.toUpperCase())} placeholder="PU2PNY, PY2AAA, PU2BBB" />
-          </div>
-          <button type="button" class="btn primary sm" onClick={createGroup}>Salvar grupo</button>
+function Icon({ d }: { d: string }) {
+  return <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d={d} /></svg>;
+}
 
-          {groups.length > 0 && (
-            <div class="table-wrap" style="margin-top:10px">
-              <table class="data">
-                <thead><tr><th>Grupo</th><th>Membros</th><th>Ações</th></tr></thead>
-                <tbody>
-                  {groups.map((g, i) => (
-                    <tr key={i}>
-                      <td><b>{g.name}</b></td>
-                      <td class="mono dim">{(g.members || []).join(', ') || '—'}</td>
-                      <td>
-                        <div class="btn-row">
-                          <button type="button" class="btn sm good" disabled>Entrar</button>
-                          <button type="button" class="btn sm danger" onClick={() => deleteGroup(g.name)}>Excluir</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+/** A roda: você no centro, os outros em volta. Quem fala acende os anéis. */
+function Stage({ d, live, me, photoOf, onHang }: { d: any; live: any; me: string; photoOf: (c: string) => string; onHang: () => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const iv = window.setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(iv); }, []);
+  const s = Math.max(0, Math.floor((now - new Date(d.since).getTime()) / 1000));
+  const mine = live?.active?.direction === 'RF';
+  const talker = (d.members || []).find((m: any) => m.talking);
+  const relay = (d.members || []).some((m: any) => m.path === 'server');
+  const said = mine ? 'Você está falando' : talker ? `${talker.callsign} está falando` : d.state === 'active' ? 'Pode falar: aperte o PTT do seu rádio' : 'Chamando...';
+  return (
+    <section class="dx-stage" aria-label="Chamada em andamento">
+      <div class="dx-wheel">
+        <div class="dx-seat"><Orbit call={me} size={76} tone={mine ? 'talk' : 'on'} /><b>{me}</b><small>Você</small></div>
+        {(d.members || []).map((m: any) => (
+          <div class={`dx-seat st-${m.state}`} key={m.callsign}>
+            <Orbit call={m.callsign} photo={photoOf(m.callsign)} size={76} tone={m.talking ? 'talk' : m.state === 'connected' ? 'on' : ['searching', 'ringing'].includes(m.state) ? 'ring' : ''} />
+            <b>{m.callsign}</b><small>{STATE[m.state] || m.state}</small>
+          </div>
+        ))}
       </div>
+      <div class="dx-stage-foot">
+        <div>
+          <strong role="status">{said}</strong>
+          <small>{[d.group, MODE[d.protocol], `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, d.state === 'active' && (relay ? 'pelo servidor, criptografada' : 'direto entre os hotspots')].filter(Boolean).join(' · ')}</small>
+        </div>
+        <button type="button" class="dx-round no" onClick={onHang}><PhoneIcon down /><span>{d.state === 'active' ? 'Encerrar' : 'Cancelar'}</span></button>
+      </div>
+    </section>
+  );
+}
+
+function Messages({ list, group }: { list: any[]; group: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = list[list.length - 1]?.id;
+  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [last]);
+  return (
+    <div class="dx-msgs" ref={ref} role="log" aria-live="polite">
+      {list.length === 0 && <p class="dx-empty">Nenhuma mensagem ainda. Só quem está nesta conversa consegue ler o que você escrever.</p>}
+      {list.map((m, i) => {
+        const st = Object.values(m.state || {}) as string[];
+        const got = st.filter((x) => x === 'ok').length;
+        const label = st.includes('late') ? 'não entregue' : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
+        return (
+          <div key={m.id + m.from} class={`dx-msg ${m.mine ? 'mine' : ''}`}>
+            {group && !m.mine && list[i - 1]?.from !== m.from && <b>{m.from}</b>}
+            <p>{m.text}</p>
+            <small>{day(m.at)}{m.mine && ` · ${label}`}</small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Composer({ max, disabled, onSend }: { max: number; disabled: boolean; onSend: (t: string) => Promise<boolean> }) {
+  const [t, setT] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    if (!t.trim() || busy) return;
+    setBusy(true);
+    if (await onSend(t)) setT('');
+    setBusy(false);
+  }
+  return (
+    <form class="dx-compose" onSubmit={(e) => { e.preventDefault(); go(); }}>
+      <textarea rows={1} value={t} maxLength={max} disabled={disabled} placeholder="Escreva uma mensagem" aria-label="Mensagem"
+        onInput={(e: any) => setT(e.currentTarget.value)}
+        onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } }} />
+      <button type="submit" class="dx-send" disabled={disabled || busy || !t.trim()} aria-label="Enviar"><Icon d="M3 20.500 21.500 12 3 3.500v6.600L15 12 3 13.900z" /></button>
+    </form>
+  );
+}
+
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: any }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} class="pny-dialog dx-sheet" aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div class="dx-sheet-in">
+        <header><h1>{title}</h1><button type="button" class="btn sm" onClick={onClose}>Fechar</button></header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+function ServerChoice({ d, run }: { d: any; run: (a: string, b?: any) => Promise<boolean> }) {
+  const opts: [boolean, string, string][] = [
+    [false, 'Com servidor', 'Adicione só pelo indicativo. O XLX026 ajuda a achar a outra estação e repassa a voz se a operadora bloquear, sem conseguir ouvir.'],
+    [true, 'Sem servidor', 'Nada passa pelo XLX026. Vocês trocam um código uma vez e os hotspots se acham sozinhos. Pode não conectar em internet de celular ou com CGNAT.'],
+  ];
+  return (
+    <div class="dx-choice" role="radiogroup" aria-label="Como conectar">
+      {opts.map(([v, t, x]) => (
+        <button type="button" key={t} role="radio" aria-checked={Boolean(d.no_server) === v} class={Boolean(d.no_server) === v ? 'sel' : ''} onClick={() => run('server', { on: !v })}><b>{t}</b><span>{x}</span></button>
+      ))}
+    </div>
+  );
+}
+
+function MyCode({ code }: { code: string }) {
+  const [ok, setOk] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  function copy() { // o painel abre por http, onde navigator.clipboard não existe
+    ref.current?.select();
+    try { setOk(document.execCommand('copy')); } catch {}
+    window.setTimeout(() => setOk(false), 2000);
+  }
+  return (
+    <div class="field">
+      <label>Seu código</label>
+      <textarea ref={ref} readOnly rows={2} class="mono" value={code} />
+      <button type="button" class="btn sm" onClick={copy}>{ok ? 'Copiado' : 'Copiar'}</button>
+    </div>
+  );
+}
+
+function AddContact({ d, run, done, err }: any) {
+  const [call, setCall] = useState('');
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  return (
+    <>
+      {!d.no_server && (
+        <form class="dx-form" onSubmit={async (e) => { e.preventDefault(); const c = call.trim().toUpperCase(); if (await run('add', { callsign: c, name })) done(c); }}>
+          <div class="field"><label for="dx-call">Indicativo</label><input id="dx-call" value={call} maxLength={11} placeholder="PU2XYZ" autocapitalize="characters" onInput={(e: any) => setCall(e.currentTarget.value.toUpperCase())} /></div>
+          <div class="field"><label for="dx-name">Nome (opcional)</label><input id="dx-name" value={name} maxLength={24} onInput={(e: any) => setName(e.currentTarget.value)} /></div>
+          <button type="submit" class="dx-cta" disabled={!call.trim()}>Adicionar</button>
+        </form>
+      )}
+      <details open={d.no_server}>
+        <summary>Adicionar por código{d.no_server ? '' : ' (funciona também sem servidor)'}</summary>
+        <p class="dim">Mande o seu código para a outra pessoa e cole aqui o dela. Os dois precisam fazer isso. Use uma conversa em que você confia.</p>
+        {d.code && <MyCode code={d.code} />}
+        <form class="dx-form" onSubmit={async (e) => { e.preventDefault(); if (await run('add-code', { text: code, name })) done(''); }}>
+          <div class="field"><label for="dx-code">Código da outra pessoa</label><textarea id="dx-code" rows={2} class="mono" value={code} onInput={(e: any) => setCode(e.currentTarget.value)} /></div>
+          <button type="submit" class="dx-cta" disabled={!code.trim()}>Adicionar pelo código</button>
+        </form>
+      </details>
+      {err && <p class="err" role="alert">{err}</p>}
     </>
+  );
+}
+
+function NewGroup({ d, contacts, run, done, err }: any) {
+  const [name, setName] = useState('');
+  const [who, setWho] = useState<string[]>([]);
+  const full = who.length >= d.max_people - 1;
+  return (
+    <form class="dx-form" onSubmit={async (e) => { e.preventDefault(); if (await run('group-save', { name, members: who })) done(); }}>
+      <div class="field"><label for="dx-gname">Nome do grupo</label><input id="dx-gname" value={name} maxLength={24} placeholder="Clube SP" onInput={(e: any) => setName(e.currentTarget.value)} /></div>
+      <div class="dx-count">Pessoas: {who.length + 1} de {d.max_people}, contando você</div>
+      {/Zero/i.test(d.board || '') && <p class="dim">Seu hotspot é um Pi Zero: se a voz picotar com o grupo cheio, aproxime do roteador Wi-Fi ou use grupos menores.</p>}
+      {contacts.length === 0 && <p class="dim">Adicione contatos antes de criar o grupo.</p>}
+      <div class="dx-pick">
+        {contacts.map((c: any) => {
+          const on = who.includes(c.callsign);
+          return <button type="button" key={c.callsign} aria-pressed={on} class={on ? 'sel' : ''} disabled={!on && (full || (d.no_server && !c.known))} onClick={() => setWho(on ? who.filter((x) => x !== c.callsign) : [...who, c.callsign])}><Orbit call={c.callsign} photo={c.photo_url} size={36} tone={on ? 'on' : ''} /><span>{c.callsign}</span></button>;
+        })}
+      </div>
+      <p class="dim">O grupo aparece para os outros quando você manda a primeira mensagem, desde que eles tenham você nos contatos.</p>
+      {err && <p class="err" role="alert">{err}</p>}
+      <button type="submit" class="dx-cta" disabled={!name.trim() || who.length === 0}>Criar grupo</button>
+    </form>
+  );
+}
+
+function Settings({ d, run }: any) {
+  const zero = /Zero/i.test(d.board || '');
+  const suffix = /-(\d)$/.exec(d.name || '')?.[1] || '';
+  const check = (label: string, on: boolean, action: string, help: string) => (
+    <label class="dx-check"><input type="checkbox" checked={on} onChange={(e: any) => run(action, { on: e.currentTarget.checked })} /><span><b>{label}</b><small>{help}</small></span></label>
+  );
+  return (
+    <div class="dx-form">
+      <ServerChoice d={d} run={run} />
+      {check('Só contatos podem me chamar e escrever', d.only, 'only', 'Quem não está na sua lista não toca nem manda mensagem.')}
+      {check('Atender contatos sem perguntar', d.auto, 'auto', 'Seu hotspot sai do servidor atual assim que um contato chamar.')}
+      {d.no_server && (
+        <div class="field"><label for="dx-suf">Mais de um hotspot com o seu indicativo?</label>
+          <select id="dx-suf" value={suffix} onChange={(e: any) => run('suffix', { text: e.currentTarget.value })}>
+            <option value="">Este é o principal</option>
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => <option key={x} value={String(x)}>Este é o {x}</option>)}
+          </select></div>
+      )}
+      <details><summary>Usar pelo rádio</summary>
+        <table class="dx-cmd"><thead><tr><th /><th>D-Star (UR)</th><th>DMR (privada)</th><th>C4FM (DG-ID)</th></tr></thead><tbody>
+          <tr><th>Chamar contato 1 a 9</th><td>DIR1 a DIR9</td><td>9021 a 9029</td><td>71 a 79</td></tr>
+          <tr><th>Atender</th><td>SIM</td><td>9010</td><td>80</td></tr>
+          <tr><th>Encerrar ou recusar</th><td>FIM</td><td>9000</td><td>90</td></tr>
+        </tbody></table>
+        <p class="dim">Aperte o PTT por 1 segundo e solte. Depois volte ao normal: CQCQCQ, TG de costume ou DG-ID 00. Os números seguem a ordem abaixo.</p>
+        <ol class="dx-order">{(d.contacts || []).slice(0, 9).map((c: any) => <li key={c.callsign}>{c.callsign}</li>)}</ol>
+      </details>
+      <details><summary>Para a voz funcionar bem</summary>
+        <ul class="dx-tips">
+          <li>Todos precisam usar o mesmo modo. Quem atende em outro modo tem o hotspot trocado sozinho, mas precisa mudar o rádio.</li>
+          <li>Em DMR, combinem o mesmo TG no rádio, por exemplo o TG 9, no slot 2.</li>
+          <li>Fala uma pessoa por vez. Espere os anéis apagarem antes de apertar o PTT.</li>
+          <li class={zero ? 'hot' : ''}>{zero ? 'Seu hotspot é um Pi Zero. A voz digital é leve e deve funcionar bem, mas o Wi-Fi dele é mais fraco' : 'No Pi Zero a voz digital também é leve, mas o Wi-Fi é mais fraco'}: se a voz picotar, aproxime do roteador e prefira grupos menores.</li>
+        </ul>
+      </details>
+      {(d.blocked || []).length > 0 && <div class="field"><label>Bloqueados</label>{d.blocked.map((b: string) => <div class="dx-blocked" key={b}><span class="mono">{b}</span><button type="button" class="btn sm" onClick={() => run('unblock', { callsign: b })}>Desbloquear</button></div>)}</div>}
+      <button type="button" class="btn danger" onClick={() => run('enable', { on: false })}>Desligar a chamada direta</button>
+    </div>
   );
 }

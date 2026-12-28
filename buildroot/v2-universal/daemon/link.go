@@ -225,6 +225,9 @@ func linkSnapshot(c Config, online bool) map[string]any {
 		out["reason"] = "radio_off"
 	case !online:
 		out["reason"] = "no_internet"
+	case directHeld.Load():
+		out["state"], out["reason"] = linkConnected, "direct"
+		out["server"], out["dest_kind"], out["dest"] = "Direta: "+nonEmpty(directLabel(), "chamando"), "", ""
 	case gwProc != "" && !procAlive(gwProc):
 		out["reason"] = "gateway_off"
 	default:
@@ -250,7 +253,7 @@ func superviseGateways() {
 		time.Sleep(10 * time.Second)
 		c := loadConfig()
 		gw := gatewayProcessForProtocol(c.Protocol, c.NetworkKind)
-		if gw == "" || radioBusy.Load() > 0 || !procAlive("MMDVM-Host") || time.Now().Before(next) {
+		if gw == "" || directHeld.Load() || radioBusy.Load() > 0 || !procAlive("MMDVM-Host") || time.Now().Before(next) {
 			continue
 		}
 		alive := procAlive(gw)

@@ -191,7 +191,8 @@ func recordRFBERSample(call string, ber float64) {
 	// Trigger automatic offset adjustment after >=3 RF samples with average BER > threshold
 	// and at least 45s since last adjustment (never interrupt mid-QSO!)
 	lastAdj, _ := time.Parse(time.RFC3339, st.LastAdjustAt)
-	if sameCnt >= 3 && avgCur > st.Threshold && time.Since(lastAdj) >= 45*time.Second {
+	// (nor a Direct call, which has silences between one PTT and the next).
+	if !directHeld.Load() && sameCnt >= 3 && avgCur > st.Threshold && time.Since(lastAdj) >= 45*time.Second {
 		nextOff, ok := pickNextOffsetLocked(st, curOff)
 		if ok && nextOff != curOff {
 			st.Status = "tuning"

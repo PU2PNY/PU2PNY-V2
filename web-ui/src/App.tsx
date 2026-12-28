@@ -5,6 +5,7 @@ import { LiveView } from './views/LiveView';
 import { InternetView } from './views/InternetView';
 import { ProtocolsView } from './views/ProtocolsView';
 import { DirectView } from './views/DirectView';
+import { DirectRing } from './components/DirectRing';
 import { AprsView } from './views/AprsView';
 import { HistoryView } from './views/HistoryView';
 import { DisplayView } from './views/DisplayView';
@@ -201,7 +202,7 @@ export function App() {
           } catch {}
         });
         es.addEventListener('restart', (e: any) => {
-          try { const d = JSON.parse(e.data); if (d.reason === 'update') checkUpdatesSilently(); else if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
+          try { const d = JSON.parse(e.data); if (d.reason === 'update') checkUpdatesSilently(); else if (d.reason === 'direct' || d.reason === 'chat') { window.dispatchEvent(new Event('pny-direct')); if (d.reason === 'direct') refreshDash(); } else if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
         });
         es.addEventListener('meter', (e: any) => {
           try {
@@ -234,6 +235,7 @@ export function App() {
   const cfg = dash?.config || {};
   const conn = dash?.connectivity || {};
   const active = live?.active;
+  const unread = Number(dash?.direct?.unread || 0);
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
 
   return (
@@ -261,6 +263,7 @@ export function App() {
             >
               <span class="nav-dot" />
               <span>{tr(lang, id)}</span>
+              {id === 'direct' && unread > 0 && <span class="nav-badge">{unread}</span>}
             </button>
           ))}
           <hr class="nav-sep" />
@@ -319,7 +322,7 @@ export function App() {
           {route === 'live' && <LiveView lang={lang} dash={dash} live={live} onNavigate={navigate} onRefreshDash={refreshDash} />}
           {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'protocols' && <ProtocolsView dash={dash} onRefreshDash={refreshDash} />}
-          {route === 'direct' && <DirectView />}
+          {route === 'direct' && <DirectView live={live} dash={dash} />}
           {route === 'aprs' && <AprsView dash={dash} />}
           {route === 'history' && <HistoryView lang={lang} dash={dash} live={live} />}
           {route === 'display' && <DisplayView dash={dash} onRefreshDash={refreshDash} />}
@@ -329,6 +332,7 @@ export function App() {
       </main>
 
       <UpdateDialog />
+      <DirectRing onOpen={() => navigate('/direct')} />
       <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} refresh={refreshDash} />
