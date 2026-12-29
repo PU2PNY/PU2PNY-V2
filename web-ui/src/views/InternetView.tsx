@@ -1,6 +1,6 @@
 import { panelHost } from '../moved';
 import { useEffect, useState } from 'preact/hooks';
-import { api, postJSON, startOp } from '../api';
+import { api, ensurePassword, postJSON, startOp } from '../api';
 
 function NetName({ slot, value, onSaved }: { slot: number; value: string; onSaved: () => void }) {
   const [name, setName] = useState(value);
@@ -62,7 +62,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
   async function submitWifi() {
     const ssid = ssidManual.trim() || ssidSel;
-    if (!ssid) return;
+    if (!ssid || !(await ensurePassword(false).catch(() => false))) return;
     if (formMode === 'primary') {
       if (!confirm(`O hotspot vai desconectar da rede atual (ou AP PU2PNY-V2) e conectar em "${ssid}". Conecte seu aparelho na mesma rede e aguarde o retorno em http://${panelHost()}. Continuar?`)) return;
       const op = startOp(`Conectando em ${ssid}`, 'Trocando rede Wi-Fi. Se falhar, a rede anterior ou o AP PU2PNY-V2 retorna automaticamente...');

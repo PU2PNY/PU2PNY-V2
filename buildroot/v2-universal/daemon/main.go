@@ -402,6 +402,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		if !setupIsComplete() {
 			reason = "setup" // after a factory reset it comes back on its own Wi-Fi network
 		}
+		clearPowerCount()
 		go func() {
 			announceRestart(reason)
 			saveOperatorStore()
@@ -410,6 +411,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		}()
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Reiniciando hotspot..."})
 	case "poweroff":
+		clearPowerCount()
 		go func() {
 			time.Sleep(600 * time.Millisecond)
 			saveOperatorStore()
@@ -495,6 +497,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/dashboard", dashboardHandler)
 	mux.HandleFunc("/api/status", statusHandler)
 	mux.HandleFunc("/api/language", languageHandler)
+	mux.HandleFunc("/api/auth", panelAuthHandler)
 	mux.HandleFunc("/api/voice", voiceHandler)
 	mux.HandleFunc("/api/rf/commands", rfCommandsHandler)
 	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
@@ -550,6 +553,7 @@ func buildMux() *http.ServeMux {
 }
 
 func main() {
+	go watchPasswordRecovery()
 	ensureHostsSeeded()
 	go finishUpdateLog(90 * time.Second)
 	go sampleCPU()

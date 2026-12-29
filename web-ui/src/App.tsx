@@ -14,6 +14,7 @@ import { ExpertView } from './views/ExpertView';
 import { HOSTS_EVENT, HostsDialog } from './components/HostsDialog';
 import { RadioDialog } from './components/RadioDialog';
 import { ConnectionDialog } from './components/ConnectionDialog';
+import { PasswordGate } from './components/PanelPassword';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
 import { rememberDevice } from './moved';
 import { watchHotspot } from './watch';
@@ -337,6 +338,7 @@ export function App() {
       <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} refresh={refreshDash} />
       <OperationDialog lang={lang} />
+      <PasswordGate />
     </div>
   );
 }

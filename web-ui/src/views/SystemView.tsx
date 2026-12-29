@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, fmtDateTime, postJSON, startOp } from '../api';
 import { reboot, shortVer } from '../update';
+import { SecurityPanel } from '../components/PanelPassword';
 import { radioBusyNow } from '../watch';
 
 const TIMEZONES = [
@@ -91,6 +92,8 @@ export function SystemView({ dash, onRefreshDash }: { dash: any; onRefreshDash: 
           </div>
         </section>
       </div>
+
+      <SecurityPanel dash={dash} />
 
       <div class="grid-2">
         <section class="panel">
