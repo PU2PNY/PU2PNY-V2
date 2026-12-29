@@ -27,6 +27,7 @@ func TestR18SemiPublic(t *testing.T) {
 		t.Fatal(err)
 	}
 	ini := func() string { return readFile(filepath.Join(mmdvmDir, "MMDVM-Host.ini")) }
+	home.do("POST", "/api/auth", `{"action":"login","password":"pu2pny73","new":"minha antena"}`)
 	public := ini()
 	if code, _ := home.do("POST", "/api/config", `{"access":"semi","allowed_calls":""}`); code != 400 {
 		t.Errorf("empty list accepted: %d", code)

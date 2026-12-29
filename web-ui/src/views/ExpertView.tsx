@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, closeOp, postJSON, startOp } from '../api';
+import { api, closeOp, ensurePassword, postJSON, startOp } from '../api';
 import { PowerPanel } from '../components/PowerPanel';
 import { VoicePanel } from '../components/VoicePanel';
 import { ChangeList, useUpdate } from '../components/Update';
@@ -88,9 +88,13 @@ export function ExpertView() {
     } catch (e: any) { op.error(e.message); }
   }
 
+  async function exportBackup() {
+    if (await ensurePassword().catch(() => false)) location.href = '/api/config/export';
+  }
+
   async function importBackup() {
     const file = fileRef.current?.files?.[0];
-    if (!file) return;
+    if (!file || !(await ensurePassword().catch(() => false))) return;
     const op = startOp('Importando backup', 'Conferindo e restaurando...');
     try {
       const fd = new FormData();
@@ -220,7 +224,7 @@ export function ExpertView() {
         <section class="panel">
           <div class="panel-head"><h2>Cópia das configurações e relatório</h2></div>
           <div class="btn-row" style="margin-bottom:10px">
-            <a class="btn" href="/api/config/export">Salvar cópia</a>
+            <button type="button" class="btn" onClick={exportBackup}>Salvar cópia</button>
             <input type="file" ref={fileRef} accept=".tar.gz,.tgz" style="font-size:11.5px;max-inline-size:190px" />
             <button type="button" class="btn" onClick={importBackup}>Importar</button>
           </div>

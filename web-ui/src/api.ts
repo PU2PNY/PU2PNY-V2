@@ -51,13 +51,46 @@ export function startOp(title: string, message: string) {
   };
 }
 
-export async function api<T = any>(path: string, opts?: RequestInit & { timeoutMs?: number }): Promise<T> {
+/** Senha do painel. Várias ações ao mesmo tempo esperam a mesma janela. */
+export interface AuthState { logged: boolean; first: boolean; min: number; setup: boolean; factory?: string }
+let askAuth: ((s: AuthState) => void) | null = null;
+let authWait: Promise<boolean> | null = null;
+let authEnd: ((ok: boolean) => void) | null = null;
+export const NO_PASS = 'Senha não informada. Nada foi alterado.';
+
+export function onAskAuth(fn: (s: AuthState) => void) { askAuth = fn; return () => { if (askAuth === fn) askAuth = null; }; }
+export function answerAuth(ok: boolean) {
+  authEnd?.(ok); authEnd = null; authWait = null;
+  if (ok) window.dispatchEvent(new Event('pny-auth'));
+}
+function askPassword(s: AuthState): Promise<boolean> {
+  if (!askAuth) return Promise.resolve(false);
+  if (!authWait) {
+    authWait = new Promise((r) => { authEnd = r; });
+    askAuth(s);
+  }
+  return authWait;
+}
+
+/** Pede a senha antes de uma ação que não passa por api(), como baixar um arquivo. */
+export async function ensurePassword(inSetup = true): Promise<boolean> {
+  const s = await api<AuthState>('/api/auth');
+  if (s.logged || (s.setup && !inSetup)) return true;
+  return askPassword(s);
+}
+
+export async function api<T = any>(path: string, opts?: RequestInit & { timeoutMs?: number }, again = false): Promise<T> {
   const ctrl = new AbortController();
   const ms = opts?.timeoutMs ?? 12000;
   const timer = window.setTimeout(() => ctrl.abort(), ms);
   try {
     const res = await fetch(path, { cache: 'no-store', ...opts, signal: ctrl.signal });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.auth) {
+      clearTimeout(timer);
+      if (!again && await askPassword(data.auth)) return await api<T>(path, opts, true);
+      throw new Error(NO_PASS);
+    }
     if (!res.ok) {
       throw new Error(data.error || data.message || `HTTP ${res.status}`);
     }

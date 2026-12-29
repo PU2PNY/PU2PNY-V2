@@ -52,6 +52,8 @@ start() {
 stop() {
 	printf 'Stopping PU2PNY-V2 Universal... '
 	/usr/local/sbin/pu2pny-radio stop 2>/dev/null || true
+	# Turned off by the system: does not count for the password recovery (panel_auth.go)
+	rm -f /var/lib/pu2pny/power-count 2>/dev/null || true
 	if [ -f /run/pu2pny/supervisor.pid ]; then
 		kill "$(cat /run/pu2pny/supervisor.pid)" 2>/dev/null || true
 		rm -f /run/pu2pny/supervisor.pid

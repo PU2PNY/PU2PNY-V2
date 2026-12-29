@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -195,6 +196,11 @@ func bootNetworkManager() {
 				time.Sleep(5 * time.Second)
 			}
 		}
+		if ownNetworkOff() {
+			_, _ = run(20*time.Second, "/usr/local/sbin/pu2pny-ap", "stop")
+			setWifi("cable", "Hotspot na rede pelo cabo. A rede própria PU2PNY-V2 fica desligada.", nil)
+			return
+		}
 		if !procAlive("hostapd") {
 			_, _ = run(45*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
 		}
@@ -222,6 +228,25 @@ func bootNetworkManager() {
 		hasSaved := (st.Primary != nil && st.Primary.SSID != "") || (st.Secondary != nil && st.Secondary.SSID != "")
 		_, _, _, staUp := wifiLinkMetrics()
 		apActive := procAlive("hostapd")
+		if ownNetworkOff() {
+			if apActive {
+				if time.Now().Unix()-lastAPUse.Load() > 60 { // nobody is setting it up over there
+					_, _ = run(20*time.Second, "/usr/local/sbin/pu2pny-ap", "stop")
+					setWifi("cable", "Hotspot na rede pelo cabo. A rede própria PU2PNY-V2 fica desligada.", nil)
+				}
+				continue
+			}
+			if !hasSaved {
+				continue
+			}
+			if !staUp { // the cable already does the job: try the saved Wi-Fi without hurry
+				if lostCount++; lostCount >= 20 {
+					lostCount = 0
+					trySavedOrAP(false)
+				}
+				continue
+			}
+		}
 		if !hasSaved {
 			if !apActive {
 				_, _ = run(45*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
@@ -267,6 +292,18 @@ func bootNetworkManager() {
 			trySavedOrAP(false)
 		}
 	}
+}
+
+var lastAPUse atomic.Int64
+
+// ownNetworkOff: with the cable working, the open network PU2PNY-V2 is only an extra door.
+// It stays on until the first setup ends, and returns when the cable stops working.
+func ownNetworkOff() bool {
+	return setupIsComplete() && cableWorks(readTrim("/sys/class/net/eth0/carrier"), ipv4Of("eth0"), gatewayOf(readFile("/proc/net/route"), "eth0"))
+}
+
+func cableWorks(carrier string, ips []string, gateway string) bool {
+	return carrier == "1" && gateway != "" && len(ips) > 0
 }
 
 // ---- Wi-Fi scan parsing (returns rich signal/channel/BSSID + state:"ready") ----
@@ -350,6 +387,9 @@ func parseIWScan(out string) []ScannedNet {
 }
 
 func wifiScanHandler(w http.ResponseWriter, r *http.Request) {
+	if !procAlive("hostapd") {
+		_, _ = run(3*time.Second, "ip", "link", "set", apIface, "up") // off while on the cable
+	}
 	out, err := run(8*time.Second, "iw", "dev", apIface, "scan")
 	if err != nil {
 		// Fallback: scan ap-force works on brcmfmac while hostapd is running!

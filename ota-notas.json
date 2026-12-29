@@ -1,18 +1,18 @@
 {
-  "revisao": "R27",
-  "titulo": "Caixa de mensagem sempre visível na conversa",
+  "revisao": "R28",
+  "titulo": "Senha do painel e rede própria mais segura",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "A caixa de escrever mensagem agora fica no rodapé da conversa, sempre visível, no computador e no celular."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "Apagar mensagens e Tirar dos contatos foram para o menu de três pontos, no alto da conversa."
+      "tipo": "Novo",
+      "texto": "Terminal, cópia de segurança, configurações e atualização pedem senha. No primeiro uso o painel mostra a padrão e você cria a sua."
     },
     {
       "tipo": "Novo",
-      "texto": "Para quem vem da R25: avisos de conexão fiéis, balão e sons da chamada privada, status dos contatos, emojis e anexos."
+      "texto": "Em Sistema, Acesso e segurança mostra o endereço do painel, como trocar a senha e o que fazer se esquecer."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Com o cabo de rede funcionando, o Wi-Fi próprio do hotspot desliga sozinho. Ele volta se o cabo parar."
     }
   ]
 }

@@ -488,6 +488,7 @@ func restoreBackupAt(name string, rootPrefix string) error {
 }
 
 func scheduleReboot(reason string) {
+	clearPowerCount()
 	go func() {
 		announceRestart(reason)
 		_, _ = run(4*time.Second, "sync")
