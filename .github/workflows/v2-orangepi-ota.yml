@@ -58,6 +58,17 @@ jobs:
 
           for spec in "armv7:arm:7:orangepi-zero:ELF 32-bit.*ARM" "arm64:arm64::orangepi-zero2w:ELF 64-bit.*ARM aarch64"; do
             IFS=':' read -r arch goarch goarm board elf_re <<< "$spec"
+            # Radio programs come from the last complete image build. If their source changed (or there is no
+            # build yet), do not publish an update without them: the image build publishes this channel at its end.
+            radio="$RUNNER_TEMP/radio-$arch"
+            mkdir -p "$radio"
+            gh release download "v2-orangepi-${arch}-ota" -R "$GITHUB_REPOSITORY" -p "radio-$arch.tar.gz" -D "$RUNNER_TEMP" --clobber \
+              && tar -C "$radio" -xzf "$RUNNER_TEMP/radio-$arch.tar.gz" || true
+            if [ "$(cat "$radio/SOURCE" 2>/dev/null)" != "$(git rev-parse HEAD:buildroot/external-v2)" ]; then
+              echo "::notice::$arch: programas de rádio novos; a atualização sai no fim da montagem da imagem."
+              continue
+            fi
+
             export GOOS=linux GOARCH="$goarch" CGO_ENABLED=0
             unset GOARM
             [ -n "$goarm" ] && export GOARM="$goarm"
@@ -74,6 +85,7 @@ jobs:
 
             python3 ci/build-v2-orangepi-ota.py \
               --overlay "$RUNNER_TEMP/overlay-$arch" \
+              --radio "$radio" \
               --version "$VER" \
               --arch "$arch" \
               --out "out-ota/$arch"

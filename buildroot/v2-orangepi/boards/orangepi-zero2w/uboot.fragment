@@ -1,0 +1,2 @@
+# Pins 8/10 (UART0) belong to the MMDVM modem: never let bytes from it stop the boot
+CONFIG_BOOTDELAY=-2

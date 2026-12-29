@@ -156,11 +156,6 @@ jobs:
             --version "$VER" \
             --board "${{ matrix.board }}" \
             --arch "${{ matrix.arch }}"
-          python3 ci/build-v2-orangepi-ota.py \
-            --overlay "$RUNNER_TEMP/v2-orangepi-overlay" \
-            --version "$VER" \
-            --arch "${{ matrix.arch }}" \
-            --out "$GITHUB_WORKSPACE/ota-out/${{ matrix.arch }}"
 
       - name: Install Buildroot & cross-build prerequisites
         run: |
@@ -255,6 +250,17 @@ jobs:
             ! grep -q 'console=ttyS0' "$T/boot/extlinux/extlinux.conf"
           fi
 
+          # Hardware parity with the Raspberry image (faults found in R28)
+          KCFG="$(ls -d "$GITHUB_WORKSPACE"/br/output/build/linux-[0-9]*/.config | head -1)"
+          grep -qx 'CONFIG_SERIAL_8250_RUNTIME_UARTS=8' "$KCFG"
+          grep -qx 'CONFIG_RT2800USB_RT53XX=y' "$KCFG"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then grep -qx 'CONFIG_MOTORCOMM_PHY=y' "$KCFG"; fi
+          test -s "$(dirname "$KCFG")/net/wireless/certs/wens.hex"
+          test -s "$T/lib/firmware/rt2870.bin"
+          test -s "$T/lib/firmware/mt7601u.bin" -o -s "$T/lib/firmware/mediatek/mt7601u.bin"
+          ! grep -q '^iface eth0' "$T/etc/network/interfaces"
+          ! readelf -d "$T/usr/local/bin/xombe-xc" | grep -q libxombe
+
           # Verify target Python + SSL + helpers under QEMU
           sudo install -m 0755 "$(command -v ${{ matrix.qemu_bin }})" "$T/qemu-gate"
           trap 'sudo rm -f "$T/qemu-gate"' EXIT
@@ -263,6 +269,26 @@ jobs:
           sudo chroot "$T" /qemu-gate ${{ matrix.qemu_flags }} /usr/bin/python3 -B /usr/local/sbin/2pny-config-tool --help
           sudo rm -f "$T/qemu-gate"
           trap - EXIT
+
+      - name: Bundle OTA with the native radio programs of this build
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$GITHUB_WORKSPACE/ota-out/${{ matrix.arch }}"
+          RADIO="$RUNNER_TEMP/radio"
+          mkdir -p "$RADIO"
+          for b in MMDVM-Host DMRGateway NextionDriver-pu2pny; do
+            install -m 0755 "$GITHUB_WORKSPACE/br/output/target/usr/local/bin/$b" "$RADIO/$b"
+          done
+          git rev-parse HEAD:buildroot/external-v2 > "$RADIO/SOURCE"
+          python3 ci/build-v2-orangepi-ota.py \
+            --overlay "$RUNNER_TEMP/v2-orangepi-overlay" \
+            --radio "$RADIO" \
+            --version "$V2_VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --out "$OUT"
+          # Reused by the quick OTA workflow, which does not compile the radio programs
+          tar -C "$RADIO" -czf "$OUT/radio-${{ matrix.arch }}.tar.gz" .
 
       - name: Align image to 1 MiB, package Rufus ZIP + CRC32 XZ, and compute SHA-256
         shell: bash
