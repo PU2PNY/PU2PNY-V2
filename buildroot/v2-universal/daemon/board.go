@@ -8,10 +8,10 @@ import (
 )
 
 // BoardProfile describes hardware-specific serial, I2C, Wi-Fi, LED, and OTA defaults
-// for Raspberry Pi and Orange Pi hotspot boards.
+// for Raspberry Pi, Orange Pi, and NanoPi hotspot boards.
 type BoardProfile struct {
 	ID               string
-	Family           string   // "raspberrypi" or "orangepi"
+	Family           string   // "raspberrypi", "orangepi", or "nanopi"
 	Label            string
 	DefaultModemPort string
 	ModemCandidates  []string
@@ -52,6 +52,70 @@ func detectBoardProfile(compatible, model, goarch string) BoardProfile {
 	low := strings.ToLower(compatible + " " + model)
 
 	switch {
+	case strings.Contains(low, "nanopi-neo-plus2") || strings.Contains(low, "nanopi neo plus2"):
+		return BoardProfile{
+			ID:               "nanopi-neo-plus2",
+			Family:           "nanopi",
+			Label:            "NanoPi NEO Plus2 (H5)",
+			DefaultModemPort: "/dev/ttyS1",
+			ModemCandidates:  []string{"/dev/serial0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyACM0", "/dev/ttyUSB0"},
+			I2CCandidates:    []string{"/dev/i2c-0", "/dev/i2c-1"},
+			I2CModules:       []string{"i2c-mv64xxx", "i2c-dev"},
+			WiFiModules:      []string{"brcmfmac"},
+			OTAChannel:       "v2-nanopi-arm64-ota",
+		}
+	case strings.Contains(low, "nanopi-neo-air") || strings.Contains(low, "nanopi neo air"):
+		return BoardProfile{
+			ID:               "nanopi-neo-air",
+			Family:           "nanopi",
+			Label:            "NanoPi NEO Air (H3)",
+			DefaultModemPort: "/dev/ttyS1",
+			ModemCandidates:  []string{"/dev/serial0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyACM0", "/dev/ttyUSB0"},
+			I2CCandidates:    []string{"/dev/i2c-0", "/dev/i2c-1"},
+			I2CModules:       []string{"i2c-mv64xxx", "i2c-dev"},
+			WiFiModules:      []string{"brcmfmac"},
+			OTAChannel:       "v2-nanopi-armv7-ota",
+		}
+	case strings.Contains(low, "nanopi-neo2") || strings.Contains(low, "nanopi neo 2") || strings.Contains(low, "nanopi neo2"):
+		return BoardProfile{
+			ID:               "nanopi-neo2",
+			Family:           "nanopi",
+			Label:            "NanoPi NEO2 (H5)",
+			DefaultModemPort: "/dev/ttyS1",
+			ModemCandidates:  []string{"/dev/serial0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyACM0", "/dev/ttyUSB0"},
+			I2CCandidates:    []string{"/dev/i2c-0", "/dev/i2c-1"},
+			I2CModules:       []string{"i2c-mv64xxx", "i2c-dev"},
+			WiFiModules:      []string{"rtl8xxxu", "rt2800usb", "mt7601u"},
+			OTAChannel:       "v2-nanopi-arm64-ota",
+		}
+	case strings.Contains(low, "nanopi-neo") || strings.Contains(low, "nanopi neo"):
+		return BoardProfile{
+			ID:               "nanopi-neo",
+			Family:           "nanopi",
+			Label:            "NanoPi NEO (H3)",
+			DefaultModemPort: "/dev/ttyS1",
+			ModemCandidates:  []string{"/dev/serial0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyACM0", "/dev/ttyUSB0"},
+			I2CCandidates:    []string{"/dev/i2c-0", "/dev/i2c-1"},
+			I2CModules:       []string{"i2c-mv64xxx", "i2c-dev"},
+			WiFiModules:      []string{"rtl8xxxu", "rt2800usb", "mt7601u"},
+			OTAChannel:       "v2-nanopi-armv7-ota",
+		}
+	case strings.Contains(low, "nanopi") || strings.Contains(low, "friendlyarm"):
+		otaChan := "v2-nanopi-armv7-ota"
+		if goarch == "arm64" {
+			otaChan = "v2-nanopi-arm64-ota"
+		}
+		return BoardProfile{
+			ID:               "nanopi-generic",
+			Family:           "nanopi",
+			Label:            "NanoPi (FriendlyARM)",
+			DefaultModemPort: "/dev/ttyS1",
+			ModemCandidates:  []string{"/dev/serial0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyACM0", "/dev/ttyUSB0"},
+			I2CCandidates:    []string{"/dev/i2c-0", "/dev/i2c-1"},
+			I2CModules:       []string{"i2c-mv64xxx", "i2c-dev"},
+			WiFiModules:      []string{"brcmfmac", "rtl8xxxu", "rt2800usb", "mt7601u"},
+			OTAChannel:       otaChan,
+		}
 	case strings.Contains(low, "orangepi-zero2w") || strings.Contains(low, "orange pi zero 2w") || strings.Contains(low, "orangepi zero 2w") || strings.Contains(low, "orangepi zero2w"):
 		return BoardProfile{
 			ID:               "orangepi-zero2w",
@@ -138,7 +202,7 @@ func currentBoardProfile() BoardProfile {
 func isBoardModemSerialPort(port string) bool {
 	p := strings.TrimSpace(port)
 	switch p {
-	case "", "modem", "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0", "/dev/ttyS1", "/dev/ttyS5":
+	case "", "modem", "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS5":
 		return true
 	}
 	return p == detectModemPortPath()

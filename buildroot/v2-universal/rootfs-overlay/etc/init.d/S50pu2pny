@@ -1,5 +1,5 @@
 #!/bin/sh
-# PU2PNY-V2 — Single init owner for hardware prep (Raspberry Pi & Orange Pi), AP, MQTT, panel daemon & radio.
+# PU2PNY-V2 — Single init owner for hardware prep (Raspberry Pi, Orange Pi & NanoPi), AP, MQTT, panel daemon & radio.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -12,6 +12,18 @@ detect_board_hw() {
 	BOARD_HW_MODS="i2c-bcm2835 i2c-bcm2708 i2c-dev spi-bcm2835 spidev"
 
 	case "$COMPAT" in
+		*nanopi-neo-air*|*nanopi-neo-plus2*)
+			BOARD_UART="ttyS1"
+			BOARD_I2C="/dev/i2c-0"
+			BOARD_WIFI_MODS="brcmfmac"
+			BOARD_HW_MODS="i2c-mv64xxx i2c-dev spi-sun6i spidev"
+			;;
+		*nanopi-neo2*|*nanopi-neo*|*friendlyarm,nanopi*)
+			BOARD_UART="ttyS1"
+			BOARD_I2C="/dev/i2c-0"
+			BOARD_WIFI_MODS="rtl8xxxu rt2800usb mt7601u"
+			BOARD_HW_MODS="i2c-mv64xxx i2c-dev spi-sun6i spidev"
+			;;
 		*orangepi-zero2w*)
 			BOARD_UART="ttyS0"
 			BOARD_I2C="/dev/i2c-1"
@@ -33,7 +45,7 @@ detect_board_hw() {
 		*allwinner,sun*)
 			BOARD_UART="ttyS1"
 			BOARD_I2C="/dev/i2c-0"
-			BOARD_WIFI_MODS="xradio_wlan uwe5622_bsp_sdio sprdwl_ng"
+			BOARD_WIFI_MODS="brcmfmac xradio_wlan uwe5622_bsp_sdio sprdwl_ng"
 			BOARD_HW_MODS="i2c-mv64xxx i2c-dev spi-sun6i spidev"
 			;;
 		*)
@@ -66,7 +78,7 @@ prepare_env() {
 	if [ -n "$BOARD_UART" ] && [ -e "/dev/$BOARD_UART" ]; then
 		ln -sf "$BOARD_UART" /dev/serial0
 	elif [ ! -e /dev/serial0 ]; then
-		for cand in ttyAMA0 ttyS1 ttyS5 ttyS0; do
+		for cand in ttyAMA0 ttyS1 ttyS2 ttyS5 ttyS0; do
 			if [ -e "/dev/$cand" ]; then
 				ln -sf "$cand" /dev/serial0
 				break
@@ -101,7 +113,7 @@ start() {
 		dropbear -R -p 22 2>/dev/null || true
 	fi
 	# Keep board status LED pulsing so operator always knows Linux + PU2PNY-V2 is alive
-	for led in /sys/class/leds/ACT /sys/class/leds/led0 /sys/class/leds/orangepi:green:pwr /sys/class/leds/orangepi:green:power /sys/class/leds/orangepi:red:status /sys/class/leds/green:status /sys/class/leds/green_led; do
+	for led in /sys/class/leds/ACT /sys/class/leds/led0 /sys/class/leds/nanopi:blue:status /sys/class/leds/nanopi:red:status /sys/class/leds/orangepi:green:pwr /sys/class/leds/orangepi:green:power /sys/class/leds/orangepi:red:status /sys/class/leds/green:status /sys/class/leds/green_led; do
 		[ -w "$led/trigger" ] && echo heartbeat > "$led/trigger" 2>/dev/null || true
 	done
 	echo "OK"

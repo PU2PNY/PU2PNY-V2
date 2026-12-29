@@ -1,0 +1,6 @@
+# PU2PNY-V2 — NanoPi NEO Air (Allwinner H3, 32-bit ARMv7, onboard AP6212 BCM43430 Wi-Fi + eMMC)
+# Base defconfig: friendlyarm_nanopi_neo_defconfig adapted to nanopi_neo_air (Linux 6.6.44, U-Boot v2024.04)
+# Header 24-pin: UART1 (/dev/ttyS1) pins 8/10 -> MMDVM_HS | UART2 (/dev/ttyS2) -> STM32-DVM-NanoPi | I2C0 (/dev/i2c-0) pins 3/5 -> OLED
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 NanoPi NEO Air (Allwinner H3 ARMv7 + AP6212 Wi-Fi)"
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="allwinner/sun8i-h3-nanopi-neo-air"
+BR2_TARGET_UBOOT_BOARD_DEFCONFIG="nanopi_neo_air"

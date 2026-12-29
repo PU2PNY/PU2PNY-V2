@@ -134,14 +134,21 @@ func raspberryModel() string {
 	return ""
 }
 
+var modemPortCacheFile = "/run/pu2pny/modem-port.txt"
+
 func detectModemPortPath() string {
+	if cached := strings.TrimSpace(readFile(modemPortCacheFile)); cached != "" {
+		if _, err := os.Stat(cached); err == nil {
+			return cached
+		}
+	}
 	prof := currentBoardProfile()
 	for _, p := range prof.ModemCandidates {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	}
-	for _, p := range []string{"/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS1", "/dev/ttyS5", "/dev/ttyACM0", "/dev/ttyUSB0"} {
+	for _, p := range []string{"/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS5", "/dev/ttyACM0", "/dev/ttyUSB0"} {
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
@@ -209,6 +216,24 @@ func hardwareScan(force bool) map[string]any {
 	prof := currentBoardProfile()
 	port := detectModemPortPath()
 	detected, fw, note := probeModemVersion(port)
+	// On NanoPi (UART1 pins 8/10 vs UART2 STM32-DVM-NanoPi) and USB modems, probe secondary
+	// board candidates automatically when MMDVM-Host is idle and primary port did not reply.
+	if !detected && !procAlive("MMDVM-Host") {
+		for _, cand := range prof.ModemCandidates {
+			if cand == port || cand == "/dev/serial0" {
+				continue
+			}
+			if _, err := os.Stat(cand); err != nil {
+				continue
+			}
+			if ok, cfw, cnote := probeModemVersion(cand); ok {
+				port, detected, fw, note = cand, ok, cfw, cnote
+				_ = os.MkdirAll("/run/pu2pny", 0o755)
+				_ = os.WriteFile(modemPortCacheFile, []byte(cand+"\n"), 0o644)
+				break
+			}
+		}
+	}
 	cleanModel, variant, duplexCapable, boardLabel := classifyModemFirmware(fw)
 	disp := detectDisplays()
 	model := nonEmpty(raspberryModel(), prof.Label)

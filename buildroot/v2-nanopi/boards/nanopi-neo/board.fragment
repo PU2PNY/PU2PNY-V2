@@ -1,0 +1,4 @@
+# PU2PNY-V2 — NanoPi NEO (Allwinner H3, 32-bit ARMv7, 100M Ethernet + USB Host)
+# Base defconfig: friendlyarm_nanopi_neo_defconfig (Linux 6.6.44, U-Boot v2024.04 nanopi_neo)
+# Header 24-pin: UART1 (/dev/ttyS1) pins 8/10 -> MMDVM_HS | UART2 (/dev/ttyS2) -> STM32-DVM-NanoPi | I2C0 (/dev/i2c-0) pins 3/5 -> OLED
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 NanoPi NEO (Allwinner H3 ARMv7)"

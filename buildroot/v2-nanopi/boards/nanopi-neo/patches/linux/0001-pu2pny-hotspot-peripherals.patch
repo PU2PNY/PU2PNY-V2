@@ -1,0 +1,45 @@
+From: PU2PNY-V2 <pu2pny@users.noreply.github.com>
+Subject: [PATCH] ARM: dts: nanopi-neo: enable UART1, UART2, I2C0 and SPI0 for MMDVM hotspot
+
+--- a/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-neo.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-neo.dts
+@@ -48,6 +48,9 @@
+ 
+ 	aliases {
+ 		ethernet0 = &emac;
++		serial1 = &uart1;
++		serial2 = &uart2;
++		i2c0 = &i2c0;
+ 	};
+ };
+ 
+@@ -74,3 +77,29 @@
+ &usbphy {
+ 	usb0_id_det-gpios = <&pio 6 12 GPIO_ACTIVE_HIGH>; /* PG12 */
+ };
++
++&i2c0 {
++	status = "okay";
++};
++
++&spi0 {
++	status = "okay";
++
++	spidev@0 {
++		compatible = "rohm,dh2228fv";
++		reg = <0>;
++		spi-max-frequency = <10000000>;
++	};
++};
++
++&uart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart1_pins>;
++	status = "okay";
++};
++
++&uart2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart2_pins>;
++	status = "okay";
++};

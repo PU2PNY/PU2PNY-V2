@@ -77,7 +77,7 @@ func stampedReport() string {
 	}{
 		{[]string{"ps"}},
 		{[]string{"i2cdetect", "-y", i2cNum}},
-		{[]string{"ls", "-l", "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0", "/dev/ttyS1", "/dev/ttyS5", "/dev/ttyUSB0", i2cDev}},
+		{[]string{"ls", "-l", "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0", "/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS5", "/dev/ttyUSB0", i2cDev}},
 		{[]string{"lsmod"}},
 		{[]string{"dmesg"}},
 	} {

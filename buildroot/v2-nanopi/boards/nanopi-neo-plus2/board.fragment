@@ -1,0 +1,11 @@
+# PU2PNY-V2 — NanoPi NEO Plus2 (Allwinner H5, 64-bit ARM64, Gigabit Ethernet + AP6212 Wi-Fi + eMMC)
+# Base defconfig: orangepi_pc2_defconfig (Allwinner H5 ARM64) adapted to nanopi_neo_plus2 (Linux 6.6.44, U-Boot v2024.04, ATF lts-v2.10.5)
+# Header 24-pin: UART1 (/dev/ttyS1) pins 8/10 -> MMDVM_HS | UART2 (/dev/ttyS2) -> STM32-DVM-NanoPi | I2C0 (/dev/i2c-0) pins 3/5 -> OLED
+BR2_TARGET_GENERIC_ISSUE="PU2PNY-V2 NanoPi NEO Plus2 (Allwinner H5 ARM64 + AP6212 Wi-Fi)"
+# BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_1 is not set
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_6=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.6.44"
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="allwinner/sun50i-h5-nanopi-neo-plus2"
+BR2_TARGET_ARM_TRUSTED_FIRMWARE_CUSTOM_VERSION_VALUE="lts-v2.10.5"
+BR2_TARGET_ARM_TRUSTED_FIRMWARE_PLATFORM="sun50i_a64"
+BR2_TARGET_UBOOT_BOARD_DEFCONFIG="nanopi_neo_plus2"
