@@ -180,6 +180,14 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                 <div class="dx-title"><b>{cur.title}</b><small>{cur.sub}</small></div>{cur.pres && <Presence s={cur.pres} />}
                 <button type="button" class="dx-call" disabled={!canCall || (open.startsWith('#') && !cur.group)} title={!d.can_call ? 'Ative DMR, D-Star ou C4FM em Protocolos' : ''}
                   onClick={() => (cur.group ? run('group-call', { id: cur.group.id }) : run('call', { callsign: open }))}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
+                <details class="dx-menu" onClick={(e: any) => { if (e.target.closest('button')) e.currentTarget.open = false; }} onFocusOut={(e: any) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
+                  <summary class="dx-icon" aria-label="Mais opções" title="Mais opções"><Icon d="M12 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" /></summary>
+                  <div>
+                <button type="button" onClick={() => { if (confirm('Apagar as mensagens desta conversa neste hotspot?')) run('delete-chat', { id: open }); }}>Apagar mensagens</button>
+                {cur.contact && <button type="button" onClick={() => { if (confirm(`Tirar ${open} dos contatos?`)) run('remove', { callsign: open }); }}>Tirar dos contatos</button>}
+                {cur.group && <button type="button" onClick={() => { if (confirm(`Apagar o grupo ${cur.title} deste hotspot?`)) run('group-delete', { id: cur.group.id }).then(() => setOpen('')); }}>Apagar grupo</button>}
+                  </div>
+                </details>
               </header>
               {!cur.group && !cur.contact && (
                 <div class="dx-stranger">
@@ -191,11 +199,6 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
               {priv && <p class="dx-priv">🔒 Conversa privada. Ao encerrar a chamada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar.</p>}
               <Messages list={box.messages || []} files={box.files || {}} group={Boolean(cur.group)} key={open} />
               <Composer max={d.max_text || 400} disabled={open.startsWith('#') && !cur.group} canAttach={priv} onFiles={attach} onHint={(t) => setNote(['err', t])} onSend={(text) => run('send', { id: open, text })} />
-              <footer class="dx-more">
-                <button type="button" class="dx-link" onClick={() => { if (confirm('Apagar as mensagens desta conversa neste hotspot?')) run('delete-chat', { id: open }); }}>Apagar mensagens</button>
-                {cur.contact && <button type="button" class="dx-link" onClick={() => { if (confirm(`Tirar ${open} dos contatos?`)) run('remove', { callsign: open }); }}>Tirar dos contatos</button>}
-                {cur.group && <button type="button" class="dx-link" onClick={() => { if (confirm(`Apagar o grupo ${cur.title} deste hotspot?`)) run('group-delete', { id: cur.group.id }).then(() => setOpen('')); }}>Apagar grupo</button>}
-              </footer>
             </>
           )}
         </section>
@@ -265,9 +268,19 @@ function FileCard({ m, st }: { m: any; st: any }) {
 function Messages({ list, files, group }: { list: any[]; files: any; group: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = list[list.length - 1]?.id;
-  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [last]);
+  const atEnd = useRef(true);
+  const toEnd = () => { const el = ref.current; if (el) el.scrollTop = el.scrollHeight; };
+  useEffect(() => { atEnd.current = true; toEnd(); }, [last]);
+  // O teclado do celular, um aviso ou uma foto mudam a altura: quem lia o fim continua no fim.
+  const keep = () => { if (atEnd.current) toEnd(); };
+  useEffect(() => {
+    if (!ref.current || !window.ResizeObserver) return;
+    const ro = new ResizeObserver(keep);
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
   return (
-    <div class="dx-msgs" ref={ref} role="log" aria-live="polite">
+    <div class="dx-msgs" ref={ref} onLoadCapture={keep} onScroll={(e: any) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }} role="log" aria-live="polite">
       {list.length === 0 && <p class="dx-empty">Nenhuma mensagem ainda. Só quem está nesta conversa consegue ler o que você escrever.</p>}
       {list.map((m, i) => {
         const st = Object.values(m.state || {}) as string[];
