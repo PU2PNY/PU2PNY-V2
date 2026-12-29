@@ -1,0 +1,24 @@
+#!/bin/sh
+# Keeps the same Wi-Fi address (MAC) on every boot: pu2pny-mac wlan0   (interface must be down)
+# The AP6212 (NanoPi NEO Air / Plus2) has no address of its own, so Linux invents a new one at each boot
+# and the router hands out a new IP. Derived from the chip serial: two boards never share an address.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+IF="${1:-wlan0}"
+NET="${PU2PNY_NET_DIR:-/sys/class/net}"
+DT="${PU2PNY_DT_DIR:-/proc/device-tree}"
+[ -e "$NET/$IF" ] || exit 0
+compat=$(tr '\0' ',' <"$DT/compatible" 2>/dev/null)
+case "$compat" in
+	*nanopi-neo-air*|*nanopi-neo-plus2*) ;;
+	*allwinner,sun*) [ "$(cat "$NET/$IF/addr_assign_type" 2>/dev/null)" = 1 ] || exit 0 ;;
+	*) exit 0 ;;
+esac
+serial=$(tr -d '\0' <"$DT/serial-number" 2>/dev/null)
+case "$serial" in ""|*[!0]*) ;; *) serial="" ;; esac
+[ -n "$serial" ] || exit 0
+h=$(printf '%s-%s' "$serial" "$IF" | md5sum | cut -c1-10)
+mac=$(echo "$h" | sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)/02:\1:\2:\3:\4:\5/')
+[ "$(cat "$NET/$IF/address" 2>/dev/null)" = "$mac" ] && exit 0
+if [ -n "${PU2PNY_MAC_DRYRUN:-}" ]; then echo "$mac"; exit 0; fi
+ip link set dev "$IF" address "$mac"

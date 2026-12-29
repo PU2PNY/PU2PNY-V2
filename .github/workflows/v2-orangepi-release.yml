@@ -255,6 +255,17 @@ jobs:
             ! grep -q 'console=ttyS0' "$T/boot/extlinux/extlinux.conf"
           fi
 
+          # Hardware parity with the Raspberry image (faults found in R28)
+          KCFG="$(ls -d "$GITHUB_WORKSPACE"/br/output/build/linux-[0-9]*/.config | head -1)"
+          grep -qx 'CONFIG_SERIAL_8250_RUNTIME_UARTS=8' "$KCFG"
+          grep -qx 'CONFIG_RT2800USB_RT53XX=y' "$KCFG"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then grep -qx 'CONFIG_MOTORCOMM_PHY=y' "$KCFG"; fi
+          test -s "$(dirname "$KCFG")/net/wireless/certs/wens.hex"
+          test -s "$T/lib/firmware/rt2870.bin"
+          test -s "$T/lib/firmware/mt7601u.bin" -o -s "$T/lib/firmware/mediatek/mt7601u.bin"
+          ! grep -q '^iface eth0' "$T/etc/network/interfaces"
+          ! readelf -d "$T/usr/local/bin/xombe-xc" | grep -q libxombe
+
           # Verify target Python + SSL + helpers under QEMU
           sudo install -m 0755 "$(command -v ${{ matrix.qemu_bin }})" "$T/qemu-gate"
           trap 'sudo rm -f "$T/qemu-gate"' EXIT
