@@ -1,0 +1,355 @@
+package main
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Panel password. Daily use (talking, changing server, Direct, listening) stays free;
+// terminal, backup, settings and updates ask for it.
+//
+// The factory password is public and shown on the screen, so it only opens one door:
+// choosing the operator's own password. Nothing protected runs before that.
+//
+// Forgotten password: turn the hotspot off from the mains 4 times in a row, each time
+// about one minute after turning it on. Who can do that has the hotspot in hands.
+
+const (
+	factoryPassword = "pu2pny73"
+	panelCookie     = "pu2pny_painel"
+	panelSession    = 12 * time.Hour
+	panelMinLen     = 8
+	panelIter       = 20000
+	recoverBoots    = 5 // the 4 short ones and the one that stays on
+	recoverWindow   = 90 * time.Second
+)
+
+type panelSecret struct {
+	Kind string `json:"kind"` // "pu2pny-panel-1"
+	Salt []byte `json:"salt"`
+	Hash []byte `json:"hash"`
+	Iter int    `json:"iter"`
+}
+
+type panelTry struct {
+	fails int
+	until time.Time
+}
+
+type panelGate struct {
+	mu       sync.Mutex
+	hashing  sync.Mutex // one at a time: a Pi Zero has a single core
+	sessions map[[32]byte]time.Time
+	tries    map[string]panelTry
+}
+
+var panel = panelGate{sessions: map[[32]byte]time.Time{}, tries: map[string]panelTry{}}
+
+// pbkdf2 with HMAC-SHA256, one 32-byte block (RFC 8018).
+func panelHash(password string, salt []byte, iter int) []byte {
+	mac := hmac.New(sha256.New, []byte(password))
+	mac.Write(salt)
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], 1)
+	mac.Write(n[:])
+	u := mac.Sum(nil)
+	out := append([]byte(nil), u...)
+	for i := 1; i < iter; i++ {
+		mac.Reset()
+		mac.Write(u)
+		u = mac.Sum(u[:0])
+		for k := range out {
+			out[k] ^= u[k]
+		}
+	}
+	return out
+}
+
+// loadPanelSecret returns nil while the operator has not chosen a password. A file that
+// cannot be read is an error: a damaged card must not open the panel by itself.
+func loadPanelSecret() (*panelSecret, error) {
+	b, err := os.ReadFile(setupStatePath("auth.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var s panelSecret
+	if json.Unmarshal(b, &s) != nil || s.Kind != "pu2pny-panel-1" || len(s.Salt) < 16 || len(s.Hash) != 32 || s.Iter < 1000 || s.Iter > 1000000 {
+		return nil, nil // file of an old system, never used by this panel
+	}
+	return &s, nil
+}
+
+func savePanelPassword(password string) error {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return err
+	}
+	panel.hashing.Lock()
+	h := panelHash(password, salt, panelIter)
+	panel.hashing.Unlock()
+	b, _ := json.Marshal(panelSecret{Kind: "pu2pny-panel-1", Salt: salt, Hash: h, Iter: panelIter})
+	return writeSetupState("auth.json", b)
+}
+
+func (g *panelGate) check(s *panelSecret, password string) bool {
+	if len(password) > 128 {
+		return false
+	}
+	if s == nil {
+		return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(password)), []byte(factoryPassword)) == 1
+	}
+	g.hashing.Lock()
+	defer g.hashing.Unlock()
+	return subtle.ConstantTimeCompare(panelHash(password, s.Salt, s.Iter), s.Hash) == 1
+}
+
+func (g *panelGate) blocked(client string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return time.Until(g.tries[client].until)
+}
+
+// failed makes each address wait longer after the fifth mistake, up to 15 minutes.
+func (g *panelGate) failed(client string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.tries) > 200 {
+		for k, t := range g.tries {
+			if time.Since(t.until) > time.Hour {
+				delete(g.tries, k)
+			}
+		}
+	}
+	t := g.tries[client]
+	t.fails++
+	t.until = time.Now()
+	if t.fails >= 5 {
+		wait := 30 * time.Second << min(t.fails-5, 5)
+		t.until = time.Now().Add(min(wait, 15*time.Minute))
+	}
+	g.tries[client] = t
+}
+
+func (g *panelGate) open(w http.ResponseWriter, client string, dropOthers bool) {
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	g.mu.Lock()
+	delete(g.tries, client)
+	if dropOthers {
+		g.sessions = map[[32]byte]time.Time{}
+	}
+	for k, until := range g.sessions {
+		if time.Now().After(until) {
+			delete(g.sessions, k)
+		}
+	}
+	g.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(panelSession)
+	g.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: panelCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(panelSession.Seconds())})
+}
+
+func (g *panelGate) logged(r *http.Request) bool {
+	c, err := r.Cookie(panelCookie)
+	if err != nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	until, ok := g.sessions[sha256.Sum256([]byte(c.Value))]
+	return ok && time.Now().Before(until)
+}
+
+func (g *panelGate) close(r *http.Request) {
+	if c, err := r.Cookie(panelCookie); err == nil {
+		g.mu.Lock()
+		delete(g.sessions, sha256.Sum256([]byte(c.Value)))
+		g.mu.Unlock()
+	}
+}
+
+func panelAuthState(r *http.Request) map[string]any {
+	s, err := loadPanelSecret()
+	m := map[string]any{"logged": panel.logged(r), "first": s == nil && err == nil, "min": panelMinLen, "setup": !setupIsComplete()}
+	if s == nil && err == nil {
+		m["factory"] = factoryPassword
+	}
+	return m
+}
+
+func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		writeJSON(w, 200, panelAuthState(r))
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireOrigin(w, r) {
+		return
+	}
+	var in struct {
+		Action   string `json:"action"`
+		Password string `json:"password"`
+		New      string `json:"new"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
+		return
+	}
+	if in.Action == "logout" {
+		panel.close(r)
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	if in.Action != "login" && in.Action != "change" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação desconhecida"})
+		return
+	}
+	client := captiveClientKey(r)
+	if wait := panel.blocked(client); wait > 0 {
+		writeJSON(w, 429, map[string]any{"ok": false, "error": "Muitas tentativas. Espere " + strconv.Itoa(int(wait.Seconds())+1) + " segundos e tente de novo."})
+		return
+	}
+	s, err := loadPanelSecret()
+	if err != nil {
+		writeJSON(w, 500, map[string]any{"ok": false, "error": "Não consegui ler a senha guardada no cartão."})
+		return
+	}
+	if !panel.check(s, in.Password) {
+		panel.failed(client)
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "Senha incorreta."})
+		return
+	}
+	if s == nil || in.Action == "change" {
+		switch {
+		case utf8.RuneCountInString(in.New) < panelMinLen:
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "A nova senha precisa de pelo menos " + strconv.Itoa(panelMinLen) + " caracteres."})
+			return
+		case len(in.New) > 128:
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "A nova senha é longa demais."})
+			return
+		case strings.EqualFold(strings.TrimSpace(in.New), factoryPassword):
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Escolha uma senha diferente da padrão."})
+			return
+		}
+		if savePanelPassword(in.New) != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "Não foi possível guardar a senha no cartão."})
+			return
+		}
+		panel.open(w, client, true)
+		writeJSON(w, 200, map[string]any{"ok": true, "message": "Senha do painel salva."})
+		return
+	}
+	panel.open(w, client, false)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// panelProtected tells if the request needs the password. Of the endpoints that mix
+// several actions, only the ones listed here as free go without it.
+func panelProtected(r *http.Request) (bool, error) {
+	free := map[string]bool{}
+	switch r.URL.Path {
+	case "/api/config/export", "/api/config/import", "/api/expert/terminal":
+		return true, nil
+	case "/api/config", "/api/expert/qrz":
+		return r.Method != http.MethodGet && r.Method != http.MethodHead, nil
+	case "/api/network/connect", "/api/network/wifi/profiles":
+		// The first setup happens on the hotspot's own network, before any password.
+		return r.Method != http.MethodGet && r.Method != http.MethodHead && setupIsComplete(), nil
+	case "/api/identity/apply":
+		return r.Method != http.MethodGet && r.Method != http.MethodHead && loadConfig().Callsign != "", nil
+	case "/api/system":
+		for _, a := range []string{"full-report", "operational-on", "operational-off", "timezone", "reboot", "poweroff"} {
+			free[a] = true
+		}
+	case "/api/update":
+		free["check"] = true
+	default:
+		return false, nil
+	}
+	if r.Method != http.MethodPost {
+		return false, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8193))
+	if err != nil || len(body) > 8192 {
+		return true, io.ErrShortBuffer
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var in struct {
+		Action string `json:"action"`
+	}
+	_ = json.NewDecoder(bytes.NewReader(body)).Decode(&in) // same reading as the handlers
+	return !free[in.Action], nil
+}
+
+func guardPassword(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		need, err := panelProtected(r)
+		if err != nil {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": "pedido grande demais"})
+			return
+		}
+		if need && !requireOrigin(w, r) {
+			return
+		}
+		if need && !panel.logged(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Esta área pede a senha do painel.", "auth": panelAuthState(r)})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// countPowerOn runs once per start. The count returns to zero when the hotspot stays on
+// and when it is turned off or restarted by the system (S50pu2pny stop), so only cutting
+// the power several times in a row gets here. It reports if the password was cleared.
+func countPowerOn(bootID string) bool {
+	last, _, _ := strings.Cut(readTrim(setupStatePath("power-count")), " ")
+	_, count, _ := strings.Cut(readTrim(setupStatePath("power-count")), " ")
+	n, _ := strconv.Atoi(count)
+	if bootID == "" || last == bootID {
+		return false // the daemon restarted, the hotspot did not
+	}
+	n++
+	if n >= recoverBoots {
+		clearPowerCount()
+		if s, err := loadPanelSecret(); s == nil && err == nil {
+			return false
+		}
+		if os.Remove(setupStatePath("auth.json")) != nil {
+			return false
+		}
+		netLog("senha do painel voltou ao padrão: energia desligada %d vezes seguidas", recoverBoots-1)
+		return true
+	}
+	_ = writeSetupState("power-count", []byte(bootID+" "+strconv.Itoa(n)+"\n"))
+	return false
+}
+
+func clearPowerCount() { _ = os.Remove(setupStatePath("power-count")) }
+
+func watchPasswordRecovery() {
+	countPowerOn(readTrim("/proc/sys/kernel/random/boot_id"))
+	time.Sleep(recoverWindow)
+	clearPowerCount()
+}
