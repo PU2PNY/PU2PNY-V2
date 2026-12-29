@@ -30,8 +30,11 @@ export function RadioDialog({ dash, hold, refresh, onOpen }: { dash: any; hold: 
 
   useEffect(() => {
     if (phase === 'wait') { const iv = window.setInterval(refresh, 1500); return () => clearInterval(iv); }
-    if (phase === 'ok') { const t = window.setTimeout(() => setPhase('off'), 1200); return () => clearTimeout(t); }
+    if (phase === 'ok') { const t = window.setTimeout(() => setPhase('off'), 1800); return () => clearTimeout(t); }
   }, [phase]);
+
+  // O servidor caiu enquanto o aviso dizia conectado: volta a esperar.
+  useEffect(() => { if (phase === 'ok' && !OK.includes(link.state) && link.reason !== 'not_configured') setPhase('wait'); }, [link.state]);
 
   const open = phase !== 'off' && !hold && !opOpen;
   useEffect(() => {
@@ -43,7 +46,7 @@ export function RadioDialog({ dash, hold, refresh, onOpen }: { dash: any; hold: 
   }, [open, phase]);
 
   const server = [link.server, link.dest_kind === 'module' && link.dest].filter(Boolean).join(' ');
-  const text = phase === 'ok' ? (link.reason === 'not_configured' ? 'Pronto.' : `Conectado${server ? ` em ${server}` : ''}.`)
+  const text = phase === 'ok' ? (link.reason === 'not_configured' ? 'Pronto.' : link.state === 'running' ? 'Rádio ligado. Este modo não informa se o servidor aceitou a conexão.' : `Conectado${server ? ` em ${server}` : ''}.`)
     : phase === 'late' ? (link.reason === 'radio_off' ? 'O rádio não ligou. Confira a placa MMDVM e veja o Gerar relatório em Expert.' : 'O rádio ligou, mas o servidor ainda não respondeu. O hotspot continua tentando sozinho.')
       : `Só a parte de rádio reinicia, o hotspot continua ligado. Aguarde até conectar${server ? ` em ${server}` : ''}.`;
   return (

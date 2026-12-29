@@ -1,18 +1,14 @@
 {
-  "revisao": "R25",
-  "titulo": "DMR sem quedas, pu2pny-v2.local rápido e volta da energia",
+  "revisao": "R26",
+  "titulo": "Avisos de conexão fiéis e chamada privada em todas as páginas",
   "mudancas": [
-    {
-      "tipo": "Corrigido",
-      "texto": "O ajuste de BER não reinicia mais o rádio sozinho: ele só avisa e sugere o valor para você aplicar quando quiser."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "O endereço pu2pny-v2.local ficou muito mais leve na Pi Zero e agora também responde em redes IPv6 e Mesh."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "Depois de queda de energia, o hotspot espera o roteador ligar por até 3 minutos e religa o gateway se precisar."
-    }
+    { "tipo": "Corrigido", "texto": "O painel só diz Conectado quando o servidor confirmou, e avisa na hora quando a conexão cai." },
+    { "tipo": "Corrigido", "texto": "Na chamada privada, Conectado só aparece quando os dois hotspots estão prontos para falar." },
+    { "tipo": "Novo", "texto": "Balão da chamada em todas as páginas: quem está falando, desligar e ligar de novo." },
+    { "tipo": "Novo", "texto": "Sons ao tocar, atender, desligar e receber mensagem, com botões para ligar e desligar cada um." },
+    { "tipo": "Novo", "texto": "A aba do navegador avisa quando chega uma chamada e mostra o indicativo de quem fala." },
+    { "tipo": "Novo", "texto": "Contatos com On-line, Ocupado e Off-line." },
+    { "tipo": "Novo", "texto": "Emojis e anexos de até 8 MB na chamada privada, para salvar no seu computador ou celular." },
+    { "tipo": "Melhorado", "texto": "Ao encerrar a chamada privada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar." }
   ]
 }

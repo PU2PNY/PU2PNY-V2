@@ -29,7 +29,8 @@ type chatMessage struct {
 	Text  string            `json:"text"`
 	At    string            `json:"at"`
 	Mine  bool              `json:"mine,omitempty"`
-	State map[string]string `json:"state,omitempty"` // for each recipient: wait, ok or late
+	State map[string]string `json:"state,omitempty"` // for each recipient: wait, ok, late or fail
+	File  *chatFile         `json:"file,omitempty"`
 }
 
 type chatConv struct {
@@ -52,6 +53,7 @@ type chatBox struct {
 	dirty bool
 	busy  map[string]bool
 	rate  map[string][]time.Time
+	priv  map[string]bool // conversations of a private call: never written to the card
 }
 
 var chat chatBox
@@ -87,7 +89,9 @@ func (b *chatBox) save() {
 	b.dirty = false
 	l := []*chatConv{}
 	for _, c := range b.convs {
-		l = append(l, c)
+		if !b.priv[c.ID] {
+			l = append(l, c)
+		}
 	}
 	raw, err := json.Marshal(l)
 	b.mu.Unlock()
@@ -99,6 +103,33 @@ func (b *chatBox) save() {
 		b.dirty = true
 		b.mu.Unlock()
 	}
+}
+
+// keepPrivate takes the conversation out of the card while the private call lasts, so not
+// even a power cut leaves it behind.
+func (b *chatBox) keepPrivate(conv string) {
+	if conv == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loadLocked()
+	if b.priv == nil {
+		b.priv = map[string]bool{}
+	}
+	b.priv[conv], b.dirty = true, true
+}
+
+// erasePrivate forgets the messages and the files of a conversation.
+func erasePrivate(conv string) {
+	if conv == "" {
+		return
+	}
+	deleteChat(conv)
+	chat.mu.Lock()
+	delete(chat.priv, conv)
+	chat.mu.Unlock()
+	dropFiles(conv)
 }
 
 func (b *chatBox) addLocked(conv string, m chatMessage) bool {
@@ -192,6 +223,9 @@ func deliverChat(n *directNode) {
 	for _, c := range chat.convs {
 		for i := range c.Messages {
 			m := &c.Messages[i]
+			if m.File != nil {
+				continue // goes by its own way
+			}
 			at, _ := time.Parse(time.RFC3339, m.At)
 			for who, st := range m.State {
 				if st != "wait" {
@@ -304,6 +338,12 @@ func (a *directApp) Message(from string, kind byte, body []byte) {
 			}
 		}
 		chat.mu.Unlock()
+	case dkFile:
+		onFileOffer(n, from, body)
+		return
+	case dkFileData:
+		onFileData(n, from, body)
+		return
 	case dkGroup:
 		var g directGroup
 		if json.Unmarshal(body, &g) != nil || !receiveGroup(n, from, g) {
@@ -419,6 +459,9 @@ func chatSnapshot(open string) map[string]any {
 		if k := len(c.Messages); k > 0 {
 			m := c.Messages[k-1]
 			row["at"], row["from"], row["text"], row["mine"] = m.At, m.From, m.Text, m.Mine
+			if m.File != nil {
+				row["text"] = "📎 " + m.File.Name
+			}
 		} else {
 			row["at"] = ""
 		}
@@ -429,7 +472,7 @@ func chatSnapshot(open string) map[string]any {
 	if c := chat.convs[open]; c != nil {
 		// The states change while the answer is written: copy them.
 		b, _ := json.Marshal(c.Messages)
-		out["messages"] = json.RawMessage(b)
+		out["messages"], out["files"] = json.RawMessage(b), filesOf(open)
 	}
 	return out
 }

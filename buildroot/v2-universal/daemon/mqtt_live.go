@@ -298,6 +298,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 	if strings.Contains(topic, "-gateway/") {
 		recordGatewayMQTT(topic, payload)
+		linkChanged()
 		return
 	}
 
@@ -644,7 +645,7 @@ func liveEventsHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
-	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1), restart: make(chan []byte, 1)}
+	cl := &sseClient{live: make(chan []byte, 1), meter: make(chan []byte, 1), restart: make(chan []byte, 16)}
 	sseMu.Lock()
 	sseClients[cl] = struct{}{}
 	sseMu.Unlock()

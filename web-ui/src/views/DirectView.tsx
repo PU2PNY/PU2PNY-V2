@@ -3,11 +3,16 @@ import { api, fmtTime } from '../api';
 import { act, MODE, useDirect } from '../direct';
 import { Orbit } from '../components/Orbit';
 import { PhoneIcon } from '../components/DirectRing';
+import { SoundSwitches } from '../components/SoundSwitches';
 
 const STATE: Record<string, string> = {
-  searching: 'Procurando', ringing: 'Chamando', connected: 'Na conversa', offline: 'Indisponível', refused: 'Recusou',
+  searching: 'Procurando', ringing: 'Chamando', joining: 'Conectando', connected: 'Na conversa', offline: 'Indisponível', refused: 'Recusou',
   busy: 'Ocupado', mode: 'Sem este modo', no_answer: 'Não atendeu', left: 'Saiu', error: 'Não conectou',
 };
+const EMOJI = '😀 😂 🤣 😊 😍 😎 🤔 😮 😢 😡 👍 👎 👏 🙏 🤝 💪 👋 ✌️ 👌 ❤️ 🔥 🎉 ✅ ❌ ⚠️ ⭐ 📻 📡 🎙️ 🔊 🔇 🔋 ⚡ 🛰️ 🌎 🏠 🚗 ☕ 🍻 🕐'.split(' ');
+const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const PRESENCE: Record<string, string> = { on: 'On-line', busy: 'Ocupado', off: 'Off-line' };
+const Presence = ({ s }: { s: string }) => <span class={`dx-pres ${s}`}><i aria-hidden="true" />{PRESENCE[s]}</span>;
 const day = (iso?: string) => {
   if (!iso) return '';
   const t = new Date(iso);
@@ -48,6 +53,21 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
     return () => clearInterval(iv);
   }, [starting]);
 
+  // Ao entrar em uma chamada, abre a conversa dela.
+  const callWith = d && ['calling', 'active'].includes(d.state) ? (d.group ? `#${(d.groups || []).find((g: any) => g.name === d.group)?.id || ''}` : d.members?.[0]?.callsign || '') : '';
+  useEffect(() => { if (callWith.length > 1) setOpen(callWith); }, [callWith]);
+
+  async function attach(list: File[]) {
+    setNote(['', '']);
+    for (const f of list) {
+      if (f.size > (d?.max_file || 8388608)) { setNote(['err', `${f.name}: o arquivo pode ter até ${size(d?.max_file || 8388608)}`]); continue; }
+      try {
+        await api(`/api/direct/file?c=${encodeURIComponent(openRef.current)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, timeoutMs: 90000 });
+      } catch (e: any) { setNote(['err', e.message]); }
+    }
+    loadChat();
+  }
+
   async function run(action: string, body: any = {}) {
     setNote(['', '']);
     if (action === 'enable') setBusy(true);
@@ -73,13 +93,16 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const contacts: any[] = d.contacts || [];
   const groups: any[] = d.groups || [];
   const info = (id: string) => {
-    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? (g.members || []).join(', ') : '', photo: '', online: false }; }
+    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? (g.members || []).join(', ') : '', photo: '', online: false, pres: '' }; }
     const c = contacts.find((x) => x.callsign === id);
-    return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online) };
+    return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online), pres: c ? (c.busy ? 'busy' : c.online ? 'on' : 'off') : '' };
   };
   const ids = [...new Set<string>([...(box.conversations || []).map((c: any) => c.id), ...groups.map((g) => `#${g.id}`), ...contacts.map((c) => c.callsign)])];
   const calling = d.state === 'calling' || d.state === 'active';
   const cur = open ? info(open) : null;
+  // Mensagens e anexos desta conversa fazem parte da chamada privada em andamento?
+  const inCall = (d.members || []).map((m: any) => m.callsign);
+  const priv = d.state === 'active' && Boolean(cur) && (cur!.group ? cur!.group.name === d.group : !d.group && inCall.includes(open));
   const canCall = d.enabled && d.available && d.can_call && !calling;
 
   if (!d.enabled) {
@@ -112,6 +135,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
             </div>
             <button type="button" class="dx-icon" aria-label="Ajustes" title="Ajustes" onClick={() => setSheet('settings')}><Icon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 3.5c0-.5 0-.9-.1-1.3l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.3-1.3L15.200 2.800h-4l-.4 2.600a8 8 0 0 0-2.300 1.300l-2.400-1-2 3.400 2 1.600a8 8 0 0 0 0 2.600l-2 1.600 2 3.400 2.400-1a8 8 0 0 0 2.300 1.300l.4 2.600h4l.4-2.600a8 8 0 0 0 2.300-1.300l2.400 1 2-3.400-2-1.600c.1-.4.1-.8.1-1.300z" /></button>
           </header>
+          <SoundSwitches />
           <div class="dx-new">
             <button type="button" onClick={() => setSheet('add')}>Novo contato</button>
             <button type="button" onClick={() => setSheet('group')}>Novo grupo</button>
@@ -125,12 +149,12 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
               return (
                 <li key={id}>
                   <button type="button" class={`dx-row ${open === id ? 'sel' : ''}`} onClick={() => { setOpen(id); if (missed) act('clear-missed').then(load).catch(() => {}); }}>
-                    <Orbit call={i.title} photo={i.photo} tone={i.online ? 'on' : ''} group={id.startsWith('#')} />
+                    <Orbit call={i.title} photo={i.photo} tone={i.pres === 'busy' ? 'busy' : i.online ? 'on' : ''} group={id.startsWith('#')} />
                     <span class="dx-row-text">
                       <b>{i.title}{i.sub && !i.group && <em> {i.sub}</em>}</b>
-                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${(i.group.members || []).length} pessoas` : i.online ? 'Disponível' : 'Indisponível agora'}</small>
+                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${(i.group.members || []).length} pessoas` : 'Sem mensagens'}</small>
                     </span>
-                    <span class="dx-row-end"><small>{day(c?.at)}</small>{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
+                    <span class="dx-row-end">{i.pres ? <Presence s={i.pres} /> : <small>{day(c?.at)}</small>}{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
                   </button>
                 </li>
               );
@@ -152,8 +176,8 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
             <>
               <header>
                 <button type="button" class="dx-icon dx-back" aria-label="Voltar às conversas" onClick={() => setOpen('')}><Icon d="M15.500 4.500 8 12l7.500 7.500 1.500-1.500-6-6 6-6z" /></button>
-                <Orbit call={cur.title} photo={cur.photo} size={40} tone={cur.online ? 'on' : ''} group={Boolean(cur.group)} />
-                <div class="dx-title"><b>{cur.title}</b><small>{cur.group ? cur.sub : [cur.sub, cur.online ? 'disponível' : 'indisponível agora'].filter(Boolean).join(' · ')}</small></div>
+                <Orbit call={cur.title} photo={cur.photo} size={40} tone={cur.pres === 'busy' ? 'busy' : cur.online ? 'on' : ''} group={Boolean(cur.group)} />
+                <div class="dx-title"><b>{cur.title}</b><small>{cur.sub}</small></div>{cur.pres && <Presence s={cur.pres} />}
                 <button type="button" class="dx-call" disabled={!canCall || (open.startsWith('#') && !cur.group)} title={!d.can_call ? 'Ative DMR, D-Star ou C4FM em Protocolos' : ''}
                   onClick={() => (cur.group ? run('group-call', { id: cur.group.id }) : run('call', { callsign: open }))}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
               </header>
@@ -164,8 +188,9 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                   <button type="button" class="btn sm danger" onClick={() => { if (confirm(`Bloquear ${open}?`)) run('block', { callsign: open }).then(() => setOpen('')); }}>Bloquear</button>
                 </div>
               )}
-              <Messages list={box.messages || []} group={Boolean(cur.group)} key={open} />
-              <Composer max={d.max_text || 400} disabled={open.startsWith('#') && !cur.group} onSend={(text) => run('send', { id: open, text })} />
+              {priv && <p class="dx-priv">🔒 Conversa privada. Ao encerrar a chamada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar.</p>}
+              <Messages list={box.messages || []} files={box.files || {}} group={Boolean(cur.group)} key={open} />
+              <Composer max={d.max_text || 400} disabled={open.startsWith('#') && !cur.group} canAttach={priv} onFiles={attach} onHint={(t) => setNote(['err', t])} onSend={(text) => run('send', { id: open, text })} />
               <footer class="dx-more">
                 <button type="button" class="dx-link" onClick={() => { if (confirm('Apagar as mensagens desta conversa neste hotspot?')) run('delete-chat', { id: open }); }}>Apagar mensagens</button>
                 {cur.contact && <button type="button" class="dx-link" onClick={() => { if (confirm(`Tirar ${open} dos contatos?`)) run('remove', { callsign: open }); }}>Tirar dos contatos</button>}
@@ -199,15 +224,15 @@ function Stage({ d, live, me, photoOf, onHang }: { d: any; live: any; me: string
   const mine = live?.active?.direction === 'RF';
   const talker = (d.members || []).find((m: any) => m.talking);
   const relay = (d.members || []).some((m: any) => m.path === 'server');
-  const said = mine ? 'Você está falando' : talker ? `${talker.callsign} está falando` : d.state === 'active' ? 'Pode falar: aperte o PTT do seu rádio' : 'Chamando...';
+  const said = mine ? 'Você está falando' : talker ? `${talker.callsign} está falando` : d.state === 'active' ? ((d.members || []).filter((m: any) => m.state === 'connected').every((m: any) => m.weak) ? 'O outro hotspot parou de responder. Aguardando voltar...' : 'Pode falar: aperte o PTT do seu rádio') : (d.members || []).some((m: any) => m.state === 'joining') ? 'Atendeu. Conectando os hotspots...' : 'Chamando...';
   return (
     <section class="dx-stage" aria-label="Chamada em andamento">
       <div class="dx-wheel">
         <div class="dx-seat"><Orbit call={me} size={76} tone={mine ? 'talk' : 'on'} /><b>{me}</b><small>Você</small></div>
         {(d.members || []).map((m: any) => (
           <div class={`dx-seat st-${m.state}`} key={m.callsign}>
-            <Orbit call={m.callsign} photo={photoOf(m.callsign)} size={76} tone={m.talking ? 'talk' : m.state === 'connected' ? 'on' : ['searching', 'ringing'].includes(m.state) ? 'ring' : ''} />
-            <b>{m.callsign}</b><small>{STATE[m.state] || m.state}</small>
+            <Orbit call={m.callsign} photo={photoOf(m.callsign)} size={76} tone={m.talking ? 'talk' : m.state === 'connected' ? 'on' : ['searching', 'ringing', 'joining'].includes(m.state) ? 'ring' : ''} />
+            <b>{m.callsign}</b><small>{m.weak && m.state === 'connected' ? 'Sem resposta' : STATE[m.state] || m.state}</small>
           </div>
         ))}
       </div>
@@ -222,7 +247,22 @@ function Stage({ d, live, me, photoOf, onHang }: { d: any; live: any; me: string
   );
 }
 
-function Messages({ list, group }: { list: any[]; group: boolean }) {
+function FileCard({ m, st }: { m: any; st: any }) {
+  const url = `/api/direct/file?from=${encodeURIComponent(m.from)}&id=${m.id}`;
+  const f = m.file;
+  if (!st) return <p class="dx-file"><span>📎 <b>{f.name}</b></span><small>já foi apagado</small></p>;
+  const moving = m.mine ? Object.values(m.state || {}).includes('wait') : !st.ready;
+  return (
+    <div class="dx-file">
+      {st.ready && /^image\//.test(f.type) && <img src={`${url}&view=1`} alt={f.name} />}
+      <span>📎 <b>{f.name}</b> <small>{size(f.size)}</small></span>
+      {moving && <><div class="prog-track"><div class="prog-bar" style={{ inlineSize: `${Math.max(4, st.pct)}%` }} /></div><small>{m.mine ? 'Enviando' : 'Recebendo'}: {st.pct}%</small></>}
+      {st.ready && !m.mine && <a class="btn sm primary" href={url} download={f.name}>Salvar neste aparelho</a>}
+    </div>
+  );
+}
+
+function Messages({ list, files, group }: { list: any[]; files: any; group: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const last = list[list.length - 1]?.id;
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [last]);
@@ -232,11 +272,11 @@ function Messages({ list, group }: { list: any[]; group: boolean }) {
       {list.map((m, i) => {
         const st = Object.values(m.state || {}) as string[];
         const got = st.filter((x) => x === 'ok').length;
-        const label = st.includes('late') ? 'não entregue' : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
+        const label = st.includes('fail') ? 'não chegou: veja se o outro hotspot está atualizado' : st.includes('late') ? 'não entregue' : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
         return (
           <div key={m.id + m.from} class={`dx-msg ${m.mine ? 'mine' : ''}`}>
             {group && !m.mine && list[i - 1]?.from !== m.from && <b>{m.from}</b>}
-            <p>{m.text}</p>
+            {m.file ? <FileCard m={m} st={files[`${m.from}/${m.id}`]} /> : <p>{m.text}</p>}
             <small>{day(m.at)}{m.mine && ` · ${label}`}</small>
           </div>
         );
@@ -245,18 +285,33 @@ function Messages({ list, group }: { list: any[]; group: boolean }) {
   );
 }
 
-function Composer({ max, disabled, onSend }: { max: number; disabled: boolean; onSend: (t: string) => Promise<boolean> }) {
+function Composer({ max, disabled, canAttach, onFiles, onHint, onSend }: { max: number; disabled: boolean; canAttach: boolean; onFiles: (f: File[]) => Promise<void>; onHint: (t: string) => void; onSend: (t: string) => Promise<boolean> }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const pick = useRef<HTMLInputElement>(null);
+  const [smile, setSmile] = useState(false);
+  function add(e: string) {
+    const el = box.current;
+    const at = el?.selectionStart ?? t.length;
+    if ((t + e).length > max) return;
+    setT(t.slice(0, at) + e + t.slice(el?.selectionEnd ?? at));
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + e.length, at + e.length); });
+  }
   const [t, setT] = useState('');
   const [busy, setBusy] = useState(false);
   async function go() {
     if (!t.trim() || busy) return;
     setBusy(true);
-    if (await onSend(t)) setT('');
+    if (await onSend(t)) { setT(''); setSmile(false); }
     setBusy(false);
   }
   return (
     <form class="dx-compose" onSubmit={(e) => { e.preventDefault(); go(); }}>
-      <textarea rows={1} value={t} maxLength={max} disabled={disabled} placeholder="Escreva uma mensagem" aria-label="Mensagem"
+      {smile && <div class="dx-emoji" role="group" aria-label="Emojis">{EMOJI.map((e) => <button type="button" key={e} aria-label={`Emoji ${e}`} onClick={() => add(e)}>{e}</button>)}</div>}
+      <button type="button" class="dx-tool" disabled={disabled} aria-label="Emojis" aria-expanded={smile} title="Emojis" onClick={() => setSmile(!smile)}>😊</button>
+      <button type="button" class={`dx-tool ${canAttach ? '' : 'off'}`} disabled={disabled} aria-label="Anexar arquivo" title="Anexar foto, vídeo ou arquivo"
+        onClick={() => (canAttach ? pick.current?.click() : onHint('Para anexar arquivos, faça antes a chamada privada com esta pessoa.'))}>📎</button>
+      <input ref={pick} type="file" multiple hidden onChange={(e: any) => { const l = Array.from(e.currentTarget.files || []) as File[]; e.currentTarget.value = ''; if (l.length) { setBusy(true); onFiles(l).finally(() => setBusy(false)); } }} />
+      <textarea ref={box} rows={1} value={t} maxLength={max} disabled={disabled} placeholder="Mensagem" aria-label="Mensagem"
         onInput={(e: any) => setT(e.currentTarget.value)}
         onKeyDown={(e: any) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); go(); } }} />
       <button type="submit" class="dx-send" disabled={disabled || busy || !t.trim()} aria-label="Enviar"><Icon d="M3 20.500 21.500 12 3 3.500v6.600L15 12 3 13.900z" /></button>

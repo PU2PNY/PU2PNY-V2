@@ -2,6 +2,7 @@ import { HowTo } from '../components/HowTo';
 import { CommandTip, hasCommands, RadioCommands } from '../components/RadioCommands';
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
+import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
 import { Info } from '../components/Info';
@@ -35,7 +36,6 @@ const AZ = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i));
 export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDash: () => void }) {
   const [cfg, setCfg] = useState<any>({});
   const [profiles, setProfiles] = useState<Record<string, any>>({});
-  const [protoStatus, setProtoStatus] = useState<any>({});
   const [selected, setSelected] = useState<string>('DMR');
   const [catalog, setCatalog] = useState<any[]>([]);
   const [family, setFamily] = useState('');
@@ -79,14 +79,12 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
   async function loadAll(initial = false) {
     try {
-      const [c, p, st] = await Promise.all([
+      const [c, p] = await Promise.all([
         api('/api/config'),
         api('/api/protocol/profiles'),
-        api('/api/protocol/status').catch(() => ({})),
       ]);
       setCfg(c);
       setProfiles(p.profiles || {});
-      setProtoStatus(st);
       if (initial) {
         setCallsign(c.callsign || '');
         setDmrId(c.dmr_id || '');
@@ -255,16 +253,10 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       setNet2Pass('');
       if (activate) {
         op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
-        for (let i = 0; i < 15; i++) {
-          await new Promise((res) => setTimeout(res, 1000));
-          const st = await api('/api/protocol/status').catch(() => null);
-          if (st?.connected) {
-            op.done(`Conectado em ${DEFS[selected].label} · ${targetSrv}${modLabel}!`, 900);
-            await loadAll(false);
-            onRefreshDash();
-            return;
-          }
-        }
+        await confirmLink(op, `${DEFS[selected].label} · ${targetSrv}${modLabel}`);
+        await loadAll(false);
+        onRefreshDash();
+        return;
       }
       op.done(r.message || 'Configuração salva.', 1200);
       await loadAll(false);
@@ -694,9 +686,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           <section class="panel">
             <div class="panel-head">
               <h2>Situação do Rádio</h2>
-              <span class={`chip ${protoStatus.connected ? 'live-rx' : 'live-stby'}`}>
-                <span class={`led ${protoStatus.connected ? 'g' : protoStatus.active ? 'y' : 'm'}`} />
-                {protoStatus.connected ? 'Conectado' : protoStatus.active ? 'Ativo' : 'Aguardando'}
+              <span class={`chip ${dash?.link?.state === 'connected' ? 'live-rx' : 'live-stby'}`}>
+                <span class={`led ${dash?.link?.state === 'connected' ? 'g' : dash?.link?.state === 'disconnected' ? 'r' : 'y'}`} />
+                {({ connected: 'Conectado', connecting: 'Conectando', running: 'Em operação' } as any)[dash?.link?.state] || 'Desconectado'}
               </span>
             </div>
             <div class="kv-list">

@@ -20,6 +20,7 @@ type directContact struct {
 	Ed       string `json:"ed,omitempty"` // identity, kept on the first conversation
 	X        string `json:"x,omitempty"`
 	online   bool
+	busy     bool
 	checked  time.Time
 }
 
@@ -407,9 +408,16 @@ func (a *directApp) Changed(event, who string) {
 				keepIdentity(n, who)
 			}
 		}
-	case "talking":
-		return // Ao Vivo already shows who talks
+	case "live":
+		chat.keepPrivate(who)
+	case "live-group":
+		chat.keepPrivate(groupConv(who))
+	case "erase":
+		erasePrivate(who)
+	case "erase-group":
+		erasePrivate(groupConv(who))
 	}
+	linkChanged()
 	netLogDirect(event, who)
 	broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 }
@@ -476,6 +484,34 @@ func directLabel() string {
 	return strings.Join(on, ", ")
 }
 
+// directLive answers whether the two hotspots are really talking.
+func directLive() bool {
+	n := direct.get()
+	if n == nil {
+		return false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.session != nil {
+		for _, m := range n.session.Members {
+			if m.live && !m.weak {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func groupConv(name string) string {
+	d := loadDirectStore()
+	for _, g := range d.Groups {
+		if g.Name == name {
+			return "#" + g.ID
+		}
+	}
+	return ""
+}
+
 func directSummary() map[string]any {
 	n := direct.get()
 	if n == nil {
@@ -489,13 +525,13 @@ func directSummary() map[string]any {
 // checkContacts asks the server who is available, while somebody looks at the page.
 func checkContacts() {
 	n := direct.get()
-	if n == nil || !n.useServer {
+	if n == nil {
 		return
 	}
 	for _, c := range loadDirectStore().Contacts {
 		directStoreMu.Lock()
 		old := directOnline[c.Callsign]
-		due := time.Since(old.checked) > 30*time.Second
+		due := time.Since(old.checked) > 10*time.Second
 		if due {
 			old.checked = time.Now()
 			directOnline[c.Callsign] = old
@@ -505,10 +541,14 @@ func checkContacts() {
 			continue
 		}
 		go func(name string) {
-			_, err := n.lookup(name)
+			online, busy := n.status(name)
 			directStoreMu.Lock()
-			directOnline[name] = directContact{online: err == nil, checked: time.Now()}
+			was := directOnline[name]
+			directOnline[name] = directContact{online: online, busy: busy, checked: time.Now()}
 			directStoreMu.Unlock()
+			if was.online != online || was.busy != busy {
+				broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
+			}
 		}(c.Callsign)
 	}
 }
@@ -519,7 +559,9 @@ func directPayload() map[string]any {
 	contacts := []map[string]any{}
 	directStoreMu.Lock()
 	for i, c := range d.Contacts {
-		row := map[string]any{"callsign": c.Callsign, "name": c.Name, "known": c.X != "", "online": directOnline[c.Callsign].online || (n != nil && n.linked(c.Callsign) != nil), "n": i + 1}
+		row := map[string]any{"callsign": c.Callsign, "name": c.Name, "known": c.X != "", "n": i + 1}
+		row["online"] = directOnline[c.Callsign].online || (n != nil && n.inCall(c.Callsign) != nil)
+		row["busy"] = row["online"] == true && directOnline[c.Callsign].busy
 		if p := peekOperator(strings.SplitN(c.Callsign, "-", 2)[0]); p != nil {
 			row["photo_url"], row["country_code"], row["city"] = p.PhotoURL, p.CountryCode, p.City
 		}
@@ -553,6 +595,7 @@ func directPayload() map[string]any {
 	}
 	out["only"] = d.OnlyContacts
 	out["no_server"], out["board"] = d.NoServer, raspberryModel()
+	out["max_file"] = fileMax
 	out["max_people"], out["current_protocol"], out["can_call"] = directMaxPeople, proto, can
 	return out
 }
@@ -636,7 +679,12 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 		err, msg = n.Answer(false), "Chamada recusada."
 	case "hangup":
 		if n != nil {
-			n.Hangup()
+			over := make(chan struct{})
+			go func() { n.Hangup(); close(over) }()
+			select {
+			case <-over:
+			case <-time.After(1500 * time.Millisecond): // the radio comes back aside
+			}
 		}
 		msg = "Chamada encerrada. Voltando ao que estava antes."
 	case "add":
@@ -749,7 +797,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 			d.Groups = keep
 			return nil
 		}), "Grupo apagado deste hotspot."
-		deleteChat("#" + in.ID)
+		erasePrivate("#" + in.ID)
 	case "add-code":
 		who, x, e := parseDirectCode(in.Text)
 		if e != nil {
@@ -803,7 +851,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 	case "read":
 		markChatRead(in.ID)
 	case "delete-chat":
-		deleteChat(in.ID)
+		erasePrivate(in.ID)
 		msg = "Conversa apagada deste hotspot."
 	case "clear-missed":
 		err = editDirectStore(func(d *directStore) error { d.Missed = nil; return nil })

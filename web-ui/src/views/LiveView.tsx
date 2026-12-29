@@ -5,6 +5,7 @@ import { Lang, tr } from '../i18n';
 import { useQrzPhoto } from '../qrzPhoto';
 import { accessName } from '../components/AccessPanel';
 import { radioBusyNow } from '../watch';
+import { confirmLink } from '../linkwait';
 import { LinkBar } from '../components/LinkBar';
 import { ActivityByOperator } from '../components/ActivityByOperator';
 
@@ -192,19 +193,9 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
       `Trocando para ${LABELS[proto]}${srvLabel ? ` (${srvLabel})` : ''}... Aguarde o aviso de voz no rádio.`
     );
     try {
-      const r = await postJSON('/api/protocol/profiles', { action: 'activate', protocol: proto }, 30000);
+      await postJSON('/api/protocol/profiles', { action: 'activate', protocol: proto }, 30000);
       op.step(`Ligando servidor ${srvLabel || LABELS[proto]} e confirmando conexão...`, 60);
-      for (let i = 0; i < 15; i++) {
-        await new Promise((res) => setTimeout(res, 1000));
-        const st = await api('/api/protocol/status').catch(() => null);
-        if (st?.connected) {
-          op.done(`Conectado em ${LABELS[proto]}${srvLabel ? ` · ${srvLabel}` : ''}!`, 900);
-          onRefreshDash();
-          loadProfiles();
-          return;
-        }
-      }
-      op.done(r.message || `${LABELS[proto]} ativado.`, 1200);
+      await confirmLink(op, `${LABELS[proto]}${srvLabel ? ` · ${srvLabel}` : ''}`);
       onRefreshDash();
       loadProfiles();
     } catch (e: any) {

@@ -85,6 +85,7 @@ type directCtrl struct {
 	Sig      string `json:"sig,omitempty"`
 	Error    string `json:"error,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
+	Busy     bool   `json:"busy,omitempty"` // in another call
 }
 
 func (m directCtrl) signed() []byte {
@@ -115,6 +116,10 @@ const (
 	dkText    = 'M'
 	dkTextAck = 'm'
 	dkGroup   = 'G'
+
+	dkFile     = 'F' // offer, also used to ask what is missing
+	dkFileData = 'D'
+	dkFileAck  = 'f'
 )
 
 type directHeader struct {
