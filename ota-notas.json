@@ -1,14 +1,18 @@
 {
-  "revisao": "R26",
-  "titulo": "Avisos de conexão fiéis e chamada privada em todas as páginas",
+  "revisao": "R27",
+  "titulo": "Caixa de mensagem sempre visível na conversa",
   "mudancas": [
-    { "tipo": "Corrigido", "texto": "O painel só diz Conectado quando o servidor confirmou, e avisa na hora quando a conexão cai." },
-    { "tipo": "Corrigido", "texto": "Na chamada privada, Conectado só aparece quando os dois hotspots estão prontos para falar." },
-    { "tipo": "Novo", "texto": "Balão da chamada em todas as páginas: quem está falando, desligar e ligar de novo." },
-    { "tipo": "Novo", "texto": "Sons ao tocar, atender, desligar e receber mensagem, com botões para ligar e desligar cada um." },
-    { "tipo": "Novo", "texto": "A aba do navegador avisa quando chega uma chamada e mostra o indicativo de quem fala." },
-    { "tipo": "Novo", "texto": "Contatos com On-line, Ocupado e Off-line." },
-    { "tipo": "Novo", "texto": "Emojis e anexos de até 8 MB na chamada privada, para salvar no seu computador ou celular." },
-    { "tipo": "Melhorado", "texto": "Ao encerrar a chamada privada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar." }
+    {
+      "tipo": "Corrigido",
+      "texto": "A caixa de escrever mensagem agora fica no rodapé da conversa, sempre visível, no computador e no celular."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Apagar mensagens e Tirar dos contatos foram para o menu de três pontos, no alto da conversa."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Para quem vem da R25: avisos de conexão fiéis, balão e sons da chamada privada, status dos contatos, emojis e anexos."
+    }
   ]
 }
