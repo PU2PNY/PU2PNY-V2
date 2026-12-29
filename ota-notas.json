@@ -1,18 +1,18 @@
 {
-  "revisao": "R28",
-  "titulo": "Senha do painel e rede própria mais segura",
+  "revisao": "R29",
+  "titulo": "Rede mais estável em Orange Pi e NanoPi",
   "mudancas": [
     {
-      "tipo": "Novo",
-      "texto": "Terminal, cópia de segurança, configurações e atualização pedem senha. No primeiro uso o painel mostra a padrão e você cria a sua."
+      "tipo": "Corrigido",
+      "texto": "O Wi-Fi agora usa as regras do Brasil."
     },
     {
-      "tipo": "Novo",
-      "texto": "Em Sistema, Acesso e segurança mostra o endereço do painel, como trocar a senha e o que fazer se esquecer."
+      "tipo": "Corrigido",
+      "texto": "O hotspot mantém o mesmo endereço na rede depois de desligar e ligar."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Com o cabo de rede funcionando, o Wi-Fi próprio do hotspot desliga sozinho. Ele volta se o cabo parar."
+      "texto": "As próximas atualizações também levam os programas do rádio, sem gravar o cartão de novo."
     }
   ]
 }
