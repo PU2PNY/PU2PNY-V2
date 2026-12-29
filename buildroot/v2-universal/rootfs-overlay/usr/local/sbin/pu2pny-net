@@ -92,13 +92,16 @@ connect_sta() {
 	ip link set "$IFACE" down 2>/dev/null || true
 	sleep 0.4 2>/dev/null || sleep 1
 	ip addr flush dev "$IFACE" 2>/dev/null || true
+	/usr/local/sbin/pu2pny-mac "$IFACE" 2>/dev/null || true
 	if ! ip link set "$IFACE" up; then
 		reset_wifi_driver
+		/usr/local/sbin/pu2pny-mac "$IFACE" 2>/dev/null || true
 		ip link set "$IFACE" up || { echo "FAIL:link_up"; exit 4; }
 	fi
 
 	if ! wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1; then
 		reset_wifi_driver
+		/usr/local/sbin/pu2pny-mac "$IFACE" 2>/dev/null || true
 		ip link set "$IFACE" up 2>/dev/null || true
 		wpa_supplicant -B -P "$WPA_PID" -i "$IFACE" -c "$CONF" -D nl80211,wext >/var/log/wpa_supplicant.log 2>&1 || {
 			echo "FAIL:wpa_start"

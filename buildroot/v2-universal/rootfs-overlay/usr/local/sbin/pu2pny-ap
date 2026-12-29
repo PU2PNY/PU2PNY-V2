@@ -53,6 +53,7 @@ start_ap() {
 	ip link set "$AP_IF" down 2>/dev/null || true
 	sleep 0.4 2>/dev/null || sleep 1
 	ip addr flush dev "$AP_IF" 2>/dev/null || true
+	/usr/local/sbin/pu2pny-mac "$AP_IF" 2>/dev/null || true
 	ip link set "$AP_IF" up || exit 1
 	ip addr add 10.43.0.1/24 dev "$AP_IF" || true
 
