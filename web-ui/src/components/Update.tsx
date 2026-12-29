@@ -16,13 +16,14 @@ export function ChangeList({ items }: { items: Change[] }) {
   );
 }
 
-/** Aviso amarelo que aparece em todas as páginas. */
+/** Aviso que aparece em todas as páginas. */
 export function UpdateBanner() {
   const u = useUpdate();
   const [hidden, setHidden] = useState('');
   if (!u?.info.available || hidden === u.info.latest || u.phase !== 'closed') return null;
   return (
-    <div class="update-banner blink" role="status">
+    <div class="update-banner fresh" role="status">
+      <svg class="upd-ico" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.500-4.500M12 15l-4.500-4.500M5 20h14" /></svg>
       <div class="upd-text">
         <strong>Nova atualização {fullVer(u.info.latestRev, u.info.latest)}</strong>
         <ChangeList items={u.info.changes} />

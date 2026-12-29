@@ -6,6 +6,7 @@ const STATE: Record<string, [string, string]> = {
   disconnected: ['Desconectado', 'err'],
 };
 export const LINK_REASON: Record<string, string> = {
+  direct: 'chamada privada em andamento',
   no_internet: 'sem internet',
   radio_off: 'placa MMDVM desligada',
   gateway_off: 'reiniciando a conexão',
@@ -28,6 +29,9 @@ export function LinkBar({ link }: { link: any }) {
   const n = Number(link.dest);
   const xlxMod = link.dest_kind === 'dgid' && /XLX/i.test(link.server || '') && n >= 10 && n <= 35
     ? ` (módulo ${String.fromCharCode(55 + n)})` : '';
+  // Só o módulo informado pelo servidor é "conectado". TG e DG-ID vêm do seu rádio ou do que está salvo.
+  const sure = link.dest_source === 'gateway';
+  const destLabel = sure ? label : link.dest_source === 'radio' ? 'Último usado no rádio' : 'Salvo em Protocolos';
   return (
     <section class={`link-bar ${cls}`} aria-label="Conexão com o servidor">
       <div class="link-cell">
@@ -43,8 +47,8 @@ export function LinkBar({ link }: { link: any }) {
             <small>{KIND[link.dest_kind]}</small>
             <strong>{link.dest ? `${link.dest}${xlxMod}` : '—'}</strong>
           </div>
-          <div class={`link-state ${link.dest ? cls : ''}`}>
-            {off ? '—' : link.dest ? label : <small>aparece quando você transmitir</small>}
+          <div class={`link-state ${link.dest && sure ? cls : ''}`}>
+            {off ? '—' : link.dest ? destLabel : <small>aparece quando você transmitir</small>}
           </div>
         </div>
       )}

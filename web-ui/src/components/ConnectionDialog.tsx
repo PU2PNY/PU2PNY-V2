@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { findMoved, movedUrl, openMoved } from '../moved';
 
+const LINK_TEXT: Record<string, string> = { connected: 'conectado', connecting: 'conectando', running: 'em operação' };
+
 // Janela de conexão: aparece quando o hotspot acabou de ligar, reiniciou ou perdeu a
 // internet, e fecha sozinha assim que tudo volta.
 export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean; dash: any; down: boolean; refresh: () => void }) {
@@ -26,7 +28,7 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     setDismissed(false);
     if (!wasBad.current) return;
     wasBad.current = false;
-    const t = window.setTimeout(() => setOpen(false), 1200);
+    const t = window.setTimeout(() => setOpen(false), 1800);
     return () => clearTimeout(t);
   }, [bad, dismissed]);
 
@@ -56,8 +58,10 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     if ((!open || busy) && el.open) el.close();
   }, [open, busy]);
 
-  let title = 'Conectado';
-  let text = [dash?.link?.server, conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '')].filter(Boolean).join(' · ');
+  // Voltar o contato ou a internet não quer dizer que o servidor já conectou: diz os dois.
+  const link = dash?.link || {};
+  let title = 'Hotspot com internet';
+  let text = [conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : ''), link.server && `${link.server}: ${LINK_TEXT[link.state] || 'desconectado'}`].filter(Boolean).join(' · ');
   if (moved) {
     title = 'Achei seu hotspot em outro endereço';
     text = `Ele está funcionando, só não responde mais no endereço desta página. Abra por ${movedUrl()}`;
