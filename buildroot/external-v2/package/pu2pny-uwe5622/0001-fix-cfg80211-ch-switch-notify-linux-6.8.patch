@@ -1,0 +1,14 @@
+From: PU2PNY-V2 <pu2pny@users.noreply.github.com>
+Subject: [PATCH] uwe5622: pass 4th punct_bitmap argument to cfg80211_ch_switch_notify on Linux 6.3-6.8
+
+--- a/uwe5622/unisocwifi/cmdevt.c
++++ b/uwe5622/unisocwifi/cmdevt.c
+@@ -3323,6 +3323,8 @@
+ 			wl_err("%s, ch is null!\n", __func__);
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,9, 0))
+ 		cfg80211_ch_switch_notify(vif->ndev, &chandef, 0);
++#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(6,3, 0))
++		cfg80211_ch_switch_notify(vif->ndev, &chandef, 0, 0);
+ #elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5,19, 2))
+ 		cfg80211_ch_switch_notify(vif->ndev, &chandef, 0);
+ #else

@@ -72,7 +72,7 @@ jobs:
                   "elf_regex": "ELF 64-bit.*ARM aarch64",
                   "qemu_bin": "qemu-aarch64-static",
                   "qemu_flags": "",
-                  "br_patches": "board/orangepi/orangepi-zero2w/patches",
+                  "br_patches": "",
                   "br_kfrag": "",
                   "wifi_ko": "sprdwl_ng.ko",
                   "wifi_fw": "lib/firmware/uwe5622/wcnmodem.bin",

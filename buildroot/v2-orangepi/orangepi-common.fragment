@@ -56,6 +56,11 @@ BR2_PACKAGE_PU2PNY_APRSGATEWAY=y
 BR2_PACKAGE_PU2PNY_FMGATEWAY=y
 BR2_PACKAGE_PU2PNY_XOMBE=y
 
+# Use GitHub U-Boot tarball (ftp.denx.de frequently times out from GitHub Actions runners)
+# BR2_TARGET_UBOOT_CUSTOM_VERSION is not set
+BR2_TARGET_UBOOT_CUSTOM_TARBALL=y
+BR2_TARGET_UBOOT_CUSTOM_TARBALL_LOCATION="https://github.com/u-boot/u-boot/archive/refs/tags/v2024.04.tar.gz"
+
 # Rootfs ext4 sized to hold kernel + modules + Python3 + all gateways cleanly
 BR2_TARGET_ROOTFS_EXT2=y
 BR2_TARGET_ROOTFS_EXT2_4=y
