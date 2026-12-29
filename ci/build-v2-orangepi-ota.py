@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOTS = ("/www/", "/usr/local/bin/", "/usr/local/sbin/", "/etc/pu2pny/", "/etc/init.d/")
 EXEC_ROOTS = ("/usr/local/bin/", "/usr/local/sbin/", "/etc/init.d/")
 NOTES = ROOT / "ota-notas.json"
+# Same radio programs that the Raspberry update carries (native build of this architecture)
+RADIO = ("MMDVM-Host", "DMRGateway", "NextionDriver-pu2pny")
 KINDS = ("Novo", "Corrigido", "Melhorado")
 
 
@@ -60,11 +62,23 @@ def collect(overlay: Path, version: str, channel: str) -> dict[str, tuple[bytes,
     return files
 
 
+def collect_radio(radio: Path, arch: str) -> dict[str, tuple[bytes, int]]:
+    elf_class, machine = {"armv7": (1, 40), "arm64": (2, 183)}[arch]
+    out: dict[str, tuple[bytes, int]] = {}
+    for name in RADIO:
+        data = (radio / name).read_bytes()
+        assert data[:4] == b"\x7fELF", f"{name} is not an ELF binary"
+        assert (data[4], int.from_bytes(data[18:20], "little")) == (elf_class, machine), f"{name}: wrong architecture for {arch}"
+        out["/usr/local/bin/" + name] = (data, 0o755)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--overlay", type=Path, required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--arch", required=True, choices=("armv7", "arm64"))
+    ap.add_argument("--radio", type=Path, required=True, help="folder with the native radio programs")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
 
@@ -74,6 +88,7 @@ def main() -> None:
     package_name = f"pu2pny-v2-orangepi-{args.arch}-{args.version}.tar.gz"
 
     files = collect(args.overlay.resolve(), args.version, channel)
+    files.update(collect_radio(args.radio.resolve(), args.arch))
     assert "/usr/local/bin/pu2pnyd" in files, "pu2pnyd missing from Orange Pi OTA overlay"
     assert "/www/index.html" in files, "web UI missing from Orange Pi OTA overlay"
 

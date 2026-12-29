@@ -156,11 +156,6 @@ jobs:
             --version "$VER" \
             --board "${{ matrix.board }}" \
             --arch "${{ matrix.arch }}"
-          python3 ci/build-v2-orangepi-ota.py \
-            --overlay "$RUNNER_TEMP/v2-orangepi-overlay" \
-            --version "$VER" \
-            --arch "${{ matrix.arch }}" \
-            --out "$GITHUB_WORKSPACE/ota-out/${{ matrix.arch }}"
 
       - name: Install Buildroot & cross-build prerequisites
         run: |
@@ -274,6 +269,26 @@ jobs:
           sudo chroot "$T" /qemu-gate ${{ matrix.qemu_flags }} /usr/bin/python3 -B /usr/local/sbin/2pny-config-tool --help
           sudo rm -f "$T/qemu-gate"
           trap - EXIT
+
+      - name: Bundle OTA with the native radio programs of this build
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$GITHUB_WORKSPACE/ota-out/${{ matrix.arch }}"
+          RADIO="$RUNNER_TEMP/radio"
+          mkdir -p "$RADIO"
+          for b in MMDVM-Host DMRGateway NextionDriver-pu2pny; do
+            install -m 0755 "$GITHUB_WORKSPACE/br/output/target/usr/local/bin/$b" "$RADIO/$b"
+          done
+          git rev-parse HEAD:buildroot/external-v2 > "$RADIO/SOURCE"
+          python3 ci/build-v2-orangepi-ota.py \
+            --overlay "$RUNNER_TEMP/v2-orangepi-overlay" \
+            --radio "$RADIO" \
+            --version "$V2_VERSION" \
+            --arch "${{ matrix.arch }}" \
+            --out "$OUT"
+          # Reused by the quick OTA workflow, which does not compile the radio programs
+          tar -C "$RADIO" -czf "$OUT/radio-${{ matrix.arch }}.tar.gz" .
 
       - name: Align image to 1 MiB, package Rufus ZIP + CRC32 XZ, and compute SHA-256
         shell: bash
