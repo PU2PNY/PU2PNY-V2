@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { act, MODE, useDirect } from '../direct';
+import { act, MODE } from '../direct';
 import { Orbit } from './Orbit';
 
 /** Chamada tocando: aparece em qualquer página do painel. */
-export function DirectRing({ onOpen }: { onOpen: () => void }) {
-  const { d, load } = useDirect(20000);
+export function RingDialog({ d, load, onOpen }: { d: any; load: () => void; onOpen: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -15,9 +14,6 @@ export function DirectRing({ onOpen }: { onOpen: () => void }) {
     if (!el) return;
     if (inc && !el.open) { setErr(''); setBusy(false); el.showModal(); }
     if (!inc && el.open) el.close();
-    const old = document.title;
-    if (inc) document.title = `Chamada de ${inc.from}`;
-    return () => { document.title = old; };
   }, [inc?.from]);
 
   async function answer(action: string, body: any = {}) {

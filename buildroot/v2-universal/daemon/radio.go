@@ -120,6 +120,7 @@ func restartRadio() {
 	defer radioBusy.Add(-1)
 	broadcastEvent(map[string]any{"reason": "radio", "run_id": runID})
 	resetGatewayLinks()
+	forgetRFDestinations() // the new server was not asked for the old TG
 	endActiveCall("restart")
 	screenWake()
 	_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")

@@ -42,7 +42,66 @@ var (
 	dstarLinkRx = regexp.MustCompile(`(?:link to|Unlinking from .*?reflector(?: or dongle)?|Removing(?: outgoing)? \S+ link [^,]+,) ?([A-Z0-9]{3,7} *[A-Z]?)`)
 )
 
+// linkKick asks for an immediate comparison of the state shown in the open pages.
+var linkKick = make(chan struct{}, 1)
+
+func linkChanged() {
+	select {
+	case linkKick <- struct{}{}:
+	default:
+	}
+}
+
+// watchLink tells the open pages about every change of the connection when it happens,
+// so that nobody reads "connected" up to 8 seconds after the server is gone.
+func watchLink() {
+	last := ""
+	for {
+		select {
+		case <-linkKick:
+		case <-time.After(2 * time.Second):
+		}
+		sseMu.Lock()
+		seen := len(sseClients) > 0
+		sseMu.Unlock()
+		if !seen {
+			last = ""
+			continue
+		}
+		link := linkSnapshot(loadConfig(), internetHint())
+		if now := marshalCompact(link); now != last {
+			last = now
+			broadcastEvent(map[string]any{"reason": "link", "link": link})
+		}
+	}
+}
+
+func forgetRFDestinations() {
+	lastRFMu.Lock()
+	lastRFDest = map[string]string{}
+	lastRFMu.Unlock()
+}
+
+// staleGatewayLinks takes back what was confirmed before a long time without internet:
+// the server has already dropped the session, and the gateway must confirm again.
+func staleGatewayLinks() {
+	gwLinkMu.Lock()
+	defer gwLinkMu.Unlock()
+	for _, nets := range gwLinks {
+		for name, l := range nets {
+			if l.State == linkConnected {
+				l.State, l.Reason = linkConnecting, ""
+				nets[name] = l
+			}
+		}
+	}
+}
+
 func resetGatewayLinks() {
+	dstarLogMu.Lock()
+	dstarLogOff, dstarLogLink, dstarLogName = 0, gatewayLink{State: linkConnecting}, ""
+	dstarLogMu.Unlock()
+	defer linkChanged()
 	gwLinkMu.Lock()
 	gwLinks = map[string]map[string]gatewayLink{}
 	gwLinkMu.Unlock()
@@ -102,8 +161,49 @@ func gatewayTopic(proto, kind string) string {
 	return ""
 }
 
+var (
+	dstarLogMu   sync.Mutex
+	dstarLogFile string
+	dstarLogOff  int64
+	dstarLogAt   time.Time
+	dstarLogLink = gatewayLink{State: linkConnecting}
+	dstarLogName string
+)
+
+// dstarLink follows the log from where it stopped. Reading only the end of the file lost
+// the state after some conversation: the line that says "established" is written once.
+func dstarLink() (gatewayLink, string) {
+	dstarLogMu.Lock()
+	defer dstarLogMu.Unlock()
+	f, err := os.Open(dstarLogP)
+	if err != nil {
+		return gatewayLink{State: linkConnecting}, ""
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return dstarLogLink, dstarLogName
+	}
+	again := st.Size() == dstarLogOff && !st.ModTime().Equal(dstarLogAt) // written from the start
+	dstarLogAt = st.ModTime()
+	if st.Size() < dstarLogOff || again || dstarLogFile != dstarLogP {
+		dstarLogFile, dstarLogOff, dstarLogLink, dstarLogName = dstarLogP, 0, gatewayLink{State: linkConnecting}, ""
+	}
+	if st.Size()-dstarLogOff > 2<<20 {
+		dstarLogOff = st.Size() - 2<<20
+	}
+	b, _ := io.ReadAll(io.NewSectionReader(f, dstarLogOff, st.Size()-dstarLogOff))
+	end := strings.LastIndexByte(string(b), '\n') + 1 // the last line may still be being written
+	dstarLogOff += int64(end)
+	dstarLogLink, dstarLogName = dstarLinkAfter(dstarLogLink, dstarLogName, string(b[:end]))
+	return dstarLogLink, dstarLogName
+}
+
 func dstarLinkFromLog(text string) (gatewayLink, string) {
-	st, name := gatewayLink{State: linkConnecting}, ""
+	return dstarLinkAfter(gatewayLink{State: linkConnecting}, "", text)
+}
+
+func dstarLinkAfter(st gatewayLink, name, text string) (gatewayLink, string) {
 	for _, line := range strings.Split(text, "\n") {
 		m := dstarLinkRx.FindStringSubmatch(line)
 		if m == nil {
@@ -143,7 +243,7 @@ func tailBytes(path string, max int64) string {
 
 func gatewayLinkFor(c Config) (gatewayLink, string) {
 	if strings.EqualFold(c.Protocol, "DSTAR") {
-		return dstarLinkFromLog(tailBytes(dstarLogP, 64*1024))
+		return dstarLink()
 	}
 	gw := gatewayTopic(c.Protocol, c.NetworkKind)
 	if gw == "" {
@@ -198,6 +298,7 @@ func linkSnapshot(c Config, online bool) map[string]any {
 	lastRFMu.Lock()
 	dest := lastRFDest[proto]
 	lastRFMu.Unlock()
+	source := map[bool]string{true: "radio", false: "config"}[dest != ""]
 	l, name := gatewayLinkFor(c)
 	if name != "" {
 		out["server"] = name
@@ -206,6 +307,7 @@ func linkSnapshot(c Config, online bool) map[string]any {
 	switch {
 	case proto == "DSTAR", proto == "M17", proto == "DMR" && isXLX:
 		out["dest_kind"], out["dest"] = "module", nonEmpty(l.Module, c.Module)
+		source = map[bool]string{true: "gateway", false: "config"}[l.Module != ""]
 	case proto == "YSF":
 		if dest == "" && strings.EqualFold(c.NetworkKind, "DG-ID") {
 			dest = dgidLabel(c.DGID)
@@ -217,6 +319,8 @@ func linkSnapshot(c Config, online bool) map[string]any {
 		}
 		out["dest_kind"], out["dest"] = "tg", dest
 	}
+	// Who says it: the gateway confirmed it, the operator keyed it, or it is only saved.
+	out["dest_source"] = source
 	gwProc := gatewayProcessForProtocol(proto, c.NetworkKind)
 	switch {
 	case radioBusy.Load() > 0:
@@ -226,7 +330,10 @@ func linkSnapshot(c Config, online bool) map[string]any {
 	case !online:
 		out["reason"] = "no_internet"
 	case directHeld.Load():
-		out["state"], out["reason"] = linkConnected, "direct"
+		out["state"], out["reason"] = linkConnecting, "direct"
+		if directLive() {
+			out["state"] = linkConnected
+		}
 		out["server"], out["dest_kind"], out["dest"] = "Direta: "+nonEmpty(directLabel(), "chamando"), "", ""
 	case gwProc != "" && !procAlive(gwProc):
 		out["reason"] = "gateway_off"
@@ -252,10 +359,14 @@ func superviseGateways() {
 	wasOnline := false
 	netBackAt := time.Time{}
 	relinkedAfterNet := false
+	lostAt := time.Now()
 	for {
 		time.Sleep(10 * time.Second)
 		online := internetUp()
 		if !online {
+			if wasOnline {
+				lostAt = time.Now()
+			}
 			wasOnline = false
 			relinkedAfterNet = false
 			netBackAt = time.Time{}
@@ -265,6 +376,10 @@ func superviseGateways() {
 			wasOnline = true
 			netBackAt = time.Now()
 			relinkedAfterNet = false
+			if time.Since(lostAt) > time.Minute {
+				staleGatewayLinks()
+				linkChanged()
+			}
 		}
 		c := loadConfig()
 		gw := gatewayProcessForProtocol(c.Protocol, c.NetworkKind)
@@ -291,6 +406,8 @@ func superviseGateways() {
 			_, _ = run(5*time.Second, "killall", gw)
 			resetGatewayLinks()
 			time.Sleep(2 * time.Second)
+		} else {
+			resetGatewayLinks() // it died: what it had confirmed is over
 		}
 		_, _ = run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "gateways")
 		fails = minInt(fails+1, 6)

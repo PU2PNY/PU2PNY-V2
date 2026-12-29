@@ -45,6 +45,7 @@ type directPeer struct {
 	friend   bool           // its code is saved here: a path is kept open without the server
 	searched time.Time
 	misses   int
+	busy     bool
 	lastSeen time.Time
 	rtt      time.Duration
 }
@@ -53,6 +54,9 @@ type directMember struct {
 	Name  string `json:"callsign"`
 	State string `json:"state"` // searching, ringing, connected, offline, refused, busy, mode, no_answer, left, error
 	Note  string `json:"note,omitempty"`
+	heard bool   // it confirmed that it is in this call, with its radio ready
+	live  bool   // both sides are ready: only then the panel says "connected"
+	weak  bool   // stopped answering a few seconds ago
 }
 
 type directSession struct {
@@ -62,6 +66,8 @@ type directSession struct {
 	Caller  bool
 	Began   time.Time
 	Joined  bool // the radio is on this call
+	Ready   bool // the radio is really in our hands
+	live    bool // somebody was really connected
 	Members map[string]*directMember
 	Talking string
 	talkAt  time.Time
@@ -74,6 +80,7 @@ type directInvite struct {
 	Proto   string                 `json:"proto,omitempty"`
 	Members []string               `json:"members,omitempty"`
 	Why     string                 `json:"why,omitempty"`
+	Wait    bool                   `json:"wait,omitempty"`  // in the call, but the radio is not ready yet
 	Intro   map[string]directIntro `json:"intro,omitempty"` // how to reach the others without the server
 	TS      int64                  `json:"ts"`
 	from    string
@@ -118,6 +125,8 @@ type directNode struct {
 	session   *directSession
 	incoming  *directInvite
 	last      string
+	voiceAt   time.Time // last voice that left from here
+	files     map[string]chan fileAck
 	closed    chan struct{}
 	useServer bool
 	dht       *dhtClient
@@ -138,7 +147,7 @@ func newDirectNode(host directHost, keys directKeys, name, server string, t dire
 		}
 	}
 	n := &directNode{host: host, times: t, keys: keys, name: name, base: strings.SplitN(name, "-", 2)[0], conn: conn, server: srv, noDirect: noDirect, useServer: server != "",
-		peers: map[string]*directPeer{}, waiting: map[string]chan directCtrl{}, hello: map[string]chan bool{}, closed: make(chan struct{}),
+		peers: map[string]*directPeer{}, waiting: map[string]chan directCtrl{}, hello: map[string]chan bool{}, files: map[string]chan fileAck{}, closed: make(chan struct{}),
 	}
 	_, _ = rand.Read(n.epoch[:])
 	n.dht = newDHT(func(b []byte, a *net.UDPAddr) { _, _ = n.conn.WriteToUDP(b, a) }, dhtBootstrap)
@@ -302,7 +311,7 @@ func (n *directNode) fromServer(m directCtrl) {
 		n.mu.Lock()
 		name := n.name
 		n.mu.Unlock()
-		n.toServer(directCtrl{T: "lookup-result", From: name, To: m.From, Nonce: m.Nonce, Ed: n.keys.edPub(), X: n.keys.xPub(), Protocol: n.host.Proto(), LAN: n.lan()})
+		n.toServer(directCtrl{T: "lookup-result", From: name, To: m.From, Nonce: m.Nonce, Ed: n.keys.edPub(), X: n.keys.xPub(), Protocol: n.host.Proto(), LAN: n.lan(), Busy: n.busyFor(m.From)})
 		if a := udpAddr(m.Endpoint); a != nil && !n.noDirect {
 			go func() {
 				for i := 0; i < 5 && !n.stopped(); i++ {
@@ -474,7 +483,9 @@ func (n *directNode) fromPeer(raw []byte, from *net.UDPAddr) {
 		}
 	case dkVoice:
 		n.onVoice(p.name, body)
-	case dkText, dkTextAck, dkGroup:
+	case dkFileAck:
+		n.onFileAck(p.name, body)
+	case dkText, dkTextAck, dkGroup, dkFile, dkFileData:
 		n.host.Message(p.name, h.kind, body)
 	}
 }
@@ -520,6 +531,40 @@ var (
 	errDirectOffline = errors.New("offline")
 	errDirectKeys    = errors.New("a identidade desta estação mudou; se for ela mesma, apague o contato e adicione de novo")
 )
+
+// busyFor tells whether this hotspot is in a call, but not to who is blocked.
+func (n *directNode) busyFor(who string) bool {
+	n.mu.Lock()
+	in := n.session != nil || n.incoming != nil
+	n.mu.Unlock()
+	return in && n.host.Policy(who, directInvite{}) != "refuse"
+}
+
+// status asks the hotspot of a contact whether it is there, and whether it is in a call.
+func (n *directNode) status(name string) (online, busy bool) {
+	if n.useServer {
+		if m, err := n.lookup(name); err == nil {
+			return true, m.Busy
+		}
+	}
+	p := n.linked(name)
+	if p == nil {
+		return false, false
+	}
+	asked := time.Now()
+	n.control(p, directInvite{Type: "status?"})
+	for time.Since(asked) < n.times.relay/2 && !n.stopped() {
+		time.Sleep(20 * time.Millisecond)
+		n.mu.Lock()
+		seen, b := p.lastSeen.After(asked), p.busy
+		n.mu.Unlock()
+		if seen {
+			time.Sleep(20 * time.Millisecond)
+			return true, b
+		}
+	}
+	return false, false
+}
 
 // linked answers whether there is an open direct path right now.
 func (n *directNode) linked(name string) *directPeer {
@@ -803,11 +848,57 @@ func (n *directNode) setMember(s *directSession, name, state, note string) {
 	}
 	if live {
 		m.State, m.Note = state, note
+		m.heard, m.live, m.weak = false, false, false
 	}
 	n.mu.Unlock()
 	if live {
 		n.host.Changed("member", name)
 	}
+}
+
+// heard notes that the other side confirmed it is in the call and ready to talk.
+func (n *directNode) heard(s *directSession, name string) {
+	n.mu.Lock()
+	m := s.Members[name]
+	news := n.session == s && m != nil && m.State == "connected" && !m.heard
+	if news {
+		m.heard = true
+	}
+	n.mu.Unlock()
+	if news {
+		n.goLive(s)
+	}
+}
+
+// goLive announces the connection once for each person, when the two radios are ready.
+func (n *directNode) goLive(s *directSession) {
+	var who []string
+	n.mu.Lock()
+	if n.session == s && s.Ready {
+		for x, m := range s.Members {
+			if m.State == "connected" && m.heard && !m.live {
+				m.live, s.live = true, true
+				who = append(who, x)
+			}
+		}
+	}
+	group := s.Group
+	n.mu.Unlock()
+	for _, x := range who {
+		if group != "" {
+			n.host.Changed("live-group", group)
+		} else {
+			n.host.Changed("live", x)
+		}
+	}
+}
+
+// presence tells one person that we are in the call, and whether the radio is ready.
+func (n *directNode) presence(s *directSession, p *directPeer, kind string) {
+	n.mu.Lock()
+	wait := !s.Ready
+	n.mu.Unlock()
+	n.control(p, directInvite{SID: s.ID, Type: kind, Wait: wait})
 }
 
 func (n *directNode) memberState(s *directSession, name string) string {
@@ -891,6 +982,16 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 	inc := n.incoming
 	n.mu.Unlock()
 	switch m.Type {
+	case "status?":
+		why := ""
+		if n.busyFor(p.name) {
+			why = "busy"
+		}
+		n.control(p, directInvite{Type: "status", Why: why})
+	case "status":
+		n.mu.Lock()
+		p.busy = m.Why == "busy"
+		n.mu.Unlock()
 	case "invite":
 		if len(m.Members) > directMaxPeople || directModes[m.Proto].host == 0 {
 			return
@@ -898,7 +999,7 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		switch {
 		case mine:
 			n.meetOthers(m)
-			n.control(p, directInvite{SID: m.SID, Type: "accept"})
+			n.presence(s, p, "accept")
 		case s != nil || (inc != nil && inc.SID != m.SID):
 			n.control(p, directInvite{SID: m.SID, Type: "refuse", Why: "busy"})
 		case !n.host.CanUse(m.Proto):
@@ -942,11 +1043,14 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		}
 		n.mu.Unlock()
 		n.setMember(s, p.name, "connected", "")
+		if !m.Wait {
+			n.heard(s, p.name)
+		}
 		if first {
 			go func() { _ = n.takeRadio(s) }() // stopping the gateway takes a moment
 		}
 		if m.Type == "join" && !known {
-			n.control(p, directInvite{SID: s.ID, Type: "accept"})
+			n.presence(s, p, "accept")
 		}
 	case "refuse":
 		if mine {
@@ -959,6 +1063,8 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 	case "ka":
 		if !mine { // it did not hear our goodbye
 			n.control(p, directInvite{SID: m.SID, Type: "bye"})
+		} else if !m.Wait {
+			n.heard(s, p.name)
 		}
 	case "bye":
 		if mine {
@@ -1042,6 +1148,19 @@ func (n *directNode) takeRadio(s *directSession) error {
 		n.host.ReleaseRadio(s.ID)
 		return errors.New("a chamada já terminou")
 	}
+	n.mu.Lock()
+	s.Ready = true
+	var in []*directPeer
+	for x, m := range s.Members {
+		if p := n.peers[x]; p != nil && m.State == "connected" {
+			in = append(in, p)
+		}
+	}
+	n.mu.Unlock()
+	for _, p := range in {
+		n.presence(s, p, "ka") // they are waiting for this to show "connected"
+	}
+	n.goLive(s)
 	n.host.Changed("radio", "")
 	return nil
 }
@@ -1062,7 +1181,11 @@ func (n *directNode) end(s *directSession, why string, goodbye bool) {
 		return
 	}
 	n.session, n.last = nil, why
-	joined := s.Joined
+	joined, live, group := s.Joined, s.live, s.Group
+	var with []string
+	for x := range s.Members {
+		with = append(with, x)
+	}
 	var who []*directPeer
 	for x, m := range s.Members {
 		if p := n.peers[x]; p != nil && (m.State == "connected" || m.State == "ringing") {
@@ -1077,6 +1200,16 @@ func (n *directNode) end(s *directSession, why string, goodbye bool) {
 			}
 		}
 	}
+	if live { // what was exchanged in private ends with the call
+		if group != "" {
+			n.host.Changed("erase-group", group)
+		} else {
+			for _, x := range with {
+				n.host.Changed("erase", x)
+			}
+		}
+	}
+	n.host.Changed("ending", "") // the page knows now; giving back the radio takes seconds
 	if joined {
 		n.host.ReleaseRadio(s.ID)
 	}
@@ -1100,9 +1233,13 @@ func (n *directNode) tick() {
 		}
 		s := n.session
 		var alive []*directPeer
-		var lost []string
+		var lost, shaky []string
 		pending := 0
 		if s != nil {
+			if s.Talking != "" && now.Sub(s.talkAt) > directFloor { // the end of the transmission got lost
+				s.Talking = ""
+				shaky = append(shaky, "")
+			}
 			for x, m := range s.Members {
 				p := n.peers[x]
 				switch m.State {
@@ -1122,6 +1259,10 @@ func (n *directNode) tick() {
 							p.addr = nil // the direct path went silent: go through the server
 						}
 						alive = append(alive, p)
+						if weak := now.Sub(p.lastSeen) > n.times.ka*5/2; weak != m.weak {
+							m.weak = weak
+							shaky = append(shaky, x)
+						}
 					}
 				}
 			}
@@ -1133,6 +1274,9 @@ func (n *directNode) tick() {
 		if s == nil {
 			continue
 		}
+		for _, x := range shaky {
+			n.host.Changed("talking", x)
+		}
 		for _, x := range lost {
 			n.setMember(s, x, "left", "perdeu a conexão")
 		}
@@ -1143,7 +1287,7 @@ func (n *directNode) tick() {
 		if now.Sub(lastKA) >= n.times.ka {
 			lastKA = now
 			for _, p := range alive {
-				n.control(p, directInvite{SID: s.ID, Type: "ka"})
+				n.presence(s, p, "ka")
 			}
 		}
 	}
@@ -1179,6 +1323,9 @@ func (n *directNode) radioOut(frame []byte) {
 				if p := n.peers[x]; p != nil && m.State == "connected" {
 					to = append(to, p)
 				}
+			}
+			if len(to) > 0 {
+				n.voiceAt = time.Now()
 			}
 		}
 	}
@@ -1218,12 +1365,13 @@ func (n *directNode) onVoice(from string, body []byte) {
 		n.mu.Unlock()
 		return
 	}
-	news := s.Talking != from || end
+	news := (s.Talking != from && !end) || (end && s.Talking != "")
 	s.Talking, s.talkAt = from, time.Now()
 	if end {
 		s.Talking = ""
 	}
 	n.mu.Unlock()
+	n.heard(s, from)
 	n.host.Deliver(s.Proto, frame)
 	if news {
 		n.host.Changed("talking", from)
@@ -1248,9 +1396,15 @@ func (n *directNode) Snapshot() map[string]any {
 		on := 0
 		for _, x := range names {
 			m := s.Members[x]
-			row := map[string]any{"callsign": x, "state": m.State, "note": m.Note, "talking": s.Talking == x && time.Since(s.talkAt) < directFloor}
+			state := m.State
+			if state == "connected" && !m.live {
+				state = "joining"
+			}
+			row := map[string]any{"callsign": x, "state": state, "weak": m.weak, "note": m.Note, "talking": s.Talking == x && time.Since(s.talkAt) < directFloor}
 			if p := n.peers[x]; p != nil && m.State == "connected" {
-				on++
+				if m.live {
+					on++
+				}
 				row["path"] = "server"
 				if p.addr != nil {
 					row["path"] = "direct"

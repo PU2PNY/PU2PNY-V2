@@ -885,13 +885,18 @@ func protocolStatusHandler(w http.ResponseWriter, r *http.Request) {
 	netUp, _ := conn["internet"].(bool)
 	active := hostUp && (gw == "" || gwUp)
 	link := linkSnapshot(c, netUp)
-	connected := link["state"] == linkConnected || (link["state"] == linkRunning && active && netUp)
+	// Only what the gateway confirmed counts as connected. "running" means the gateway is
+	// up but does not say whether the server accepted.
+	connected := link["state"] == linkConnected && link["reason"] != "direct"
 	state := "idle"
 	msg := "Aguardando configuração de protocolo."
 	if c.Protocol != "" && c.RXHz > 0 {
 		if connected {
 			state = "connected"
 			msg = fmt.Sprintf("%s ativo em %s.", c.Protocol, nonEmpty(c.ServerName, c.ServerAddress))
+		} else if link["state"] == linkRunning {
+			state = "running"
+			msg = "Rádio ligado. Este modo não informa se o servidor aceitou a conexão."
 		} else if active {
 			state = "active"
 			msg = "Rádio ligado; aguardando o servidor responder."
