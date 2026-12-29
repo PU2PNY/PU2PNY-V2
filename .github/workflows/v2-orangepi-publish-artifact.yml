@@ -1,0 +1,49 @@
+name: PU2PNY-V2 Orange Pi — Publicar artefato pronto no Release
+on:
+  push:
+    branches: [build/v2-orangepi]
+    paths:
+      - '.github/workflows/v2-orangepi-publish-artifact.yml'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'ID do run Buildroot com o artefato pronto'
+        required: true
+        default: '52502940573'
+      artifact_name:
+        description: 'Nome do artefato (ex: pu2pny-v2-orangepi-zero)'
+        required: true
+        default: 'pu2pny-v2-orangepi-zero'
+      release_tag:
+        description: 'Tag do release de destino'
+        required: true
+        default: 'pu2pny-v2-orangepi-r25'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified artifact and upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id || '52502940573' }}
+          ART_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.artifact_name || 'pu2pny-v2-orangepi-zero' }}
+          REL_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || 'pu2pny-v2-orangepi-r25' }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl pub
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n "$ART_NAME" -D dl
+          find dl/out -type f \( -name '*.img.zip' -o -name '*.img.xz' -o -name '*.sha256' -o -name 'BUILD-INFO-*.txt' \) -exec cp -f {} pub/ \;
+          ls -lh pub/
+          gh release upload "$REL_TAG" pub/* -R "$GITHUB_REPOSITORY" --clobber
+          for arch in armv7 arm64; do
+            if [ -d "dl/ota-out/$arch" ]; then
+              gh release upload "v2-orangepi-${arch}-ota" "dl/ota-out/$arch"/*.tar.gz "dl/ota-out/$arch"/manifest.json -R "$GITHUB_REPOSITORY" --clobber
+            fi
+          done
+          gh release view "$REL_TAG" -R "$GITHUB_REPOSITORY" --json url,assets
