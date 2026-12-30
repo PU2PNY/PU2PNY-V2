@@ -82,6 +82,11 @@ O painel é escrito em português. A tradução é automática e fica em `web-ui
 - Comentário de estação vem de fora: só entra na página como texto (`textContent`).
 - O OpenStreetMap recusa pedidos sem origem. Como o painel usa `Referrer-Policy: same-origin`, o mapa define `referrerPolicy` nos quadros.
 
+- Símbolos 3D (R31): `web-ui/src/assets/aprs-3d.webp`, ordem em `aprsIcons.ts`, modelos em `tools/aprs-3d`. Nomes que se encostam são escondidos por `tidy()` em `AprsMap.tsx`.
+
+## Janelas de espera (R31)
+- Use `Working` e `useSlow` (`components/Working.tsx`): símbolo girando, texto do que está sendo feito e fechamento automático. Não existe mais "Continuar sem esperar" (pedido do Dario). "Fechar" só aparece se demorar demais, para ninguém ficar preso sem internet.
+
 ## Direct (R30)
 - Estado: `on`, `busy`, `off`. Em `busy` as mensagens chegam, a chamada é recusada como ocupado e vira chamada perdida uma vez.
 - Contatos e grupos ficam em `direct.json`. **A conversa nunca vai para o cartão**: vive na memória e some ao encerrar a chamada ou reiniciar.
