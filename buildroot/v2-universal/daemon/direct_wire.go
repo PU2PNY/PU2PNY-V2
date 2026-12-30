@@ -115,6 +115,7 @@ const (
 
 	dkText    = 'M'
 	dkTextAck = 'm'
+	dkRead    = 'R' // messages seen on the other screen; versions before R33 ignore it
 	dkGroup   = 'G'
 
 	dkFile     = 'F' // offer, also used to ask what is missing

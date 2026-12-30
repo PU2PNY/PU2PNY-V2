@@ -123,7 +123,9 @@ func restartRadio() {
 	forgetRFDestinations() // the new server was not asked for the old TG
 	endActiveCall("restart")
 	screenWake()
-	_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
+	if _, err := run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart"); err == nil {
+		screenAfterRadio()
+	}
 }
 
 func raspberryModel() string {

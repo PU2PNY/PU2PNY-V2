@@ -362,6 +362,7 @@
   .op-links a { display: inline-grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 4px; color: var(--text-dim); }
   .op-links a:hover, .op-links a:focus-visible { color: var(--text); background: var(--surface-3); }
 
+  .pw-note { margin: 2px 0 8px !important; font-size: 12px !important; }
   .news { max-block-size: min(46dvh, 380px); overflow-y: auto; overscroll-behavior: contain; margin-block: 6px 12px; padding-inline-end: 6px; }
   .update-banner .news { max-block-size: 170px; margin-block-end: 0; }
   .news p { margin: 0 0 6px; font-size: 13px; }
@@ -890,14 +891,26 @@
   .ap-note { font-size: 12px; margin: 6px 0 0; }
   .ap-empty { padding: 28px 12px; text-align: center; }
   .ap-wrap { background: none; border: 0; }
-  .ap-mark { position: relative; inline-size: 48px; block-size: 48px; }
-  .ap-mark i { display: block; inline-size: 48px; block-size: 48px; background-size: 400% 400%; background-repeat: no-repeat; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .35)); }
-  .ap-mark b { position: absolute; inset-block-start: 46px; inset-inline-start: 50%; transform: translateX(-50%); color: #1b1f22; font: 700 11px/1.4 var(--font, system-ui, sans-serif); white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  .ap-mark { position: absolute; inset-inline-start: 0; inset-block-start: 0; }
+  .ap-mark i { position: absolute; inline-size: var(--ap, 28px); block-size: var(--ap, 28px); translate: -50% -80%; background-size: 400% 400%; background-repeat: no-repeat; }
+  .ap-mark b { position: absolute; inset-inline-start: calc(var(--ap, 28px) * .36 + 3px); inset-block-start: calc(var(--ap, 28px) * -.28 - 8px); padding: 0 3px; border-radius: 3px; background: rgb(255 255 255 / .82); color: #1b1f22; font: 600 10.5px/16px var(--font, system-ui, sans-serif); white-space: nowrap; }
   .ap-mark.quiet b { display: none; }
   .ap-wrap:is(:hover, :focus-visible) { z-index: 9999 !important; }
   .ap-wrap:is(:hover, :focus-visible) .ap-mark b { display: block; }
-  .ap-mark.old { opacity: .6; }
-  .ap-mark.me i { scale: 1.2; transform-origin: 50% 80%; }
+  .ap-mark.old { opacity: .55; }
+  .ap-mark.me i { scale: 1.25; transform-origin: 50% 80%; }
+  .ap-mark.me b { background: #15803d; color: #fff; }
+  .ap-mark.now b { background: #d9301f; color: #fff; display: block; }
+  .ap-mark.now::before { content: ''; position: absolute; inline-size: calc(var(--ap, 28px) * 1.5); block-size: calc(var(--ap, 28px) * 1.5); margin: calc(var(--ap, 28px) * -1.05) 0 0 calc(var(--ap, 28px) * -.75); border: 2px solid #d9301f; border-radius: 50%; animation: apPing 1.4s ease-out 3 both; }
+  @keyframes apPing { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.15); opacity: 0; } }
+  .ap-link.hot { stroke-dasharray: 8 6; animation: apFlow .8s linear infinite; }
+  @keyframes apFlow { to { stroke-dashoffset: -14; } }
+  @media (prefers-reduced-motion: reduce) { .ap-mark.now::before, .ap-link.hot { animation: none !important; } }
+  .ap-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-block-start: 8px; font-size: 12px; }
+  .ap-key label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
+  .ap-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .ap-key i { inline-size: 18px; block-size: 3px; border-radius: 2px; }
+  .ap-key .hot { background: #d9301f; } .ap-key .link { background: #7c3aed; } .ap-key .way { background: #1d4ed8; }
   /* sem a linha branca entre os quadros do mapa quando a tela usa zoom de 110%, 125%... */
   .map-frame .leaflet-tile { inline-size: 257px !important; block-size: 257px !important; mix-blend-mode: normal !important; }
   .ap-card { display: grid; gap: 4px; color: #1b1f22; font-size: 13px; }
@@ -1071,6 +1084,8 @@
   .dx-msg.mine { align-self: flex-end; text-align: end; }
   .dx-msg.mine p { text-align: start; border-radius: 16px 4px 16px 16px; background: color-mix(in srgb, var(--brand) 26%, var(--surface)); }
   .dx-msg small { font-size: 11px; padding-inline: 4px; }
+  .dx-msg small i { font-style: normal; letter-spacing: -2px; margin-inline-end: 3px; }
+  .dx-seen { color: var(--accent); font-weight: 700; }
   .dx-compose { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 4px 12px 12px; padding: 7px; border-radius: 26px; border: 2px solid var(--brand); background: var(--surface); flex-shrink: 0; }
   .dx-compose:focus-within { box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 22%, transparent); }
   .dx-tool { inline-size: 40px; block-size: 44px; border: 0; border-radius: 50%; background: none; font-size: 21px; line-height: 1; cursor: pointer; flex-shrink: 0; }
