@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -22,8 +23,25 @@ var (
 	screenLast   = time.Now()
 	screenSentAt time.Time
 	screenSend   = screenLight // replaced in tests
-	screenTimes  = map[int]bool{0: true, 10: true, 30: true, 60: true}
 )
+
+const screenMaxMin = 24 * 60 // longest time the person can choose
+
+func validScreenTime(m int) bool { return m >= 0 && m <= screenMaxMin } // 0 = always lit
+
+func screenTimeText(m int) string {
+	switch {
+	case m == 0:
+		return "A tela fica sempre ligada."
+	case m == 1:
+		return "A tela apaga após 1 minuto sem conversa."
+	case m == 60:
+		return "A tela apaga após 1 hora sem conversa."
+	case m%60 == 0:
+		return fmt.Sprintf("A tela apaga após %d horas sem conversa.", m/60)
+	}
+	return fmt.Sprintf("A tela apaga após %d minutos sem conversa.", m)
+}
 
 const screenResend = 30 * time.Second // the drawing program may have lit it (Morse, spoken time)
 
@@ -128,8 +146,8 @@ func screenTimeHandler(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Minutes *int `json:"minutes"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil || (in.Minutes != nil && !screenTimes[*in.Minutes]) {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "escolha 10 minutos, 30 minutos, 1 hora ou sempre ligada"})
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil || (in.Minutes != nil && !validScreenTime(*in.Minutes)) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "escolha um tempo de 1 minuto a 24 horas, ou sempre ligada"})
 		return
 	}
 	d := loadDisplayConfig()
@@ -141,8 +159,7 @@ func screenTimeHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível salvar"})
 			return
 		}
-		msg = map[int]string{0: "A tela fica sempre ligada.", 10: "A tela apaga após 10 minutos sem conversa.",
-			30: "A tela apaga após 30 minutos sem conversa.", 60: "A tela apaga após 1 hora sem conversa."}[d.ScreenOnMin]
+		msg = screenTimeText(d.ScreenOnMin)
 	}
 	screenWake()
 	writeJSON(w, 200, map[string]any{"ok": true, "screen_on_min": d.ScreenOnMin, "message": msg})

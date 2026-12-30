@@ -1,24 +1,12 @@
 {
-  "revisao": "R31",
-  "titulo": "Mapa APRS e avisos mais claros",
+  "revisao": "R32",
+  "titulo": "Tempo de tela do seu jeito",
   "mudancas": [
     {
-      "tipo": "Melhorado",
-      "texto": "O mapa APRS mostra as estações em 3D e alta definição, e os nomes não ficam mais uns sobre os outros.",
-      "en": "The APRS map shows stations in 3D and high definition, and names no longer sit on top of each other.",
-      "es": "El mapa APRS muestra las estaciones en 3D y alta definición, y los nombres ya no se enciman."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "As janelas de espera mostram um símbolo girando e dizem o que o hotspot está fazendo. Elas fecham sozinhas.",
-      "en": "Waiting windows show a spinning symbol and say what the hotspot is doing. They close by themselves.",
-      "es": "Las ventanas de espera muestran un símbolo girando y dicen qué hace el hotspot. Se cierran solas."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "Saiu o botão Continuar sem esperar. Se demorar demais, aparece Fechar para você seguir usando o painel.",
-      "en": "The Continue without waiting button is gone. If it takes too long, Close appears so you can keep using the panel.",
-      "es": "Se quitó el botón Continuar sin esperar. Si tarda demasiado, aparece Cerrar para seguir usando el panel."
+      "tipo": "Novo",
+      "texto": "Em Display, o botão Outro tempo deixa você escolher quanto a tela fica ligada, de 1 minuto a 24 horas.",
+      "en": "In Display, the Other time button lets you choose how long the screen stays on, from 1 minute to 24 hours.",
+      "es": "En Display, el botón Otro tiempo te deja elegir cuánto queda encendida la pantalla, de 1 minuto a 24 horas."
     }
   ]
 }

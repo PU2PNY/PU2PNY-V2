@@ -102,7 +102,7 @@ func normalizeDisplayConfig(d *DisplayConfig) {
 	if d.Brightness < 0 || d.Brightness > 100 {
 		d.Brightness = 80
 	}
-	if !screenTimes[d.ScreenOnMin] {
+	if !validScreenTime(d.ScreenOnMin) {
 		d.ScreenOnMin = 0
 	}
 	if d.OLEDType == 0 {

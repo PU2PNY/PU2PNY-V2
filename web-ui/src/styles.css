@@ -814,6 +814,9 @@
   }
 
   /* Segmented controls */
+  .own-time { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
+  .own-time input { inline-size: 90px; }
+  .own-time select { inline-size: auto; }
   .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); }
   .seg button {
     border: 0;
