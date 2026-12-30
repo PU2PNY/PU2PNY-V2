@@ -349,7 +349,7 @@ p{color:var(--muted);margin:0 0 16px}
   async function api(path,options){
     var ctl=window.AbortController?new AbortController():null,timer=null;
     var o=Object.assign({cache:"no-store"},options||{});
-    if(ctl){o.signal=ctl.signal;timer=setTimeout(function(){ctl.abort()},8000)}
+    if(ctl){o.signal=ctl.signal;timer=setTimeout(function(){ctl.abort()},o.wait||8000)}
     try{
       var response=await fetch(path,o);
       var data=await response.json().catch(function(){return {}});
@@ -422,7 +422,7 @@ p{color:var(--muted);margin:0 0 16px}
     $("scanButton").disabled=true;$("scanButton").textContent=t("scanWorking");$("scanHint").textContent=t("scanWorking");
     var select=$("ssidSelect");select.innerHTML="";select.add(new Option(t("selectSSID"),""));
     try{
-      var data=await api("/api/wifi/scan");
+      var data=await api("/api/wifi/scan",{wait:45000});
       var rows=Array.isArray(data.networks)?data.networks:[];
       rows.forEach(function(row){
         if(row&&row.ssid){

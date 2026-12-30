@@ -1,42 +1,24 @@
 {
-  "revisao": "R34",
-  "titulo": "Histórico completo, aviso de conexão e 5 redes Wi-Fi",
+  "revisao": "R35",
+  "titulo": "Wi-Fi na Orange Pi e Talker Alias",
   "mudancas": [
     {
-      "tipo": "Novo",
-      "texto": "O Histórico guarda todas as transmissões, mesmo depois de desligar. Só apaga as mais antigas se faltar espaço no cartão.",
-      "en": "History keeps every transmission, even after power off. The oldest go only if the card runs out of space.",
-      "es": "El Historial guarda todas las transmisiones, aun tras apagar. Solo borra las más antiguas si falta espacio."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "No Histórico e em Ao Vivo, toque no + para ver todas as transmissões de uma estação, e no − para fechar.",
-      "en": "In History and Live, tap + to see every transmission of a station, and − to close.",
-      "es": "En Historial y En Vivo, toca + para ver todas las transmisiones de una estación, y − para cerrar."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Ao Vivo ganhou busca e filtro por protocolo, e mostra sempre as últimas 24 horas.",
-      "en": "Live now has a search box and a filter by protocol, and always shows the last 24 hours.",
-      "es": "En Vivo ahora tiene búsqueda y filtro por protocolo, y muestra siempre las últimas 24 horas."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Botão Excluir histórico, na página Histórico. Pede a senha do painel.",
-      "en": "Delete history button on the History page. It asks for the panel password.",
-      "es": "Botón Eliminar historial en la página Historial. Pide la contraseña del panel."
+      "tipo": "Corrigido",
+      "texto": "Orange Pi: a busca de redes Wi-Fi agora mostra a lista também na primeira configuração.",
+      "en": "Orange Pi: the Wi-Fi search now shows the list during the first setup too.",
+      "es": "Orange Pi: la búsqueda de Wi-Fi ahora muestra la lista también en la primera configuración."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Se a internet ou o servidor cair, o aviso abre logo. Na volta, mostra a internet, depois o servidor, e fecha sozinho.",
-      "en": "If the internet or server drops, a notice opens right away. It shows each one coming back, then closes itself.",
-      "es": "Si cae internet o el servidor, el aviso se abre enseguida. Al volver muestra cada uno y se cierra solo."
+      "texto": "Quando a busca de Wi-Fi não acha nada, o painel diz o motivo e o que fazer.",
+      "en": "When the Wi-Fi search finds nothing, the panel says why and what to do.",
+      "es": "Cuando la búsqueda de Wi-Fi no encuentra nada, el panel dice el motivo y qué hacer."
     },
     {
-      "tipo": "Novo",
-      "texto": "Agora são 5 redes Wi-Fi salvas. Se a rede em uso cair, o hotspot entra sozinho em outra que estiver ao alcance.",
-      "en": "You can now save 5 Wi-Fi networks. If the one in use drops, the hotspot joins another in range by itself.",
-      "es": "Ahora puedes guardar 5 redes Wi-Fi. Si la que usas se cae, el hotspot entra solo en otra al alcance."
+      "tipo": "Corrigido",
+      "texto": "No DMR, o Talker Alias (nome enviado pelo rádio de quem fala) aparece em Ao Vivo e fica no Histórico.",
+      "en": "On DMR, the Talker Alias (name sent by the speaker's radio) appears in Live and stays in History.",
+      "es": "En DMR, el Talker Alias (nombre que envía la radio de quien habla) aparece En Vivo y queda en el Historial."
     }
   ]
 }

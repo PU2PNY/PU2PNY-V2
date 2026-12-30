@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Pure-Go lightweight MQTT 3.1.1 client to local mosquitto (127.0.0.1:1883).
@@ -345,6 +347,14 @@ func recordMQTTMessage(topic string, payload []byte) {
 		return
 	}
 
+	// Talker Alias: the name that the radio sends inside its own DMR voice, from RF or network.
+	if txt, ok := m["Text"].(map[string]any); ok {
+		if strings.EqualFold(strField(txt, "mode"), "DMR") {
+			noteTalkerAlias(int(numField(txt, "slot")), strField(txt, "value"))
+		}
+		return
+	}
+
 	// MMDVM-Host back to idle, or starting/stopping: no call can still be active.
 	if st, ok := m["MMDVM"].(map[string]any); ok {
 		mode, msg := strings.ToLower(strField(st, "mode")), strings.ToLower(strField(st, "message"))
@@ -579,6 +589,29 @@ func recordMQTTMessage(topic string, payload []byte) {
 	}
 	if isRFEnded {
 		recordRFBERSample(rfEndedCall, rfEndedBER)
+	}
+}
+
+// noteTalkerAlias shows the alias in the call that is on the air.
+func noteTalkerAlias(slot int, text string) {
+	text = strings.TrimSpace(strings.TrimSuffix(strings.TrimRight(text, "\x00 "), " ?")) // " ?" marks extra bytes after the end
+	text = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, text)), " ")
+	if text == "" || text == "(could not decode)" {
+		return
+	}
+	liveMu.Lock()
+	ok := liveActive != nil && histModeKey(liveActive.Mode) == "DMR" && (slot == 0 || liveActive.Slot == 0 || slot == liveActive.Slot) && liveActive.TalkerAlias != text
+	if ok {
+		liveActive.TalkerAlias = text
+	}
+	liveMu.Unlock()
+	if ok {
+		broadcastLiveSSE()
 	}
 }
 
