@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const src = readFileSync(join(root, 'web-ui/src/i18n/phrases.ts'), 'utf8');
 const phrases = JSON.parse(src.slice(src.indexOf('= {') + 2, src.lastIndexOf('}') + 1).replace(/,(\s*[}\]])/g, '$1'));
 const same = new Set(JSON.parse(readFileSync(join(root, 'ci/i18n-same.json'), 'utf8')));
-const isCode = (s) => !/[A-Za-zÀ-ú]{2}/.test(s.replace(/\{\d\}/g, '')) || /^(\/api|https?:|M\d|--|\.|#|application\/)/.test(s) || /^[a-z0-9_\-./:#?=&{}%]+$/.test(s);
+const isCode = (s) => !/[A-Za-zÀ-ú]{2}/.test(s.replace(/\{\d\}/g, '')) || /^(\/api|https?:|M\d|--|\.|#|application\/|<(?:path|g|circle|svg) |fill=|url\()/.test(s) || /^[a-z0-9_\-./:#?=&{}%]+$/.test(s);
 const bad = [];
 const holes = (s) => (s.match(/\{\d\}/g) || []).sort().join();
 for (const [k, v] of Object.entries(phrases)) if (v.length !== 2 || v.some((x) => !x || holes(x) !== holes(k))) bad.push(`tradução incompleta: ${k}`);

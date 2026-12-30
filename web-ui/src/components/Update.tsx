@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { movedUrl } from '../moved';
 import { Change, checkUpdate, closeUpdate, install, fullVer, Phase, startDownload, subscribeUpdate, UpdateState } from '../update';
+import { Working } from './Working';
+
+const WORKING: Phase[] = ['checking', 'downloading', 'backup', 'installing', 'restarting'];
 
 export function useUpdate(): UpdateState {
   const [s, set] = useState<UpdateState>(null as any);
@@ -71,7 +74,7 @@ export function UpdateDialog() {
   };
   return (
     <dialog ref={ref} class="pny-dialog upd" aria-labelledby="upd-title" onCancel={(e) => { e.preventDefault(); if (!locked && phase !== 'done') closeUpdate(); }}>
-      <h1 id="upd-title">{title[phase]}</h1>
+      <div class="working-head">{WORKING.includes(phase) && <Working icon={phase === 'downloading' ? 'download' : 'update'} />}<h1 id="upd-title">{title[phase]}</h1></div>
       {locked && <p class="upd-warn" role="alert">Não feche nem saia desta tela, e não tire o hotspot da tomada.</p>}
 
       {phase === 'checking' && (

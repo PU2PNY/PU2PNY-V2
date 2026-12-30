@@ -47,6 +47,12 @@ Nas Orange e NanoPi, a OTA leva também MMDVM-Host, DMRGateway e NextionDriver. 
 
 **Não torne o repositório privado:** os hotspots instalados baixam a atualização dos Releases públicos.
 
+## Página do site e busca no Google (29/12/2026)
+- A página `darionunes.com.br/pu2pny-v2/` vem do Worker `darionunes-site` (Cloudflare). O código-fonte dele não está neste repositório.
+- Título, descrição, tabela de versões, seção Pi-Star/WPSD/J-Star e 5 dúvidas são acrescentados por um segundo Worker, `pu2pny-v2-seo` (cópia em `site/pu2pny-v2-seo.js`), na rota `darionunes.com.br/pu2pny-v2/`. Para desfazer, apague a rota. Se o site original for refeito com esses textos, apague a rota também, para não repetir.
+- Textos honestos: o projeto não é Pi-Star, WPSD nem J-Star, e não funciona no openSPOT.
+- Falha conhecida no `darionunes-site`: quando o GitHub recusa a consulta (erro 429) e aquele ponto da Cloudflare não tem cópia guardada, o site cai na reserva fixa R25, no número mostrado e no arquivo baixado. Na NanoPi, sem reserva, o download responde 404. Corrigir na função `procurar`/`versaoAtual`.
+
 ## Senha do painel (R28)
 Código em `daemon/panel_auth.go`; janela em `web-ui/src/components/PanelPassword.tsx`; testes em `r28_test.go`.
 
@@ -75,6 +81,11 @@ O painel é escrito em português. A tradução é automática e fica em `web-ui
 - Sem latitude e longitude salvas não há filtro, e o mapa pede os dados. A rede não manda o passado: a estação aparece quando transmite.
 - Comentário de estação vem de fora: só entra na página como texto (`textContent`).
 - O OpenStreetMap recusa pedidos sem origem. Como o painel usa `Referrer-Policy: same-origin`, o mapa define `referrerPolicy` nos quadros.
+
+- Símbolos 3D (R31): `web-ui/src/assets/aprs-3d.webp`, ordem em `aprsIcons.ts`, modelos em `tools/aprs-3d`. Nomes que se encostam são escondidos por `tidy()` em `AprsMap.tsx`.
+
+## Janelas de espera (R31)
+- Use `Working` e `useSlow` (`components/Working.tsx`): símbolo girando, texto do que está sendo feito e fechamento automático. Não existe mais "Continuar sem esperar" (pedido do Dario). "Fechar" só aparece se demorar demais, para ninguém ficar preso sem internet.
 
 ## Direct (R30)
 - Estado: `on`, `busy`, `off`. Em `busy` as mensagens chegam, a chamada é recusada como ocupado e vira chamada perdida uma vez.
