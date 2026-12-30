@@ -207,8 +207,16 @@ func TestR21ScreenTime(t *testing.T) {
 	if screenStep(time.Now().Add(9 * time.Hour)); got() != "[]" {
 		t.Fatal("apagou sem ninguém pedir")
 	}
-	if code, _ := cl.do("POST", "/api/display/screen-on", `{"minutes":7}`); code != 400 {
-		t.Fatal(code)
+	for _, bad := range []string{`{"minutes":-1}`, `{"minutes":1441}`, `{"minutes":1.5}`, `{"minutes":"5"}`} {
+		if code, _ := cl.do("POST", "/api/display/screen-on", bad); code != 400 {
+			t.Fatal(bad, code)
+		}
+	}
+	for m, want := range map[int]string{1: "1 minuto ", 7: "7 minutos ", 60: "1 hora ", 90: "90 minutos ", 180: "3 horas ", 1440: "24 horas "} {
+		code, b := cl.do("POST", "/api/display/screen-on", fmt.Sprintf(`{"minutes":%d}`, m))
+		if code != 200 || loadDisplayConfig().ScreenOnMin != m || !strings.Contains(fmt.Sprint(b["message"]), want) {
+			t.Fatal(m, code, b)
+		}
 	}
 	if code, b := cl.do("POST", "/api/display/screen-on", `{"minutes":10}`); code != 200 || b["screen_on_min"] != 10.0 {
 		t.Fatalf("%d %v", code, b)

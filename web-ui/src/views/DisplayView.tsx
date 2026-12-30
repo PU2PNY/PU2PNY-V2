@@ -11,6 +11,27 @@ const DISPLAY_TYPES = [
   { id: 'tft', label: 'TFT' },
 ];
 
+const SCREEN_TIMES: [number, string][] = [[10, '10 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Sempre ligada']];
+
+/** Tempo de tela escolhido pela pessoa: de 1 minuto a 24 horas. */
+function OwnTime({ now, onSave }: { now: number; onSave: (minutes: number) => void }) {
+  const [unit, setUnit] = useState(now >= 60 && now % 60 === 0 ? 60 : 1);
+  const [n, setN] = useState(String(now ? now / unit : 5));
+  const total = Number(n) * unit;
+  const ok = /^\d+$/.test(n) && total >= 1 && total <= 1440;
+  return (
+    <form class="own-time" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(total); }}>
+      <input type="number" inputMode="numeric" min={1} max={unit === 60 ? 24 : 1440} step={1} value={n} aria-label="Quanto tempo" aria-invalid={!ok} onInput={(e: any) => setN(e.currentTarget.value)} />
+      <select value={unit} aria-label="Minutos ou horas" onChange={(e: any) => setUnit(Number(e.currentTarget.value))}>
+        <option value={1}>minutos</option>
+        <option value={60}>horas</option>
+      </select>
+      <button type="submit" class="btn primary" disabled={!ok}>Aplicar</button>
+      {!ok && <span class="dim" role="alert">Escolha de 1 minuto a 24 horas.</span>}
+    </form>
+  );
+}
+
 export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash: () => void }) {
   const [det, setDet] = useState<any>({});
   const [testRes, setTestRes] = useState<any>(null);
@@ -77,6 +98,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
     } catch (e: any) { op.error(e.message); }
   }
 
+  const [pickTime, setPickTime] = useState(false);
   async function screenTime(minutes?: number) {
     const op = startOp('Tempo de tela ligada', 'Aplicando...');
     try {
@@ -85,6 +107,8 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
       op.done(r.message, 1500);
     } catch (e: any) { op.error(e.message); }
   }
+
+  const other = pickTime || !SCREEN_TIMES.some(([m]) => m === (cfg?.screen_on_min || 0));
 
   const usbPorts: string[] = det?.nextion?.usb_ports || [];
   const radioCfg = dash?.config || {};
@@ -231,12 +255,14 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
             <label>Tempo de tela ligada</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
               <div class="seg" role="group" aria-label="Tempo de tela ligada">
-                {([[10, '10 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Sempre ligada']] as [number, string][]).map(([m, t]) => (
-                  <button key={m} type="button" class={(cfg.screen_on_min || 0) === m ? 'active' : ''} aria-pressed={(cfg.screen_on_min || 0) === m} onClick={() => screenTime(m)}>{t}</button>
+                {(SCREEN_TIMES).map(([m, t]) => (
+                  <button key={m} type="button" class={!other && (cfg.screen_on_min || 0) === m ? 'active' : ''} aria-pressed={!other && (cfg.screen_on_min || 0) === m} onClick={() => { setPickTime(false); screenTime(m); }}>{t}</button>
                 ))}
+                <button type="button" class={other ? 'active' : ''} aria-pressed={other} onClick={() => setPickTime(true)}>Outro tempo</button>
               </div>
               {cfg.screen_on_min > 0 && <button type="button" class="btn sm" onClick={() => screenTime()}>Acender agora</button>}
             </div>
+            {other && <OwnTime key={cfg.screen_on_min} now={cfg.screen_on_min || 0} onSave={(m) => { setPickTime(false); screenTime(m); }} />}
             <p class="dim" style="margin:6px 0 0;font-size:12px">Conta a partir da última conversa. A tela acende sozinha quando alguém transmite. Vale na hora, sem reiniciar o rádio.</p>
           </div>
         )}

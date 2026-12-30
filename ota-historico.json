@@ -1,0 +1,186 @@
+[
+  {
+    "revisao": "R31",
+    "mudancas": [
+      {
+        "tipo": "Melhorado",
+        "texto": "O mapa APRS mostra as estações em 3D e alta definição, e os nomes não ficam mais uns sobre os outros.",
+        "en": "The APRS map shows stations in 3D and high definition, and names no longer sit on top of each other.",
+        "es": "El mapa APRS muestra las estaciones en 3D y alta definición, y los nombres ya no se enciman."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "As janelas de espera mostram um símbolo girando e dizem o que o hotspot está fazendo. Elas fecham sozinhas.",
+        "en": "Waiting windows show a spinning symbol and say what the hotspot is doing. They close by themselves.",
+        "es": "Las ventanas de espera muestran un símbolo girando y dicen qué hace el hotspot. Se cierran solas."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Saiu o botão Continuar sem esperar. Se demorar demais, aparece Fechar para você seguir usando o painel.",
+        "en": "The Continue without waiting button is gone. If it takes too long, Close appears so you can keep using the panel.",
+        "es": "Se quitó el botón Continuar sin esperar. Si tarda demasiado, aparece Cerrar para seguir usando el panel."
+      }
+    ]
+  },
+  {
+    "revisao": "R30",
+    "mudancas": [
+      {
+        "tipo": "Novo",
+        "texto": "O mapa do APRS mostra ao vivo as estações em volta do hotspot. Preencha sua latitude e longitude.",
+        "en": "The APRS map shows the stations around the hotspot live. Fill in your latitude and longitude.",
+        "es": "El mapa de APRS muestra en vivo las estaciones alrededor del hotspot. Completa tu latitud y longitud."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Em Ao Vivo, um toque no ícone de pessoa salva o operador nos contatos da chamada privada.",
+        "en": "In Live, one tap on the person icon saves the operator to your private call contacts.",
+        "es": "En En Vivo, un toque en el icono de persona guarda al operador en los contactos de la llamada privada."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "No Direct, escolha Disponível, Ocupado ou Desconectado. O painel avisa se o contato está em outro protocolo.",
+        "en": "In Direct, choose Available, Busy or Disconnected. The panel warns you if the contact is on another protocol.",
+        "es": "En Direct, elige Disponible, Ocupado o Desconectado. El panel avisa si el contacto está en otro protocolo."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Os contatos ficam salvos, mas as conversas não. Os avisos do Direct têm um X para fechar.",
+        "en": "Contacts stay saved, but conversations do not. Direct notices have an X to close them.",
+        "es": "Los contactos quedan guardados, pero las conversaciones no. Los avisos de Direct tienen una X para cerrar."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Em inglês e espanhol, o painel não mistura mais palavras em português.",
+        "en": "In English and Spanish, the panel no longer mixes in Portuguese words.",
+        "es": "En inglés y español, el panel ya no mezcla palabras en portugués."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Wi-Fi com as regras do Brasil e o mesmo endereço na rede depois de desligar e ligar.",
+        "en": "Wi-Fi with the Brazilian rules, and the same network address after turning it off and on.",
+        "es": "Wi-Fi con las reglas de Brasil y la misma dirección en la red tras apagar y encender.",
+        "placas": [
+          "orangepi",
+          "nanopi"
+        ]
+      }
+    ]
+  },
+  {
+    "revisao": "R28",
+    "mudancas": [
+      {
+        "tipo": "Novo",
+        "texto": "Terminal, cópia de segurança, configurações e atualização pedem senha. No primeiro uso o painel mostra a padrão e você cria a sua.",
+        "en": "The terminal, backup, settings and update ask for a password. On first use the panel shows the default one.",
+        "es": "El terminal, la copia, los ajustes y la actualización piden contraseña. En el primer uso el panel muestra la inicial."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Em Sistema, Acesso e segurança mostra o endereço do painel, como trocar a senha e o que fazer se esquecer.",
+        "en": "In System, Access and security shows the panel address, how to change the password and what to do if you forget it.",
+        "es": "En Sistema, Acceso y seguridad muestra la dirección del panel, cómo cambiar la contraseña y qué hacer si la olvidas."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Com o cabo de rede funcionando, o Wi-Fi próprio do hotspot desliga sozinho. Ele volta se o cabo parar.",
+        "en": "With the network cable working, the hotspot's own Wi-Fi turns off by itself. It comes back if the cable stops.",
+        "es": "Con el cable de red funcionando, el Wi-Fi propio del hotspot se apaga solo. Vuelve si el cable deja de funcionar."
+      }
+    ]
+  },
+  {
+    "revisao": "R27",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "A caixa de escrever mensagem agora fica no rodapé da conversa, sempre visível, no computador e no celular.",
+        "en": "The message box now stays at the bottom of the conversation, always visible, on computer and phone.",
+        "es": "El cuadro para escribir queda al pie de la conversación, siempre visible, en la computadora y en el celular."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Apagar mensagens e Tirar dos contatos foram para o menu de três pontos, no alto da conversa.",
+        "en": "Delete messages and Remove from contacts moved to the three-dot menu at the top of the conversation.",
+        "es": "Borrar mensajes y Quitar de los contactos pasaron al menú de tres puntos, arriba de la conversación."
+      }
+    ]
+  },
+  {
+    "revisao": "R26",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "O painel só diz Conectado quando o servidor confirmou, e avisa na hora quando a conexão cai.",
+        "en": "The panel only says Connected when the server confirms it, and warns right away when the connection drops.",
+        "es": "El panel solo dice Conectado cuando el servidor lo confirma, y avisa al instante cuando se cae la conexión."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Na chamada privada, Conectado só aparece quando os dois hotspots estão prontos para falar.",
+        "en": "In a private call, Connected only appears when both hotspots are ready to talk.",
+        "es": "En la llamada privada, Conectado solo aparece cuando los dos hotspots están listos para hablar."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Balão da chamada em todas as páginas: quem está falando, desligar e ligar de novo.",
+        "en": "Call bubble on every page: who is talking, hang up and call again.",
+        "es": "Globo de la llamada en todas las páginas: quién habla, colgar y llamar de nuevo."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Sons ao tocar, atender, desligar e receber mensagem, com botões para ligar e desligar cada um.",
+        "en": "Sounds for ringing, answering, hanging up and new messages, with buttons to turn each one on or off.",
+        "es": "Sonidos al llamar, atender, colgar y recibir mensajes, con botones para activar o desactivar cada uno."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "A aba do navegador avisa quando chega uma chamada e mostra o indicativo de quem fala.",
+        "en": "The browser tab tells you when a call arrives and shows the callsign of who is talking.",
+        "es": "La pestaña del navegador avisa cuando llega una llamada y muestra el indicativo de quien habla."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Contatos com On-line, Ocupado e Off-line.",
+        "en": "Contacts show Online, Busy and Offline.",
+        "es": "Los contactos muestran En línea, Ocupado y Desconectado."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Emojis e anexos de até 8 MB na chamada privada, para salvar no seu computador ou celular.",
+        "en": "Emojis and attachments up to 8 MB in private calls, to save on your computer or phone.",
+        "es": "Emojis y adjuntos de hasta 8 MB en la llamada privada, para guardar en tu computadora o celular."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Ao encerrar a chamada privada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar.",
+        "en": "When the private call ends, messages and attachments are deleted. Save what you want to keep first.",
+        "es": "Al terminar la llamada privada se borran los mensajes y adjuntos. Guarda antes lo que quieras conservar."
+      }
+    ]
+  },
+  {
+    "revisao": "R25",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "O ajuste de BER não reinicia mais o rádio sozinho: ele só avisa e sugere o valor para você aplicar quando quiser.",
+        "en": "BER tuning no longer restarts the radio by itself: it only suggests the value for you to apply when you want.",
+        "es": "El ajuste de BER ya no reinicia la radio solo: solo sugiere el valor para que lo apliques cuando quieras."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "O endereço pu2pny-v2.local ficou muito mais leve na Pi Zero e agora também responde em redes IPv6 e Mesh.",
+        "en": "The pu2pny-v2.local address is much lighter on the Pi Zero and now also answers on IPv6 and Mesh networks.",
+        "es": "La dirección pu2pny-v2.local es mucho más liviana en la Pi Zero y ahora responde en redes IPv6 y Mesh."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Depois de queda de energia, o hotspot espera o roteador ligar por até 3 minutos e religa o gateway se precisar.",
+        "en": "After a power cut, the hotspot waits up to 3 minutes for the router and restarts the gateway if needed.",
+        "es": "Tras un corte de luz, el hotspot espera al router hasta 3 minutos y reinicia el gateway si hace falta."
+      }
+    ]
+  }
+]
