@@ -2,12 +2,13 @@ import { api, postJSON } from './api';
 import { findMoved, openMoved } from './moved';
 
 export interface Change { kind: string; text: string; en?: string; es?: string }
-export interface UpdateInfo { currentRev: string; latestRev: string; available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
+export interface Release { revision: string; changes: Change[] }
+export interface UpdateInfo { currentRev: string; latestRev: string; available: boolean; current: string; latest: string; changes: Change[]; missed: Release[]; title: string; staged: boolean; backups: string[]; checkError: string }
 export type Phase = 'closed' | 'checking' | 'none' | 'found' | 'offline' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
 export type Kind = 'update' | 'rollback' | 'reboot';
 export interface UpdateState { info: UpdateInfo; phase: Phase; pct: number; error: string; kind: Kind; moved: boolean }
 
-const none: UpdateInfo = { currentRev: '', latestRev: '', available: false, current: '', latest: '', changes: [], title: '', staged: false, backups: [], checkError: '' };
+const none: UpdateInfo = { currentRev: '', latestRev: '', available: false, current: '', latest: '', changes: [], missed: [], title: '', staged: false, backups: [], checkError: '' };
 let st: UpdateState = { info: none, phase: 'closed', pct: 0, error: '', kind: 'update', moved: false };
 const subs = new Set<(s: UpdateState) => void>();
 const set = (p: Partial<UpdateState>) => { st = { ...st, ...p }; subs.forEach((f) => f(st)); };
@@ -30,7 +31,7 @@ function readInfo(d: any): UpdateInfo {
   return {
     currentRev: d.current_revision || '', latestRev: d.latest_revision || '',
     available: Boolean(d.available && d.latest && d.latest !== d.current), current: d.current || '', latest: d.latest || '',
-    changes, title: d.notes || '', staged: Boolean(up.staged?.verified && up.staged.version === d.latest),
+    changes, missed: Array.isArray(d.missed) ? d.missed : [], title: d.notes || '', staged: Boolean(up.staged?.verified && up.staged.version === d.latest),
     backups: Array.isArray(up.backups) ? up.backups : [], checkError: d.check_error || '',
   };
 }

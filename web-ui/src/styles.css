@@ -362,6 +362,10 @@
   .op-links a { display: inline-grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 4px; color: var(--text-dim); }
   .op-links a:hover, .op-links a:focus-visible { color: var(--text); background: var(--surface-3); }
 
+  .news { max-block-size: min(46dvh, 380px); overflow-y: auto; overscroll-behavior: contain; margin-block: 6px 12px; padding-inline-end: 6px; }
+  .update-banner .news { max-block-size: 170px; margin-block-end: 0; }
+  .news p { margin: 0 0 6px; font-size: 13px; }
+  .news h3 { margin: 10px 0 0; font-size: 13px; color: var(--accent); }
   .chg-list { margin: 5px 0 0; padding-inline-start: 18px; font-size: 13px; line-height: 1.5; }
   .btn-row.end { justify-content: flex-end; }
   .pny-dialog.upd .mono { font-size: 22px; font-weight: 700; color: var(--text); }
@@ -814,6 +818,9 @@
   }
 
   /* Segmented controls */
+  .own-time { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 10px; }
+  .own-time input { inline-size: 90px; }
+  .own-time select { inline-size: auto; }
   .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; background: var(--surface-2); }
   .seg button {
     border: 0;
