@@ -87,17 +87,21 @@ connect_sta() {
 	# Wait for TRUE WPA2/WPA3 4-way handshake completion (wpa_state=COMPLETED), NOT just L2 associate
 	ok=0
 	elapsed=0
+	LAST="$PID_DIR/wifi-last.txt" # why it failed: read by the panel and by the report
+	: >"$LAST"
 	while [ "$elapsed" -lt "$TIMEOUT" ]; do
 		st=$(wpa_cli -i "$IFACE" status 2>/dev/null | sed -n 's/^wpa_state=//p' | head -n1)
 		if [ "$st" = "COMPLETED" ]; then
 			ok=1
 			break
 		fi
+		echo "state=$st" >>"$LAST"
 		sleep 1
 		elapsed=$((elapsed + 1))
 	done
 
 	if [ "$ok" -ne 1 ]; then
+		wpa_cli -i "$IFACE" scan_results 2>/dev/null >>"$LAST" || true
 		stop_sta
 		echo "FAIL:auth_timeout"
 		exit 6

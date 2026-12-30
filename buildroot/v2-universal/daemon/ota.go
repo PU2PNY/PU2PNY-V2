@@ -102,9 +102,10 @@ func stampedReport() string {
 		"/var/log/wpa_supplicant.log",
 		"/var/log/udhcpc-wlan0.log",
 		"/var/log/pu2pny-ap.log",
+		"/run/pu2pny/wifi-last.txt",
 		netLogPath(),
 	} {
-		if t := tailLines(lf, 25); t != "" {
+		if t := tailLines2(lf, 40); t != "" {
 			fmt.Fprintf(&b, "[%s]\n%s\n\n", lf, t)
 		}
 	}
