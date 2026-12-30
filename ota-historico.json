@@ -1,5 +1,40 @@
 [
   {
+    "revisao": "R35",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "Ao trocar de memória ou de modo, o rádio não fica mais parado: se a placa MMDVM não responder, o hotspot tenta de novo.",
+        "en": "When changing memory or mode, the radio no longer stays off: if the MMDVM board does not answer, it tries again.",
+        "es": "Al cambiar de memoria o de modo, la radio ya no queda parada: si la placa MMDVM no responde, lo intenta de nuevo."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "A placa MMDVM Dual Hat não aparece mais como Simplex depois de uma falha.",
+        "en": "The MMDVM Dual Hat board no longer shows as Simplex after a failure.",
+        "es": "La placa MMDVM Dual Hat ya no aparece como Simplex después de una falla."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Orange Pi: a busca de redes Wi-Fi agora mostra a lista também na primeira configuração.",
+        "en": "Orange Pi: the Wi-Fi search now shows the list during the first setup too.",
+        "es": "Orange Pi: la búsqueda de Wi-Fi ahora muestra la lista también en la primera configuración."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Quando a busca de Wi-Fi não acha nada, o painel diz o motivo e o que fazer.",
+        "en": "When the Wi-Fi search finds nothing, the panel says why and what to do.",
+        "es": "Cuando la búsqueda de Wi-Fi no encuentra nada, el panel dice el motivo y qué hacer."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "No DMR, o Talker Alias (nome enviado pelo rádio de quem fala) aparece em Ao Vivo e fica no Histórico.",
+        "en": "On DMR, the Talker Alias (name sent by the speaker's radio) appears in Live and stays in History.",
+        "es": "En DMR, el Talker Alias (nombre que envía la radio de quien habla) aparece En Vivo y queda en el Historial."
+      }
+    ]
+  },
+  {
     "revisao": "R34",
     "mudancas": [
       {

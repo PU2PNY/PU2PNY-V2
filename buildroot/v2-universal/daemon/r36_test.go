@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestR36WifiFailureSaysWhy(t *testing.T) {
@@ -31,6 +33,20 @@ func TestR36RepeatedLinesDoNotHideTheRest(t *testing.T) {
 	_ = os.WriteFile(f, []byte(s+"I: 2026-12-30 11:09:04.299 stop\n"), 0o600)
 	want := "M: 2026-12-30 11:08:00.001 start\nE: 2026-12-30 11:09:02.227 overflow\n   (repetida 500 vezes)\nI: 2026-12-30 11:09:04.299 stop"
 	if got := tailLines2(f, 40); got != want {
+		t.Fatal(got)
+	}
+}
+
+func TestR36ReportSaysIfTheRadioWasHeard(t *testing.T) {
+	r34Setup(t)
+	hist.add(r34Ev("ON4AP", "D-Star", time.Hour))
+	if got := radioReport(defaultConfig()); !strings.Contains(got, "ouvidas do rádio pela placa: 0\nrecebidas da rede: 1\n") {
+		t.Fatal(got)
+	}
+	ev := r34Ev("PU2MIZ", "D-Star", time.Minute)
+	ev.Direction, ev.BER = "RF", 1.5
+	hist.add(ev)
+	if got := radioReport(defaultConfig()); !strings.Contains(got, "ouvidas do rádio pela placa: 1\n") || !strings.Contains(got, "rádio D-Star PU2MIZ 3.0s BER=1.5") {
 		t.Fatal(got)
 	}
 }

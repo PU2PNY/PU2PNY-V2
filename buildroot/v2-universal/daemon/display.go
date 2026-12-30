@@ -781,6 +781,9 @@ func tailLines2(path string, n int) string {
 		}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(readFile(path)), "\n") {
+		if strings.Contains(line, "audio sequence no.") {
+			continue // one line for each 20 ms of voice hides everything else
+		}
 		same := logClockRx.ReplaceAllString(line, "")
 		if same == last {
 			times++

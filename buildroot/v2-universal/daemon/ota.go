@@ -68,6 +68,7 @@ func stampedReport() string {
 	fmt.Fprintf(&b, "versão: %s %s\nhostname: %s\n", currentRevision(), currentVersion(), hostname())
 	fmt.Fprintf(&b, "================================================\n\n")
 	fmt.Fprintf(&b, "[registro das atualizações: antes e depois]\n%s\n\n", nonEmpty(tailLines(updateLogPath(), 120), "nenhuma atualização registrada"))
+	b.WriteString(radioReport(c))
 	b.WriteString(buildReport())
 	b.WriteString("\n")
 	for _, s := range []struct {

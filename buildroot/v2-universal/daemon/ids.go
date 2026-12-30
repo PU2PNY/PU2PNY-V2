@@ -206,8 +206,10 @@ func reloadRadioWhenIdle() {
 		liveMu.Lock()
 		busy := liveActive != nil || time.Since(liveLastSignal) < 20*time.Second
 		liveMu.Unlock()
-		if !busy {
+		// While it is still starting, SIGHUP ends it instead of reloading it.
+		if !busy && radioBusy.Load() == 0 && modemMu.TryLock() {
 			_, _ = run(2*time.Second, "killall", "-HUP", "MMDVM-Host")
+			modemMu.Unlock()
 			return
 		}
 		time.Sleep(10 * time.Second)
