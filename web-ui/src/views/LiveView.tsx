@@ -460,7 +460,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
         </section>
       </div>
 
-      <ActivityByOperator lang={lang} history={history} onNavigate={onNavigate} />
+      <ActivityByOperator mine={dash?.config?.callsign} lang={lang} history={history} onNavigate={onNavigate} />
     </>
   );
 }

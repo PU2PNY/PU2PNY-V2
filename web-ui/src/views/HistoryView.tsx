@@ -128,7 +128,7 @@ export function HistoryView({ lang, dash, live }: { lang: Lang; dash?: any; live
                       {ev.dmr_id ? <span class="mono dim" style="font-size:10.5px;margin-left:5px">{ev.dmr_id}</span> : null}
                     </td>
                     <td><OperatorLinks callsign={ev.callsign} id={ev.dmr_id} /></td>
-                    <td style="white-space:normal;max-inline-size:210px">{ev.name || ev.talker_alias || '—'}</td>
+                    <td data-raw style="white-space:normal;max-inline-size:210px">{ev.name || ev.talker_alias || '—'}</td>
                     <td class={`mono ${gwDiff ? 'gw-diff' : ''}`} title={gwDiff ? 'Gateway / Repetidora diferente do indicativo que transmitiu' : ''}>
                       {ev.gateway || (dash?.config?.callsign ? `${dash.config.callsign} ${dash.config.dstar_local_module || 'B'}` : '—')}
                     </td>

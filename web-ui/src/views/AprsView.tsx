@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, fmtTime, postJSON, startOp } from '../api';
+import { AprsMap } from '../components/AprsMap';
 
 const MSG_STATUS: Record<string, string> = { ack: 'entregue', no_ack: 'sem confirmação', waiting_ack: 'aguardando confirmação', rejected: 'recusada' };
 
-export function AprsView({ dash }: { dash: any }) {
+export function AprsView() {
   const [settings, setForm] = useState<any>({});
   // enquanto houver algo digitado e não salvo, a atualização automática não mexe no formulário
   const dirty = useRef(false);
@@ -12,7 +13,6 @@ export function AprsView({ dash }: { dash: any }) {
   const [servers, setServers] = useState<any[]>([]);
   const [mapCall, setMapCall] = useState('PU2PNY-10');
   const [mapInput, setMapInput] = useState('');
-  const [zoomSpan, setZoomSpan] = useState(0.18);
   const [msgTo, setMsgTo] = useState('');
   const [msgText, setMsgText] = useState('');
 
@@ -25,7 +25,7 @@ export function AprsView({ dash }: { dash: any }) {
       if (!dirty.current) setForm(d.settings || {});
       setStatus(d.status || {});
       setServers(Array.isArray(s.servers) ? s.servers : []);
-      if (d.map_call && !mapInput) setMapCall(d.map_call);
+      if (d.map_call) setMapCall(d.map_call);
     } catch {}
   }
 
@@ -61,53 +61,26 @@ export function AprsView({ dash }: { dash: any }) {
     } catch (e: any) { op.error(e.message); }
   }
 
-  const targetTrack = (mapInput.trim().toUpperCase() || mapCall || dash?.config?.callsign || 'PU2PNY').replace(/[^A-Z0-9-]/g, '');
   const rawLat = Number(String(settings.latitude ?? '').replace(',', '.') || NaN);
   const rawLon = Number(String(settings.longitude ?? '').replace(',', '.') || NaN);
-  const hasCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon) && (rawLat !== 0 || rawLon !== 0);
-  // Default to São Paulo, Brasil (-23.5505, -46.6333) when coordinates have not been filled yet
-  const lat = hasCoords ? rawLat : -23.5505;
-  const lon = hasCoords ? rawLon : -46.6333;
-  const minLon = (lon - zoomSpan).toFixed(5);
-  const minLat = (lat - zoomSpan * 0.65).toFixed(5);
-  const maxLon = (lon + zoomSpan).toFixed(5);
-  const maxLat = (lat + zoomSpan * 0.65).toFixed(5);
-  // Verified HTTP 200 OpenStreetMap embed (same reliable engine used in PU2PNY/XLX-APRS-DPRS)
-  const osmEmbedSrc = `https://www.openstreetmap.org/export/embed.html?bbox=${minLon}%2C${minLat}%2C${maxLon}%2C${maxLat}&layer=mapnik&marker=${lat.toFixed(5)}%2C${lon.toFixed(5)}`;
+  const hasCoords = Number.isFinite(rawLat) && Number.isFinite(rawLon) && Math.abs(rawLat) <= 90 && Math.abs(rawLon) <= 180 && (rawLat !== 0 || rawLon !== 0);
+  const wanted = mapInput.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   const messages: any[] = Array.isArray(status.messages) ? status.messages : [];
 
   return (
     <>
-      {/* Live OpenStreetMap APRS Position Map (always loads, zero 404/X-Frame block) */}
+      {/* Estações ouvidas pelo hotspot na rede APRS, em volta da posição informada */}
       <section class="panel">
         <div class="panel-head">
-          <h2>Mapa da Estação APRS — {targetTrack}</h2>
+          <h2>Estações APRS ao vivo</h2>
           <div class="btn-row">
-            <input
-              style="padding:5px 9px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-2);font-size:12px;inline-size:145px"
-              value={mapInput}
-              onInput={(e: any) => setMapInput(e.currentTarget.value.toUpperCase())}
-              placeholder={`Ex.: ${mapCall}`}
-            />
-            <button type="button" class="btn sm" onClick={() => setZoomSpan((z) => Math.max(0.02, z * 0.55))} title="Aproximar">+</button>
-            <button type="button" class="btn sm" onClick={() => setZoomSpan((z) => Math.min(4.0, z * 1.8))} title="Afastar">−</button>
-            <a class="btn sm primary" href={`https://aprs.fi/#!call=${encodeURIComponent(targetTrack)}`} target="_blank" rel="noopener">
-              Ver tráfego no aprs.fi ↗
-            </a>
+            <input class="ap-find" value={mapInput} onInput={(e: any) => setMapInput(e.currentTarget.value.toUpperCase())} placeholder="Procurar no mapa" aria-label="Procurar no mapa" maxLength={9} />
+            <a class="btn sm" href={`https://aprs.fi/#!call=${encodeURIComponent(wanted || mapCall)}`} target="_blank" rel="noopener">Abrir no aprs.fi ↗</a>
           </div>
         </div>
-        <iframe
-          class="map-frame"
-          title="Mapa OpenStreetMap APRS"
-          src={osmEmbedSrc}
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-        />
-        <div class="dim" style="font-size:11.5px;margin-top:6px">
-          Posição no mapa: <b class="mono">{lat.toFixed(4)}, {lon.toFixed(4)}</b>
-          {!hasCoords && ' (exemplo; informe sua latitude e longitude abaixo)'}.
-          {' '}Para rastrear estações móveis ao redor, clique em <b>Ver tráfego no aprs.fi ↗</b>.
-        </div>
+        {settings.enabled && hasCoords
+          ? <AprsMap me={mapCall} lat={rawLat} lon={rawLon} km={Number(settings.map_range_km) || 50} find={wanted} onMessage={(c) => { setMsgTo(c); document.getElementById('aprs-text')?.focus(); }} />
+          : <p class="dim ap-empty">{!settings.enabled ? 'Ligue o APRS abaixo para ver as estações em volta de você.' : 'Informe a latitude e a longitude do hotspot abaixo e salve. O mapa mostra as estações em volta desse ponto.'}</p>}
       </section>
 
       <div class="grid-2">
@@ -151,6 +124,10 @@ export function AprsView({ dash }: { dash: any }) {
 
           <div class="grid-2" style="margin-bottom:10px">
             <div class="field"><label>Comentário da Estação</label><input value={settings.comment ?? 'PU2PNY-V2 Hotspot'} onInput={(e: any) => setSettings({ ...settings, comment: e.currentTarget.value })} maxLength={43} /></div>
+            <div class="field"><label>Mostrar no mapa até</label>
+              <select value={String(settings.map_range_km || 50)} onChange={(e: any) => setSettings({ ...settings, map_range_km: Number(e.currentTarget.value) })}>
+                {[25, 50, 100, 200].map((k) => <option key={k} value={String(k)}>{k} km</option>)}
+              </select></div>
           </div>
 
           <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">
@@ -171,7 +148,7 @@ export function AprsView({ dash }: { dash: any }) {
           </div>
           <div class="grid-2" style="margin-bottom:8px">
             <div class="field"><label>Destinatário</label><input value={msgTo} onInput={(e: any) => setMsgTo(e.currentTarget.value.toUpperCase())} placeholder="Ex.: PU2PNY-7" maxLength={10} /></div>
-            <div class="field"><label>Mensagem (até 60 caracteres)</label><input value={msgText} onInput={(e: any) => setMsgText(e.currentTarget.value)} maxLength={60} placeholder="73 de PU2PNY!" /></div>
+            <div class="field"><label>Mensagem (até 60 caracteres)</label><input id="aprs-text" value={msgText} onInput={(e: any) => setMsgText(e.currentTarget.value)} maxLength={60} placeholder="73 de PU2PNY!" /></div>
           </div>
           <button type="button" class="btn primary sm" onClick={sendMsg} style="margin-bottom:10px">Enviar mensagem</button>
 
@@ -186,7 +163,7 @@ export function AprsView({ dash }: { dash: any }) {
                     <tr key={i}>
                       <td class="mono dim">{fmtTime(m.timestamp || m.at)}</td>
                       <td class="mono">{m.direction === 'out' ? 'Para ' : 'De '}<b>{m.station || '—'}</b></td>
-                      <td style="white-space:normal">{m.text || ''}{m.direction === 'out' && <span class="dim"> · {MSG_STATUS[m.status] || ''}</span>}</td>
+                      <td style="white-space:normal"><span data-raw>{m.text || ''}</span>{m.direction === 'out' && <span class="dim"> · {MSG_STATUS[m.status] || ''}</span>}</td>
                     </tr>
                   ))}
                 </tbody>

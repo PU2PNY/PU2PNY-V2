@@ -21,6 +21,7 @@ type directContact struct {
 	X        string `json:"x,omitempty"`
 	online   bool
 	busy     bool
+	proto    string // mode on the air there, when it told us
 	checked  time.Time
 }
 
@@ -49,6 +50,7 @@ type directMissed struct {
 
 type directStore struct {
 	Enabled      bool            `json:"enabled"`
+	Busy         bool            `json:"busy"`          // chosen by the operator: seen as busy, does not ring
 	OnlyContacts bool            `json:"only_contacts"` // strangers cannot call nor write
 	NoServer     bool            `json:"no_server"`
 	Auto         bool            `json:"auto_contacts"` // contacts are answered without asking
@@ -158,7 +160,6 @@ func (a *directApp) supervise() {
 			n.friends(friendKeys(n))
 			deliverChat(n)
 		}
-		chat.save()
 		time.Sleep(5 * time.Second)
 	}
 }
@@ -252,6 +253,9 @@ func (a *directApp) Policy(from string, _ directInvite) string {
 	}
 	if d.OnlyContacts && d.contact(from) == nil {
 		return "refuse"
+	}
+	if d.Busy {
+		return "busy"
 	}
 	// Answering alone needs the identity already known, not only the callsign.
 	if c := d.contact(from); c != nil && c.X != "" && d.Auto {
@@ -408,10 +412,6 @@ func (a *directApp) Changed(event, who string) {
 				keepIdentity(n, who)
 			}
 		}
-	case "live":
-		chat.keepPrivate(who)
-	case "live-group":
-		chat.keepPrivate(groupConv(who))
 	case "erase":
 		erasePrivate(who)
 	case "erase-group":
@@ -541,12 +541,12 @@ func checkContacts() {
 			continue
 		}
 		go func(name string) {
-			online, busy := n.status(name)
+			online, busy, proto := n.status(name)
 			directStoreMu.Lock()
 			was := directOnline[name]
-			directOnline[name] = directContact{online: online, busy: busy, checked: time.Now()}
+			directOnline[name] = directContact{online: online, busy: busy, proto: proto, checked: time.Now()}
 			directStoreMu.Unlock()
-			if was.online != online || was.busy != busy {
+			if was.online != online || was.busy != busy || was.proto != proto {
 				broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 			}
 		}(c.Callsign)
@@ -562,6 +562,9 @@ func directPayload() map[string]any {
 		row := map[string]any{"callsign": c.Callsign, "name": c.Name, "known": c.X != "", "n": i + 1}
 		row["online"] = directOnline[c.Callsign].online || (n != nil && n.inCall(c.Callsign) != nil)
 		row["busy"] = row["online"] == true && directOnline[c.Callsign].busy
+		if row["online"] == true {
+			row["protocol"] = directOnline[c.Callsign].proto
+		}
 		if p := peekOperator(strings.SplitN(c.Callsign, "-", 2)[0]); p != nil {
 			row["photo_url"], row["country_code"], row["city"] = p.PhotoURL, p.CountryCode, p.City
 		}
@@ -592,6 +595,10 @@ func directPayload() map[string]any {
 	}
 	if n != nil {
 		out["code"] = directCode(n.name, n.keys)
+	}
+	out["presence"] = map[bool]string{true: "on", false: "off"}[d.Enabled]
+	if d.Enabled && d.Busy {
+		out["presence"] = "busy"
 	}
 	out["only"] = d.OnlyContacts
 	out["no_server"], out["board"] = d.NoServer, raspberryModel()
@@ -654,12 +661,29 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 			fail(409, "salve antes o seu indicativo em Protocolos")
 			return
 		}
-		err = editDirectStore(func(d *directStore) error { d.Enabled = in.On; return nil })
+		err = editDirectStore(func(d *directStore) error { d.Enabled, d.Busy = in.On, false; return nil })
 		if err == nil {
 			broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 			goAside(direct.step)
 		}
 		msg = map[bool]string{true: "Você está disponível para chamadas.", false: "Chamadas desligadas."}[in.On]
+	case "busy": // available for messages, but the calls do not ring
+		if !directNameRx.MatchString(strings.ToUpper(loadConfig().Callsign)) {
+			fail(409, "salve antes o seu indicativo em Protocolos")
+			return
+		}
+		err = editDirectStore(func(d *directStore) error { d.Enabled, d.Busy = true, true; return nil })
+		if err == nil {
+			broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
+			goAside(direct.step)
+		}
+		msg = "Você aparece como ocupado. As chamadas não tocam."
+	case "clear-last":
+		if n != nil {
+			n.mu.Lock()
+			n.last = ""
+			n.mu.Unlock()
+		}
 	case "auto":
 		err = editDirectStore(func(d *directStore) error { d.Auto = in.On; return nil })
 	case "only":

@@ -260,7 +260,7 @@ export function ExpertView() {
             <h2>Relatório completo</h2>
             <button type="button" class="btn sm" onClick={() => setReportText('')}>Fechar</button>
           </div>
-          <pre class="term-box term-out" style="margin:0;block-size:260px">{reportText}</pre>
+          <pre data-raw class="term-box term-out" style="margin:0;block-size:260px">{reportText}</pre>
         </section>
       )}
     </>

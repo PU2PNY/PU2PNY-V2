@@ -24,6 +24,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const [box, setBox] = useState<any>({ conversations: [], messages: [] });
   const [open, setOpen] = useState('');
   const [sheet, setSheet] = useState<'' | 'add' | 'group' | 'settings'>('');
+  const [warn, setWarn] = useState<{ who: string[]; go: () => void } | null>(null);
   const [note, setNote] = useState<[string, string]>(['', '']);
   const [busy, setBusy] = useState(false);
   const openRef = useRef('');
@@ -105,7 +106,17 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const priv = d.state === 'active' && Boolean(cur) && (cur!.group ? cur!.group.name === d.group : !d.group && inCall.includes(open));
   const canCall = d.enabled && d.available && d.can_call && !calling;
 
-  if (!d.enabled) {
+  // A voz só passa entre rádios no mesmo protocolo: avisa antes de chamar.
+  const modeName = (m?: string) => MODE[m || ''] || m || '';
+  function startCall() {
+    const go = () => (cur!.group ? run('group-call', { id: cur!.group.id }) : run('call', { callsign: open }));
+    const people: string[] = cur!.group ? (cur!.group.members || []).filter((x: string) => x !== d.name) : [open];
+    const who = people.map((x) => contacts.find((c) => c.callsign === x)).filter((c) => c?.online && c.protocol && c.protocol !== d.current_protocol).map((c) => `${c.callsign} (${modeName(c.protocol)})`);
+    if (who.length) setWarn({ who, go }); else go();
+  }
+  const setPresence = (p: string) => (p === 'busy' ? run('busy') : run('enable', { on: p === 'on' }));
+
+  if (!d.enabled && contacts.length === 0 && groups.length === 0) {
     return (
       <section class="dx dx-hero">
         <Orbit call={dash?.config?.callsign || 'PU2'} size={148} tone="on" />
@@ -123,15 +134,24 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
     <div class={`dx ${open ? 'has-open' : ''}`}>
       {calling && <Stage d={d} live={live} me={d.name} photoOf={(c) => info(c).photo} onHang={() => run('hangup')} />}
       {starting && d.error && <div class="banner warn" role="status">Ainda não conectou: {d.error}. Tentando de novo.</div>}
-      {!calling && d.last && <div class="banner warn" role="status">Última chamada: {d.last}.</div>}
-      {note[1] && <div class={`banner ${note[0] === 'err' ? 'warn' : 'info'}`} role="status">{note[1]}</div>}
+      {!calling && d.last && <Notice kind="info" onClose={() => run('clear-last')}>Última chamada: <span>{d.last}</span>.</Notice>}
+      {note[1] && <Notice kind={note[0] === 'err' ? 'warn' : 'info'} onClose={() => setNote(['', ''])}>{note[1]}</Notice>}
 
       <div class="dx-body">
         <aside class="dx-list" aria-label="Conversas">
           <header>
             <div>
               <b>{d.name}</b>
-              <small><span class={`led ${d.available ? 'g' : 'y'}`} /> {d.available ? (d.no_server ? 'Disponível, sem servidor' : 'Disponível') : 'Conectando...'}</small>
+              <label class={`dx-state ${starting ? 'wait' : d.presence}`}>
+                <i aria-hidden="true" />
+                <select aria-label="Meu estado" value={d.presence} onChange={(e: any) => setPresence(e.currentTarget.value)}>
+                  <option value="on">Disponível</option>
+                  <option value="busy">Ocupado</option>
+                  <option value="off">Desconectado</option>
+                </select>
+              </label>
+              {starting && <small>Conectando...</small>}
+              {d.available && d.no_server && <small>Sem servidor</small>}
             </div>
             <button type="button" class="dx-icon" aria-label="Ajustes" title="Ajustes" onClick={() => setSheet('settings')}><Icon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 3.5c0-.5 0-.9-.1-1.3l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.3-1.3L15.200 2.800h-4l-.4 2.600a8 8 0 0 0-2.300 1.300l-2.400-1-2 3.400 2 1.600a8 8 0 0 0 0 2.600l-2 1.600 2 3.400 2.400-1a8 8 0 0 0 2.300 1.300l.4 2.600h4l.4-2.600a8 8 0 0 0 2.300-1.300l2.400 1 2-3.400-2-1.600c.1-.4.1-.8.1-1.300z" /></button>
           </header>
@@ -151,8 +171,8 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                   <button type="button" class={`dx-row ${open === id ? 'sel' : ''}`} onClick={() => { setOpen(id); if (missed) act('clear-missed').then(load).catch(() => {}); }}>
                     <Orbit call={i.title} photo={i.photo} tone={i.pres === 'busy' ? 'busy' : i.online ? 'on' : ''} group={id.startsWith('#')} />
                     <span class="dx-row-text">
-                      <b>{i.title}{i.sub && !i.group && <em> {i.sub}</em>}</b>
-                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? `${c.mine ? 'Você: ' : i.group ? `${c.from}: ` : ''}${c.text}` : i.group ? `${(i.group.members || []).length} pessoas` : 'Sem mensagens'}</small>
+                      <b data-raw>{i.title}{i.sub && !i.group && <em data-raw> {i.sub}</em>}</b>
+                      <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? <>{c.mine ? <span>Você: </span> : i.group ? `${c.from}: ` : ''}<span data-raw>{c.text}</span></> : i.group ? `${(i.group.members || []).length} pessoas` : 'Sem mensagens'}</small>
                     </span>
                     <span class="dx-row-end">{i.pres ? <Presence s={i.pres} /> : <small>{day(c?.at)}</small>}{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
                   </button>
@@ -177,9 +197,9 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
               <header>
                 <button type="button" class="dx-icon dx-back" aria-label="Voltar às conversas" onClick={() => setOpen('')}><Icon d="M15.500 4.500 8 12l7.500 7.500 1.500-1.500-6-6 6-6z" /></button>
                 <Orbit call={cur.title} photo={cur.photo} size={40} tone={cur.pres === 'busy' ? 'busy' : cur.online ? 'on' : ''} group={Boolean(cur.group)} />
-                <div class="dx-title"><b>{cur.title}</b><small>{cur.sub}</small></div>{cur.pres && <Presence s={cur.pres} />}
+                <div class="dx-title"><b data-raw>{cur.title}</b><small data-raw>{cur.sub}</small></div>{cur.pres && <Presence s={cur.pres} />}
                 <button type="button" class="dx-call" disabled={!canCall || (open.startsWith('#') && !cur.group)} title={!d.can_call ? 'Ative DMR, D-Star ou C4FM em Protocolos' : ''}
-                  onClick={() => (cur.group ? run('group-call', { id: cur.group.id }) : run('call', { callsign: open }))}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
+                  onClick={startCall}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
                 <details class="dx-menu" onClick={(e: any) => { if (e.target.closest('button')) e.currentTarget.open = false; }} onFocusOut={(e: any) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
                   <summary class="dx-icon" aria-label="Mais opções" title="Mais opções"><Icon d="M12 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z" /></summary>
                   <div>
@@ -198,12 +218,23 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
               )}
               {priv && <p class="dx-priv">🔒 Conversa privada. Ao encerrar a chamada, as mensagens e os anexos são apagados. Salve antes o que quiser guardar.</p>}
               <Messages list={box.messages || []} files={box.files || {}} group={Boolean(cur.group)} key={open} />
-              <Composer max={d.max_text || 400} disabled={open.startsWith('#') && !cur.group} canAttach={priv} onFiles={attach} onHint={(t) => setNote(['err', t])} onSend={(text) => run('send', { id: open, text })} />
+              <Composer max={d.max_text || 400} disabled={!d.enabled || (open.startsWith('#') && !cur.group)} canAttach={priv} onFiles={attach} onHint={(t) => setNote(['err', t])} onSend={(text) => run('send', { id: open, text })} />
             </>
           )}
         </section>
       </div>
 
+      {warn && (
+        <Sheet title="Protocolos diferentes" onClose={() => setWarn(null)}>
+          <p>Você está em <b>{modeName(d.current_protocol)}</b>. Em outro protocolo: <b data-raw>{warn.who.join(', ')}</b></p>
+          <p>A chamada privada só funciona com todos no mesmo protocolo, inclusive em grupo. Combinem o modo antes, ou quem atender terá de mudar o rádio para o seu.</p>
+          <p class="dim">Em breve: chamadas entre protocolos diferentes (cross mode).</p>
+          <div class="btn-row end">
+            <button type="button" class="btn" onClick={() => setWarn(null)}>Cancelar</button>
+            <button type="button" class="btn primary" onClick={() => { warn.go(); setWarn(null); }}>Chamar mesmo assim</button>
+          </div>
+        </Sheet>
+      )}
       {sheet && (
         <Sheet title={{ add: 'Novo contato', group: 'Novo grupo', settings: 'Ajustes da chamada direta' }[sheet]} onClose={() => setSheet('')}>
           {sheet === 'add' && <AddContact d={d} run={run} done={(c: string) => { setSheet(''); if (c) setOpen(c); }} err={note[0] === 'err' ? note[1] : ''} />}
@@ -211,6 +242,16 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
           {sheet === 'settings' && <Settings d={d} run={run} />}
         </Sheet>
       )}
+    </div>
+  );
+}
+
+/** Aviso da página, com X para fechar. */
+function Notice({ kind, onClose, children }: { kind: string; onClose: () => void; children: any }) {
+  return (
+    <div class={`banner dx-notice ${kind}`} role="status">
+      <p>{children}</p>
+      <button type="button" class="dx-icon" aria-label="Fechar aviso" title="Fechar aviso" onClick={onClose}><Icon d="M6.400 5 12 10.600 17.600 5 19 6.400 13.400 12l5.600 5.600-1.400 1.400L12 13.400 6.400 19 5 17.600 10.600 12 5 6.400z" /></button>
     </div>
   );
 }
@@ -281,7 +322,7 @@ function Messages({ list, files, group }: { list: any[]; files: any; group: bool
   }, []);
   return (
     <div class="dx-msgs" ref={ref} onLoadCapture={keep} onScroll={(e: any) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }} role="log" aria-live="polite">
-      {list.length === 0 && <p class="dx-empty">Nenhuma mensagem ainda. Só quem está nesta conversa consegue ler o que você escrever.</p>}
+      {list.length === 0 && <p class="dx-empty">Nenhuma mensagem ainda. Só quem está nesta conversa consegue ler. A conversa não fica guardada: some ao encerrar a chamada ou reiniciar o hotspot.</p>}
       {list.map((m, i) => {
         const st = Object.values(m.state || {}) as string[];
         const got = st.filter((x) => x === 'ok').length;
@@ -289,7 +330,7 @@ function Messages({ list, files, group }: { list: any[]; files: any; group: bool
         return (
           <div key={m.id + m.from} class={`dx-msg ${m.mine ? 'mine' : ''}`}>
             {group && !m.mine && list[i - 1]?.from !== m.from && <b>{m.from}</b>}
-            {m.file ? <FileCard m={m} st={files[`${m.from}/${m.id}`]} /> : <p>{m.text}</p>}
+            {m.file ? <FileCard m={m} st={files[`${m.from}/${m.id}`]} /> : <p data-raw>{m.text}</p>}
             <small>{day(m.at)}{m.mine && ` · ${label}`}</small>
           </div>
         );

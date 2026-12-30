@@ -190,18 +190,13 @@ func TestDirectFileReceive(t *testing.T) {
 	}
 }
 
-func TestPrivateChatNeverOnCard(t *testing.T) {
+func TestChatNeverOnCard(t *testing.T) {
 	_ = authEnv(t)
 	chat = chatBox{}
 	defer func() { chat = chatBox{} }()
-	chat.mu.Lock()
-	chat.addLocked("PU2BBB", chatMessage{ID: "1", From: "PU2BBB", Text: "segredo"})
-	chat.addLocked("PU2CCC", chatMessage{ID: "2", From: "PU2CCC", Text: "comum"})
-	chat.mu.Unlock()
-	chat.keepPrivate("PU2BBB")
-	chat.save()
-	if s := readFile(setupStatePath("direct-chat.json")); strings.Contains(s, "segredo") || !strings.Contains(s, "comum") {
-		t.Fatal(s)
+	_ = writeSetupState("direct-chat.json", []byte(`[{"id":"PU2BBB","messages":[{"id":"1","text":"antiga"}]}]`))
+	if chatUnread() != 0 || len(chat.convs) != 0 || readFile(setupStatePath("direct-chat.json")) != "" {
+		t.Fatal("a conversa antiga ficou no cartão")
 	}
 }
 
@@ -252,16 +247,16 @@ func TestDirectBusyStatus(t *testing.T) {
 	ha, hb, hc := &fakeHost{proto: "DMR"}, &fakeHost{proto: "DMR", policy: "accept"}, &fakeHost{proto: "DMR"}
 	a, b, c := station(t, srv, "PU2AAA", ha), station(t, srv, "PU2BBB", hb), station(t, srv, "PU2CCC", hc)
 	available(t, a, b, c)
-	if on, busy := c.status("PU2BBB"); !on || busy {
+	if on, busy, _ := c.status("PU2BBB"); !on || busy {
 		t.Fatal("livre", on, busy)
 	}
 	_ = a.Call([]string{"PU2BBB"}, "")
 	until(t, "ligar", func() bool { return b.Snapshot()["state"] == "active" })
-	if on, busy := c.status("PU2BBB"); !on || !busy {
+	if on, busy, _ := c.status("PU2BBB"); !on || !busy {
 		t.Fatal("ocupado", on, busy)
 	}
 	b.Close()
-	if on, _ := c.status("PU2BBB"); on {
+	if on, _, _ := c.status("PU2BBB"); on {
 		t.Fatal("desligado")
 	}
 }

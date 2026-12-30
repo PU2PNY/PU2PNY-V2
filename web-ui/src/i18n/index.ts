@@ -105,3 +105,5 @@ export const DICT: Record<Lang, Record<string, string>> = {
 export function tr(lang: Lang, key: string): string {
   return DICT[lang]?.[key] ?? DICT.pt[key] ?? key;
 }
+
+export { setUiLang, t } from './auto';
