@@ -65,6 +65,26 @@ start_aprs() {
 	return 0
 }
 
+start_display() {
+	mkdir -p "$PID_DIR" /var/log /run/2pny-nextiondriver
+	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
+	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
+	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then
+		"$NXDRV_BIN" -d -i -c "$NXDRV_INI" </dev/null >/var/log/nextiondriver.log 2>&1 &
+		echo $! > "$PID_DIR/NextionDriver-pu2pny.pid"
+		sleep 0.5 2>/dev/null || true
+	fi
+	if [ -f /etc/mmdvmhost/enable.display ] && [ -x "$DISP_BIN" ] && [ -f "$DISP_INI" ]; then
+		"$DISP_BIN" "$DISP_INI" </dev/null >/var/log/mmdvm-display.log 2>&1 &
+		echo $! > "$PID_DIR/MMDVM-Display.pid"
+	fi
+	if [ -f /etc/mmdvmhost/enable.display-oled ] && [ -x "$DISP_BIN" ] && [ -f /etc/mmdvmhost/MMDVM-Display-OLED.ini ]; then
+		"$DISP_BIN" /etc/mmdvmhost/MMDVM-Display-OLED.ini </dev/null >/var/log/mmdvm-display-oled.log 2>&1 &
+		echo $! > "$PID_DIR/MMDVM-Display-OLED.pid"
+	fi
+	return 0
+}
+
 start_all() {
 	mkdir -p "$PID_DIR" /var/log /run/2pny-nextiondriver /var/log/dstargateway
 	# Do not start RF without a valid operator callsign
@@ -97,21 +117,7 @@ start_all() {
 		sleep 0.5 2>/dev/null || sleep 1
 	fi
 
-	# Start Display stack (single port owner: NextionDriver PTY with -d -i if ON7LDS USB/serial,
-	# MMDVM-Display for primary screen, plus optional simultaneous OLED I2C co-display via MQTT)
-	if [ -f /etc/mmdvmhost/enable.nextiondriver ] && [ -x "$NXDRV_BIN" ] && [ -f "$NXDRV_INI" ]; then
-		"$NXDRV_BIN" -d -i -c "$NXDRV_INI" </dev/null >/var/log/nextiondriver.log 2>&1 &
-		echo $! > "$PID_DIR/NextionDriver-pu2pny.pid"
-		sleep 0.5 2>/dev/null || true
-	fi
-	if [ -f /etc/mmdvmhost/enable.display ] && [ -x "$DISP_BIN" ] && [ -f "$DISP_INI" ]; then
-		"$DISP_BIN" "$DISP_INI" </dev/null >/var/log/mmdvm-display.log 2>&1 &
-		echo $! > "$PID_DIR/MMDVM-Display.pid"
-	fi
-	if [ -f /etc/mmdvmhost/enable.display-oled ] && [ -x "$DISP_BIN" ] && [ -f /etc/mmdvmhost/MMDVM-Display-OLED.ini ]; then
-		"$DISP_BIN" /etc/mmdvmhost/MMDVM-Display-OLED.ini </dev/null >/var/log/mmdvm-display-oled.log 2>&1 &
-		echo $! > "$PID_DIR/MMDVM-Display-OLED.pid"
-	fi
+	start_display
 
 	# Start PU2PNY APRS-IS messaging & opt-in position daemon when enabled
 	start_aprs
@@ -125,7 +131,8 @@ case "${1:-}" in
 	start) start_all ;;
 	stop) stop_all ;;
 	gateways) start_gateways ;;
+	display) for p in MMDVM-Display-OLED MMDVM-Display NextionDriver-pu2pny; do stop_proc "$p"; done; sleep 1; start_display ;;
 	aprs) pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true; sleep 1; start_aprs ;;
 	restart) stop_all; sleep 1; start_all ;;
-	*) echo "usage: $0 {start|stop|restart|gateways|aprs}"; exit 1 ;;
+	*) echo "usage: $0 {start|stop|restart|gateways|display|aprs}"; exit 1 ;;
 esac

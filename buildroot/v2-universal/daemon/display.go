@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,7 @@ type DisplayConfig struct {
 	Scroll         bool   `json:"scroll"`
 	LogoSaver      bool   `json:"logo_saver"`
 	ScreenOnMin    int    `json:"screen_on_min"`             // minutes lit without calls; 0 = always
+	ScreenOnSec    int    `json:"screen_on_sec,omitempty"`   // same, when it is not a whole number of minutes
 	HD44780Rows    int    `json:"hd44780_rows,omitempty"`    // 2 or 4
 	HD44780Cols    int    `json:"hd44780_cols,omitempty"`    // 16 or 20
 	HD44780Addr    string `json:"hd44780_addr,omitempty"`    // 0x20, 0x27, 0x3F
@@ -105,6 +107,12 @@ func normalizeDisplayConfig(d *DisplayConfig) {
 	if !validScreenTime(d.ScreenOnMin) {
 		d.ScreenOnMin = 0
 	}
+	if d.ScreenOnSec != 0 && !validScreenSeconds(d.ScreenOnSec) {
+		d.ScreenOnSec = 0
+	}
+	// The panel has one brightness: the idle page uses it too, or the choice would last
+	// only until the first conversation.
+	d.IdleBrightness = d.Brightness
 	if d.OLEDType == 0 {
 		d.OLEDType = 3
 	}
@@ -532,6 +540,9 @@ func displayDetectionHandler(w http.ResponseWriter, r *http.Request) {
 		nx := probeModemNextion()
 		det["nextion_modem"] = nx
 		if nx.Found {
+			go redrawIdle()
+		}
+		if nx.Found {
 			for _, x := range det["displays"].([]map[string]any) {
 				if x["class"] == "nextion" {
 					x["detected"], x["model"], x["resolution"] = true, nonEmpty(nx.Model, "Nextion"), nonEmpty(nx.Size, "auto")
@@ -609,7 +620,6 @@ func applyDisplay(cfg DisplayConfig) {
 	time.Sleep(2 * time.Second)
 	publishDisplayInfoMQTT()
 	if cfg.Type == "nextion" && cfg.Connection == "modem" {
-		sendNextionModemFlush(loadConfig(), cfg)
 		confirmNextion(cfg)
 	}
 }
@@ -626,6 +636,7 @@ func confirmNextion(cfg DisplayConfig) {
 	nx := probeModemNextion()
 	if !nx.Found {
 		netLog("tela: layout %s aplicado, mas a Nextion não respondeu na placa MMDVM", name)
+		redrawIdle()
 		return
 	}
 	netLog("tela: layout %s aplicado, Nextion %s respondeu", name, nonEmpty(nx.Model, "sem modelo"))
@@ -641,6 +652,61 @@ func confirmNextion(cfg DisplayConfig) {
 	c := loadConfig()
 	nxSend(nextionFrame(fmt.Sprintf(`t0.txt="%s/%s"`, nonEmpty(c.Callsign, "PU2PNY"), nonEmpty(c.DMRID, "0"))))
 	nxSend(nextionFrame(`t1.txt="MMDVM IDLE"`))
+	redrawIdle()
+}
+
+// redrawIdle puts the idle page back on the screen, complete and with the saved brightness.
+// The drawing program only draws it when it starts and after a conversation: any question
+// or test that reloads the page would leave it empty until somebody talked.
+var redrawIdle = func() {
+	d := loadDisplayConfig()
+	if d.Type == "none" || d.Type == "led" || callActive() || directHeld.Load() || screenIsDark() || !nxHostOn() {
+		return
+	}
+	if d.Type == "nextion" && (d.Connection == "modem" || d.Port == "modem") {
+		nxSend(nxFrameEnd) // clears a half-typed command
+	}
+	// Only this: the program already has frequency and address, and each page takes more than
+	// one second to go by the 9600 bps wire. Asking twice would fill its queue.
+	mqttPublish("host/json", []byte(`{"MMDVM":{"mode":"idle"}}`))
+}
+
+var redrawTurn atomic.Int64
+
+// screenAfterRadio is called when the radio comes back, whatever the reason.
+func screenAfterRadio() {
+	turn := redrawTurn.Add(1)
+	go func() {
+		for _, w := range []time.Duration{4 * time.Second, 8 * time.Second} { // slow boards need the second
+			time.Sleep(w)
+			if redrawTurn.Load() != turn || radioBusy.Load() > 0 {
+				return
+			}
+			redrawIdle()
+		}
+	}()
+}
+
+// screenProgramsMissing tells if some drawing program of the chosen screen is not running.
+func screenProgramsMissing() bool {
+	on := func(flag string) bool { _, err := os.Stat(filepath.Join(mmdvmDir, flag)); return err == nil }
+	return on("enable.display") && !procAlive("MMDVM-Display") || on("enable.nextiondriver") && !procAlive("NextionDriver-pu2pny")
+}
+
+// keepScreenPrograms brings back a drawing program that ended. The radio is not touched.
+func keepScreenPrograms(next *time.Time, wait *time.Duration) {
+	if time.Now().Before(*next) {
+		return
+	}
+	*next = time.Now().Add(20 * time.Second)
+	if radioBusy.Load() > 0 || !nxHostOn() || !screenProgramsMissing() {
+		return
+	}
+	*wait = min(max(*wait*2, 30*time.Second), 10*time.Minute)
+	*next = time.Now().Add(*wait)
+	netLog("tela: o programa que desenha parou; ligando de novo com a configuração salva")
+	_, _ = run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "display")
+	screenAfterRadio()
 }
 
 var nxConfirmShow = 5 * time.Second
@@ -724,6 +790,7 @@ func displayTestHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			sendNextionModemFlush(c, d)
 			sent = true
+			go func() { time.Sleep(4 * time.Second); redrawIdle() }()
 			if dispAlive {
 				msg = "Comandos Nextion (flush + page MMDVM + dim + indicativo/IP) enviados via MMDVM-Host -> modem UART (9600 bps)."
 			} else {

@@ -369,6 +369,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível ligar o rádio", "detail": strings.TrimSpace(out)})
 			return
 		}
+		screenAfterRadio()
 		writeJSON(w, 200, map[string]any{"ok": true, "operational": procAlive("MMDVM-Host"), "message": "Rádio ligado."})
 	case "factory-reset":
 		out, err := run(20*time.Second, "/usr/bin/python3", "/usr/local/sbin/2pny-config-tool", "reset")
@@ -585,9 +586,6 @@ func main() {
 			restartRadio()
 			time.Sleep(2 * time.Second)
 			publishDisplayInfoMQTT()
-			if d := loadDisplayConfig(); d.Type == "nextion" && d.Connection == "modem" {
-				sendNextionModemFlush(c, d)
-			}
 		}
 	}()
 
