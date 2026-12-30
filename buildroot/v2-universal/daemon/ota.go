@@ -521,6 +521,7 @@ func scheduleReboot(reason string) {
 	clearPowerCount()
 	go func() {
 		announceRestart(reason)
+		_ = hist.flush()
 		_, _ = run(4*time.Second, "sync")
 		_, _ = run(5*time.Second, "reboot")
 	}()

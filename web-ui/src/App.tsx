@@ -204,7 +204,7 @@ export function App() {
           } catch {}
         });
         es.addEventListener('restart', (e: any) => {
-          try { const d = JSON.parse(e.data); if (d.reason === 'link') setDash((x: any) => ({ ...x, link: d.link })); else if (d.reason === 'update') checkUpdatesSilently(); else if (d.reason === 'direct' || d.reason === 'chat') { window.dispatchEvent(new Event('pny-direct')); if (d.reason === 'direct') refreshDash(); } else if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
+          try { const d = JSON.parse(e.data); if (d.reason === 'link') { if (typeof d.internet === 'boolean') netRef.current = d.internet; setDash((x: any) => ({ ...x, link: d.link, connectivity: typeof d.internet === 'boolean' ? { ...x.connectivity, internet: d.internet } : x.connectivity })); } else if (d.reason === 'update') checkUpdatesSilently(); else if (d.reason === 'direct' || d.reason === 'chat') { window.dispatchEvent(new Event('pny-direct')); if (d.reason === 'direct') refreshDash(); } else if (d.reason === 'radio') window.dispatchEvent(new Event('pny-radio-restart')); else onRestart(d.reason, d.run_id); } catch {}
         });
         es.addEventListener('meter', (e: any) => {
           try {
@@ -337,7 +337,7 @@ export function App() {
       <DirectHub live={live} page={route} onOpen={() => navigate('/direct')} />
       <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={down || ['calling', 'active'].includes(dash?.direct?.state) || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
-      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} refresh={refreshDash} />
+      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} hold={radioWait} refresh={refreshDash} />
       <OperationDialog lang={lang} />
       <PasswordGate />
     </div>

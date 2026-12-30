@@ -1,48 +1,42 @@
 {
-  "revisao": "R33",
-  "titulo": "Nextion, rede APRS e mensagens visualizadas",
+  "revisao": "R34",
+  "titulo": "Histórico completo, aviso de conexão e 5 redes Wi-Fi",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "A Nextion volta completa e com o brilho e o modelo que você salvou, depois de atualizar, reiniciar ou mexer na placa.",
-      "en": "The Nextion comes back complete, with the brightness and layout you saved, after an update, a restart or a board change.",
-      "es": "La Nextion vuelve completa, con el brillo y el modelo que guardaste, tras actualizar, reiniciar o cambiar algo en la placa."
+      "tipo": "Novo",
+      "texto": "O Histórico guarda todas as transmissões, mesmo depois de desligar. Só apaga as mais antigas se faltar espaço no cartão.",
+      "en": "History keeps every transmission, even after power off. The oldest go only if the card runs out of space.",
+      "es": "El Historial guarda todas las transmisiones, aun tras apagar. Solo borra las más antiguas si falta espacio."
     },
     {
       "tipo": "Novo",
-      "texto": "O mapa APRS ouve a rede no lugar que você estiver vendo. Mova o mapa para acompanhar qualquer região.",
-      "en": "The APRS map listens to the network wherever you are looking. Move the map to follow any region.",
-      "es": "El mapa APRS escucha la red en el lugar que estés viendo. Mueve el mapa para seguir cualquier región."
+      "texto": "No Histórico e em Ao Vivo, toque no + para ver todas as transmissões de uma estação, e no − para fechar.",
+      "en": "In History and Live, tap + to see every transmission of a station, and − to close.",
+      "es": "En Historial y En Vivo, toca + para ver todas las transmisiones de una estación, y − para cerrar."
     },
     {
       "tipo": "Novo",
-      "texto": "Quando uma estação é ouvida, o mapa mostra a ligação até quem a recebeu e o trajeto de quem está andando.",
-      "en": "When a station is heard, the map shows the link to whoever received it, and the track of those on the move.",
-      "es": "Cuando se escucha una estación, el mapa muestra el enlace con quien la recibió y el trayecto de quien se mueve."
+      "texto": "Ao Vivo ganhou busca e filtro por protocolo, e mostra sempre as últimas 24 horas.",
+      "en": "Live now has a search box and a filter by protocol, and always shows the last 24 hours.",
+      "es": "En Vivo ahora tiene búsqueda y filtro por protocolo, y muestra siempre las últimas 24 horas."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Botão Excluir histórico, na página Histórico. Pede a senha do painel.",
+      "en": "Delete history button on the History page. It asks for the panel password.",
+      "es": "Botón Eliminar historial en la página Historial. Pide la contraseña del panel."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Os símbolos do mapa APRS ficaram menores e crescem quando você aproxima. O nome fica ao lado.",
-      "en": "The APRS map symbols are smaller and grow as you zoom in. The name is shown beside them.",
-      "es": "Los símbolos del mapa APRS son más pequeños y crecen al acercar. El nombre aparece al lado."
+      "texto": "Se a internet ou o servidor cair, o aviso abre logo. Na volta, mostra a internet, depois o servidor, e fecha sozinho.",
+      "en": "If the internet or server drops, a notice opens right away. It shows each one coming back, then closes itself.",
+      "es": "Si cae internet o el servidor, el aviso se abre enseguida. Al volver muestra cada uno y se cierra solo."
     },
     {
       "tipo": "Novo",
-      "texto": "No Direct, a mensagem mostra quando foi visualizada. Os dois hotspots precisam desta versão.",
-      "en": "In Direct, a message shows when it has been seen. Both hotspots need this version.",
-      "es": "En Direct, el mensaje muestra cuándo fue visto. Los dos hotspots necesitan esta versión."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Marque Salvar a senha neste aparelho e o painel não pede a senha de novo por 6 meses.",
-      "en": "Check Save the password on this device and the panel will not ask for it again for 6 months.",
-      "es": "Marca Guardar la contraseña en este dispositivo y el panel no la pide de nuevo durante 6 meses."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "O tempo de tela ligada agora aceita segundos, a partir de 10.",
-      "en": "Screen on time now accepts seconds, from 10 up.",
-      "es": "El tiempo de pantalla encendida ahora acepta segundos, desde 10."
+      "texto": "Agora são 5 redes Wi-Fi salvas. Se a rede em uso cair, o hotspot entra sozinho em outra que estiver ao alcance.",
+      "en": "You can now save 5 Wi-Fi networks. If the one in use drops, the hotspot joins another in range by itself.",
+      "es": "Ahora puedes guardar 5 redes Wi-Fi. Si la que usas se cae, el hotspot entra solo en otra al alcance."
     }
   ]
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,10 +57,13 @@ func linkChanged() {
 // so that nobody reads "connected" up to 8 seconds after the server is gone.
 func watchLink() {
 	last := ""
+	var looked, logAt time.Time
 	for {
+		kick := false
 		select {
 		case <-linkKick:
-		case <-time.After(2 * time.Second):
+			kick = true
+		case <-time.After(500 * time.Millisecond):
 		}
 		sseMu.Lock()
 		seen := len(sseClients) > 0
@@ -68,10 +72,23 @@ func watchLink() {
 			last = ""
 			continue
 		}
-		link := linkSnapshot(loadConfig(), internetHint())
-		if now := marshalCompact(link); now != last {
+		// Two cheap looks every half second: the cable or Wi-Fi, and the D-Star log.
+		if st, err := os.Stat(dstarLogP); err == nil && !st.ModTime().Equal(logAt) {
+			logAt, kick = st.ModTime(), true
+		}
+		online := internetHint()
+		if online && noCarrier("/sys/class/net") {
+			online, kick = false, true
+			netHint.Store(false)
+		}
+		if !kick && time.Since(looked) < 2*time.Second {
+			continue
+		}
+		looked = time.Now()
+		link := linkSnapshot(loadConfig(), online)
+		if now := marshalCompact(link) + strconv.FormatBool(online); now != last {
 			last = now
-			broadcastEvent(map[string]any{"reason": "link", "link": link})
+			broadcastEvent(map[string]any{"reason": "link", "link": link, "internet": online})
 		}
 	}
 }
@@ -135,6 +152,7 @@ func recordGatewayMQTT(topic string, payload []byte) {
 	default:
 		return
 	}
+	defer linkChanged()
 	gwLinkMu.Lock()
 	defer gwLinkMu.Unlock()
 	if gw != "dmr-gateway" || gwLinks[gw] == nil {
