@@ -22,6 +22,26 @@ stop_ap() {
 	done
 }
 
+# Orange Pi Wi-Fi chips cannot search for networks while they are an access point, so the list
+# shown by the setup is taken just before. Broadcom chips search at any time and skip this.
+scan_before_ap() {
+	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
+	case "${PU2PNY_WIFI_MODS:-brcmfmac}" in *brcmfmac*) return 0 ;; esac
+	S=/run/pu2pny/wifi-scan.txt
+	grep -q 'SSID: .' "$S" 2>/dev/null && return 0
+	for _n in 1 2; do
+		iw dev "$AP_IF" scan >"$S.tmp" 2>/dev/null &
+		_p=$!
+		_w=0
+		while [ "$_w" -lt 12 ] && kill -0 "$_p" 2>/dev/null; do sleep 1; _w=$((_w + 1)); done
+		kill "$_p" 2>/dev/null || true
+		wait "$_p" 2>/dev/null || true
+		if grep -q 'SSID: .' "$S.tmp" 2>/dev/null; then mv "$S.tmp" "$S"; return 0; fi
+	done
+	rm -f "$S.tmp"
+	return 0
+}
+
 start_ap() {
 	mkdir -p /run/pu2pny
 	[ -r /run/pu2pny/board.env ] && . /run/pu2pny/board.env
@@ -55,6 +75,7 @@ start_ap() {
 	ip addr flush dev "$AP_IF" 2>/dev/null || true
 	/usr/local/sbin/pu2pny-mac "$AP_IF" 2>/dev/null || true
 	ip link set "$AP_IF" up || exit 1
+	scan_before_ap
 	ip addr add 10.43.0.1/24 dev "$AP_IF" || true
 
 	hostapd -B -P /run/pu2pny/hostapd.pid /etc/hostapd/hostapd.conf || exit 1

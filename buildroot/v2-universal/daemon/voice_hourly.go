@@ -39,7 +39,8 @@ func triggerRFPoweroff(call, cmd string) {
 
 	fmt.Printf("pu2pnyd: RF poweroff authorized by %s (cmd=%s) — shutting down hotspot\n", call, cmd)
 	time.Sleep(1500 * time.Millisecond)
-	_, _ = run(10*time.Second, "/usr/local/sbin/pu2pny-radio", "stop")
+	radioOff.Store(true)
+	_, _ = run(10*time.Second, radioScript, "stop")
 	_, _ = run(3*time.Second, "sync")
 	_, _ = run(5*time.Second, "poweroff")
 }

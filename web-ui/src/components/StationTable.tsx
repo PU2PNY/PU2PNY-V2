@@ -185,7 +185,7 @@ export function StationTable({ scope, title, note, actions, live, dash, version 
                       <tr key={`${r.key}-${n}`} class="sub">
                         <td colSpan={2}><span class="st-branch" aria-hidden="true">↳</span>{`${i + 1}.${n + 1}`}</td>
                         <td>{status(e)}</td>
-                        <td class="mono" colSpan={3}>{[e.callsign || r.key, e.call_module].filter(Boolean).join(' ')}</td>
+                        <td class="mono" colSpan={3}>{[e.callsign || r.key, e.call_module].filter(Boolean).join(' ')}{e.talker_alias ? <span class="st-id" data-raw title="Talker Alias">{e.talker_alias}</span> : null}</td>
                         {origin(e)}
                         <td />
                         {tail(e)}

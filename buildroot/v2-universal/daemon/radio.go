@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -124,7 +125,7 @@ func restartRadio() {
 	forgetRFDestinations() // the new server was not asked for the old TG
 	endActiveCall("restart")
 	screenWake()
-	if _, err := run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart"); err == nil {
+	if bringRadioUp() {
 		screenAfterRadio()
 	}
 }
@@ -163,13 +164,35 @@ func detectModemPortPath() string {
 	return "/dev/ttyAMA0"
 }
 
+// readModemFrame reads one whole answer. The port gives it in pieces, and half of the name
+// "MMDVM_HS_Dual_Hat" was taken for a simplex board.
+func readModemFrame(r io.Reader) []byte {
+	var out []byte
+	buf := make([]byte, 128)
+	for i := 0; i < 20; i++ {
+		n, err := r.Read(buf)
+		out = append(out, buf[:n]...)
+		if len(out) >= 2 && out[0] == 0xE0 && len(out) >= int(out[1]) {
+			return out[:max(int(out[1]), 2)]
+		}
+		if err != nil || n == 0 {
+			break
+		}
+	}
+	return out
+}
+
 // probeModemVersion performs a real MMDVM GET_VERSION (0xE0 0x03 0x00) handshake
 // ONLY when MMDVM-Host is NOT actively holding the serial port (zero contention).
 func probeModemVersion(port string) (detected bool, fw string, note string) {
 	if _, err := os.Stat(port); err != nil {
 		return false, "", "porta serial ausente"
 	}
-	if procAlive("MMDVM-Host") {
+	free := modemMu.TryLock()
+	if free {
+		defer modemMu.Unlock()
+	}
+	if !free || procAlive("MMDVM-Host") {
 		// Never compete with active MMDVM-Host on the UART!
 		// Check recent MMDVM-Host log for verified modem firmware string.
 		logText := readFile("/var/log/mmdvmhost.log")
@@ -193,9 +216,9 @@ func probeModemVersion(port string) (detected bool, fw string, note string) {
 	}
 	defer f.Close()
 	_, _ = f.Write([]byte{0xE0, 0x03, 0x00})
-	buf := make([]byte, 128)
 	_ = f.SetReadDeadline(time.Now().Add(700 * time.Millisecond))
-	n, _ := f.Read(buf)
+	buf := readModemFrame(f)
+	n := len(buf)
 	if n >= 5 && buf[0] == 0xE0 && buf[2] == 0x00 {
 		// Reply format: 0xE0 <len> 0x00 <proto_ver> <ascii description...>
 		desc := strings.TrimRight(string(buf[4:n]), "\x00\r\n ")
