@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api } from '../api';
+import { Working, useSlow } from './Working';
 
 export const HOSTS_EVENT = 'pny-hosts-ready';
+
+// Mesma ordem de upstreamHostSources (catalog.go).
+const LISTS = ['DMR', 'YSF (C4FM)', 'FCS (C4FM)', 'P25', 'NXDN', 'D-Star REF', 'D-Star XRF', 'D-Star DCS', 'XLX', 'M17', 'RadioID'];
 
 /** Aviso enquanto as listas de servidores são baixadas: ao ligar o hotspot ou pelo botão. */
 export function HostsDialog({ sync, hold }: { sync: any; hold: boolean }) {
@@ -9,6 +13,7 @@ export function HostsDialog({ sync, hold }: { sync: any; hold: boolean }) {
   const [st, setSt] = useState<any>(null);
   const [hidden, setHidden] = useState(false);
   const running = Boolean(st?.running);
+  const slow = useSlow(running, 60000);
 
   useEffect(() => { if (sync) setSt((o: any) => (o?.running && !sync.running && sync.ended === o.ended ? o : sync)); }, [sync]);
   useEffect(() => {
@@ -41,13 +46,14 @@ export function HostsDialog({ sync, hold }: { sync: any; hold: boolean }) {
 
   const pct = st?.total ? Math.round((st.done / st.total) * 100) : 0;
   return (
-    <dialog ref={ref} class="pny-dialog" aria-labelledby="hosts-title" onCancel={(e) => { e.preventDefault(); setHidden(true); }}>
-      <h1 id="hosts-title">{running ? 'Atualizando a lista de servidores' : st?.ok ? 'Lista atualizada' : 'Não deu para atualizar agora'}</h1>
+    <dialog ref={ref} class="pny-dialog" aria-labelledby="hosts-title" onCancel={(e) => { e.preventDefault(); if (!running || slow) setHidden(true); }}>
+      <div class="working-head">{running && <Working icon="download" />}<h1 id="hosts-title">{running ? 'Atualizando a lista de servidores' : st?.ok ? 'Lista atualizada' : 'Não deu para atualizar agora'}</h1></div>
       <div class="prog-track"><div class={`prog-bar ${running ? '' : st?.ok ? 'done' : 'err'}`} style={running ? { inlineSize: `${Math.max(4, pct)}%` } : undefined} /></div>
-      <p>{running
-        ? `Aguarde um momento, baixando as listas de todos os protocolos (${st.done} de ${st.total}).`
+      <p role="status">{running
+        ? slow ? 'Está demorando mais que o normal. O hotspot continua tentando sozinho, e a lista antiga continua valendo.'
+          : `Baixando a lista ${LISTS[st.done] || ''} (${Math.min(st.done + 1, st.total)} de ${st.total}). Este aviso fecha sozinho.`
         : st?.ok ? 'Tudo pronto.' : 'Os sites das listas não responderam. A lista que já estava no hotspot continua valendo.'}</p>
-      {running && <div class="btn-row end"><button type="button" class="btn sm" onClick={() => setHidden(true)}>Continuar sem esperar</button></div>}
+      {running && slow && <div class="btn-row end"><button type="button" class="btn sm" onClick={() => setHidden(true)}>Fechar</button></div>}
     </dialog>
   );
 }

@@ -204,5 +204,12 @@
 "{0}% ({1} dBm)",
 "© <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap</a>",
 "· Mod {0}",
-"· {0} dBm"
+"· {0} dBm",
+"YSF (C4FM)",
+"FCS (C4FM)",
+"D-Star REF",
+"D-Star XRF",
+"D-Star DCS",
+"RadioID",
+"*.webp"
 ]

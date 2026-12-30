@@ -2,16 +2,27 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { LayerGroup, Map as LMap } from 'leaflet';
 import { api } from '../api';
 import { t } from '../i18n';
+import { aprsKind, aprsPaint } from './aprsIcons';
 
 export interface Station { call: string; lat: number; lon: number; sym: string; comment?: string; speed?: number; course?: number; at: number }
 
-const ICON: Record<string, string> = {
-  '/>': '🚗', '/-': '🏠', '/_': '🌦️', '/#': '📡', '/&': '🌐', '/r': '📻', '/[': '🚶', '/b': '🚲', '/<': '🏍️', '/k': '🚚', '/u': '🚛', '/j': '🚙', '/v': '🚐', '/R': '🚐',
-  '/U': '🚌', '/s': '🚤', '/Y': '⛵', "/'": '🛩️', '/^': '✈️', '/X': '🚁', '/O': '🎈', '/S': '🛰️', '/a': '🚑', '/f': '🚒', '/P': '🚓', '/;': '⛺', '/y': '🏠', '/$': '📱', '/=': '🚆',
-};
-// Tabela alternativa e letras sobrepostas usam o mesmo código de desenho nos casos comuns
-const icon = (s: string) => ICON[s] || ({ '>': '🚗', '-': '🏠', _: '🌦️', '#': '📡', '&': '🌐', k: '🚚', n: '🔺', r: '📻', a: '📻', s: '🚤', '^': '✈️', v: '🚐' } as Record<string, string>)[s?.[1]] || '📍';
 const ago = (sec: number) => (sec < 60 ? t('agora') : t(`há ${Math.floor(sec / 60)} min`));
+
+/** Esconde o nome que ficaria por cima de outro. Aproximando o mapa ou tocando na estação, ele aparece. */
+function tidy(k: { map: LMap; marks: Map<string, any> }, me: string) {
+  const used: number[][] = [];
+  const free = (b: number[]) => used.every((u) => b[2] <= u[0] || b[0] >= u[2] || b[3] <= u[1] || b[1] >= u[3]);
+  const all = [...k.marks].sort(([a], [b]) => Number(b === me) - Number(a === me) || (a < b ? -1 : 1));
+  const pts = all.map(([, m]) => k.map.project(m.getLatLng()));
+  for (const [n, [call, m]] of all.entries()) {
+    const p = pts[n];
+    const half = call.length * 3.2 + 5;
+    const box = [p.x - half, p.y + 9, p.x + half, p.y + 26];
+    const show = free(box) && pts.every((q, o) => o === n || q.x + 18 <= box[0] || q.x - 18 >= box[2] || q.y + 9 <= box[1] || q.y - 32 >= box[3]);
+    if (show) used.push(box);
+    m.getElement()?.querySelector('.ap-mark')?.classList.toggle('quiet', !show);
+  }
+}
 
 /** Mapa das estações ouvidas na rede APRS em volta do hotspot. Os dados vêm do próprio hotspot. */
 export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat: number; lon: number; km: number; find: string; onMessage: (call: string) => void }) {
@@ -22,6 +33,8 @@ export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat
   const [failed, setFailed] = useState(false);
   const say = useRef(onMessage);
   say.current = onMessage;
+  const mine = useRef(me);
+  mine.current = me;
 
   useEffect(() => {
     let live = true;
@@ -35,6 +48,7 @@ export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat
         referrerPolicy: 'strict-origin-when-cross-origin',
       }).addTo(map);
       kit.current = { L, map, layer: L.layerGroup().addTo(map), marks: new Map() };
+      map.on('zoomend', () => kit.current && tidy(kit.current, mine.current));
       setReady(true);
     }).catch(() => live && setFailed(true));
     return () => { live = false; kit.current?.map.remove(); kit.current = null; };
@@ -54,7 +68,7 @@ export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat
     const k = kit.current;
     if (!k) return;
     const seen = new Set<string>();
-    const put = (call: string, la: number, lo: number, face: string, cls: string, body: () => HTMLElement) => {
+    const put = (call: string, la: number, lo: number, kind: string, cls: string, body: () => HTMLElement) => {
       seen.add(call);
       let m = k.marks.get(call);
       if (!m) {
@@ -65,11 +79,11 @@ export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat
       m.body = body;
       const html = document.createElement('div');
       html.className = `ap-mark ${cls}`;
-      const i = document.createElement('i'); i.textContent = face;
+      const i = document.createElement('i'); aprsPaint(i, kind);
       const b = document.createElement('b'); b.textContent = call;
       html.append(i, b);
       const key = html.outerHTML;
-      if (m.key !== key) { m.key = key; m.setIcon(k.L.divIcon({ html, className: 'ap-wrap', iconSize: [30, 30], iconAnchor: [15, 15] })); }
+      if (m.key !== key) { m.key = key; m.setIcon(k.L.divIcon({ html, className: 'ap-wrap', iconSize: [48, 48], iconAnchor: [24, 38], popupAnchor: [0, -34] })); }
       const at = m.getLatLng();
       if (at.lat !== la || at.lng !== lo) m.setLatLng([la, lo]);
       if (m.isPopupOpen()) m.getPopup().update();
@@ -89,9 +103,10 @@ export function AprsMap({ me, lat, lon, km, find, onMessage }: { me: string; lat
       }
       return el;
     };
-    for (const s of data.stations) if (s.call !== me) put(s.call, s.lat, s.lon, icon(s.sym), data.now - s.at > 3600 ? 'old' : '', card(s));
-    put(me, lat, lon, '🏠', 'me', () => { const el = document.createElement('div'); el.className = 'ap-card'; const b = document.createElement('b'); b.textContent = me; const s = document.createElement('small'); s.textContent = t('Seu hotspot'); el.append(b, s); return el; });
+    for (const s of data.stations) if (s.call !== me) put(s.call, s.lat, s.lon, aprsKind(s.sym), data.now - s.at > 3600 ? 'old' : '', card(s));
+    put(me, lat, lon, 'me', 'me', () => { const el = document.createElement('div'); el.className = 'ap-card'; const b = document.createElement('b'); b.textContent = me; const s = document.createElement('small'); s.textContent = t('Seu hotspot'); el.append(b, s); return el; });
     for (const [c, m] of k.marks) if (!seen.has(c)) { k.layer.removeLayer(m); k.marks.delete(c); }
+    tidy(k, me);
   }, [ready, data, me, lat, lon]);
 
   const wanted = find.trim().toUpperCase();
