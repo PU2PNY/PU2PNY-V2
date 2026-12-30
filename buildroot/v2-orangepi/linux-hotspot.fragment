@@ -1,4 +1,4 @@
-# Revision R29: hardware parity with the Raspberry image
+# Revision R30: hardware parity with the Raspberry image
 # PU2PNY-V2 Orange Pi — Linux kernel fragment for MMDVM hotspot hardware
 # I2C (OLED SSD1306/SH1106) & SPI (TFT/SPI displays)
 CONFIG_I2C=y
