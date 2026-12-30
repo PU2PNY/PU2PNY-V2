@@ -29,6 +29,7 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
   const [profiles, setProfiles] = useState<any>({});
   const [scanRows, setScanRows] = useState<any[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
   const [formMode, setFormMode] = useState(0) /* rede sendo configurada, 0 = nenhuma */;
   const [ssidSel, setSsidSel] = useState('');
   const [ssidManual, setSsidManual] = useState('');
@@ -53,10 +54,13 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
 
   async function scanWifi() {
     setScanning(true);
+    setScanMsg('');
     try {
-      const r = await api('/api/wifi/scan?refresh=1', { timeoutMs: 12000 });
-      setScanRows(Array.isArray(r.networks) ? r.networks : []);
-    } catch {}
+      const r = await api('/api/wifi/scan?refresh=1', { timeoutMs: 45000 });
+      const nets = Array.isArray(r.networks) ? r.networks : [];
+      setScanRows(nets);
+      setScanMsg(r.error || (!nets.length ? 'Nenhuma rede encontrada. Aproxime o hotspot do roteador ou digite o nome da rede.' : r.saved ? 'Lista feita antes de a rede própria do hotspot ligar. Se a sua não aparecer, digite o nome dela.' : ''));
+    } catch (e: any) { setScanMsg(e.message); }
     setScanning(false);
   }
 
@@ -210,6 +214,8 @@ export function InternetView({ dash, onRefreshDash }: { dash: any; onRefreshDash
           })}
         </div>
         <p class="dim" style="margin:8px 0 0;font-size:12px">Se a rede em uso cair, o hotspot procura as outras e entra sozinho na que estiver ao alcance.</p>
+
+        {scanMsg && <p class="dim" role="status" style="margin:8px 0 0;font-size:12.5px">{scanMsg}</p>}
 
         {formMode > 0 && (
           <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">

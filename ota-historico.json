@@ -1,5 +1,46 @@
 [
   {
+    "revisao": "R34",
+    "mudancas": [
+      {
+        "tipo": "Novo",
+        "texto": "O Histórico guarda todas as transmissões, mesmo depois de desligar. Só apaga as mais antigas se faltar espaço no cartão.",
+        "en": "History keeps every transmission, even after power off. The oldest go only if the card runs out of space.",
+        "es": "El Historial guarda todas las transmisiones, aun tras apagar. Solo borra las más antiguas si falta espacio."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "No Histórico e em Ao Vivo, toque no + para ver todas as transmissões de uma estação, e no − para fechar.",
+        "en": "In History and Live, tap + to see every transmission of a station, and − to close.",
+        "es": "En Historial y En Vivo, toca + para ver todas las transmisiones de una estación, y − para cerrar."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Ao Vivo ganhou busca e filtro por protocolo, e mostra sempre as últimas 24 horas.",
+        "en": "Live now has a search box and a filter by protocol, and always shows the last 24 hours.",
+        "es": "En Vivo ahora tiene búsqueda y filtro por protocolo, y muestra siempre las últimas 24 horas."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Botão Excluir histórico, na página Histórico. Pede a senha do painel.",
+        "en": "Delete history button on the History page. It asks for the panel password.",
+        "es": "Botón Eliminar historial en la página Historial. Pide la contraseña del panel."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Se a internet ou o servidor cair, o aviso abre logo. Na volta, mostra a internet, depois o servidor, e fecha sozinho.",
+        "en": "If the internet or server drops, a notice opens right away. It shows each one coming back, then closes itself.",
+        "es": "Si cae internet o el servidor, el aviso se abre enseguida. Al volver muestra cada uno y se cierra solo."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Agora são 5 redes Wi-Fi salvas. Se a rede em uso cair, o hotspot entra sozinho em outra que estiver ao alcance.",
+        "en": "You can now save 5 Wi-Fi networks. If the one in use drops, the hotspot joins another in range by itself.",
+        "es": "Ahora puedes guardar 5 redes Wi-Fi. Si la que usas se cae, el hotspot entra solo en otra al alcance."
+      }
+    ]
+  },
+  {
     "revisao": "R33",
     "mudancas": [
       {

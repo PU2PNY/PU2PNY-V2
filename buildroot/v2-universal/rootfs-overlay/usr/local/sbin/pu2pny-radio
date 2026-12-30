@@ -39,6 +39,11 @@ stop_all() {
 		stop_proc "$p"
 	done
 	pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true
+	# The serial port has one owner: the old MMDVM-Host must be gone before a new one opens it.
+	_w=0
+	while [ "$_w" -lt 6 ] && pidof MMDVM-Host >/dev/null 2>&1; do sleep 1; _w=$((_w + 1)); done
+	pidof MMDVM-Host >/dev/null 2>&1 && killall -9 MMDVM-Host 2>/dev/null
+	return 0
 }
 
 # Starts whichever enabled gateway is not running; safe to call at any time.
@@ -135,8 +140,9 @@ case "${1:-}" in
 	start) start_all ;;
 	stop) stop_all ;;
 	gateways) start_gateways ;;
+	host) start_bg MMDVM-Host "$MMDVM_BIN" "$MMDVM_INI" /var/log/mmdvmhost.log ;;
 	display) for p in MMDVM-Display-OLED MMDVM-Display NextionDriver-pu2pny; do stop_proc "$p"; done; sleep 1; start_display ;;
 	aprs) pkill -f "/usr/local/sbin/2pny-aprs" 2>/dev/null || true; sleep 1; start_aprs ;;
 	restart) stop_all; sleep 1; start_all ;;
-	*) echo "usage: $0 {start|stop|restart|gateways|display|aprs}"; exit 1 ;;
+	*) echo "usage: $0 {start|stop|restart|gateways|host|display|aprs}"; exit 1 ;;
 esac

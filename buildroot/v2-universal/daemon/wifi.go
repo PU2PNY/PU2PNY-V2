@@ -225,8 +225,8 @@ func bootNetworkManager() {
 			order := nets
 			if len(nets) > 1 && !procAlive("hostapd") {
 				_, _ = run(3*time.Second, "ip", "link", "set", apIface, "up")
-				if out, err := run(8*time.Second, "iw", "dev", apIface, "scan"); err == nil {
-					order = nearFirst(nets, parseIWScan(out))
+				if seen, saved, _ := scanNetworks(false); !saved {
+					order = nearFirst(nets, seen)
 				}
 			}
 			for _, n := range order {
@@ -438,32 +438,117 @@ func parseIWScan(out string) []ScannedNet {
 	return nets
 }
 
+// wifiScanFile keeps the last list seen. pu2pny-ap fills it before opening the own network,
+// because the Wi-Fi chips of the Orange Pi cannot search while they are an access point.
+var (
+	wifiScanFile = "/run/pu2pny/wifi-scan.txt"
+	boardEnvFile = "/run/pu2pny/board.env"
+	sysNetDir    = "/sys/class/net"
+	iwScan       = func(args ...string) (string, error) {
+		return run(14*time.Second, "iw", append([]string{"dev", apIface, "scan"}, args...)...)
+	}
+	wpaScanResults = func() string {
+		out, _ := run(3*time.Second, "wpa_cli", "-i", apIface, "scan_results")
+		return out
+	}
+)
+
+// scansAsAP: the Broadcom chip (Raspberry, NanoPi) searches with the own network open.
+func scansAsAP() bool {
+	for _, line := range strings.Split(readFile(boardEnvFile), "\n") {
+		if strings.HasPrefix(line, "PU2PNY_WIFI_MODS=") {
+			return strings.Contains(line, "brcmfmac")
+		}
+	}
+	return true
+}
+
+// parseWPAScan reads "bssid / frequency / signal level / flags / ssid" from wpa_cli.
+func parseWPAScan(out string) []ScannedNet {
+	best := map[string]ScannedNet{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.SplitN(line, "\t", 5)
+		if len(f) != 5 || strings.TrimSpace(f[4]) == "" {
+			continue
+		}
+		mhz, err1 := strconv.Atoi(f[1])
+		dbm, err2 := strconv.Atoi(f[2])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		n := ScannedNet{SSID: strings.TrimSpace(f[4]), BSSID: f[0], RSSIdBm: dbm, Signal: max(0, min(100, 2*(dbm+100))), Channel: freqToChannel(mhz)}
+		if old, ok := best[n.SSID]; !ok || n.Signal > old.Signal {
+			best[n.SSID] = n
+		}
+	}
+	nets := make([]ScannedNet, 0, len(best))
+	for _, n := range best {
+		nets = append(nets, n)
+	}
+	sort.Slice(nets, func(i, j int) bool {
+		return nets[i].Signal > nets[j].Signal || nets[i].Signal == nets[j].Signal && nets[i].SSID < nets[j].SSID
+	})
+	return nets
+}
+
+// scanNetworks searches now and, when the chip cannot, returns the last list (saved=true).
+func scanNetworks(ap bool) (nets []ScannedNet, saved bool, err error) {
+	keep := func(out string, e error) bool {
+		if e != nil {
+			err = e
+			return false
+		}
+		if nets = parseIWScan(out); len(nets) == 0 {
+			return false
+		}
+		_ = os.WriteFile(wifiScanFile, []byte(out), 0o600)
+		return true
+	}
+	tries := [][]string{nil, {"ap-force"}} // ap-force works on brcmfmac while hostapd is running
+	if !scansAsAP() {
+		if tries = [][]string{nil, nil}; ap { // the first search after power-on may come empty
+			tries = [][]string{{"ap-force"}}
+		}
+	}
+	for i, args := range tries {
+		if i > 0 && !scansAsAP() {
+			time.Sleep(time.Second)
+		}
+		if keep(iwScan(args...)) {
+			return nets, false, nil
+		}
+	}
+	if !ap { // connected or connecting: wpa_supplicant may be using the radio, and has its own list
+		if nets = parseWPAScan(wpaScanResults()); len(nets) > 0 {
+			return nets, false, nil
+		}
+	}
+	if nets = parseIWScan(readFile(wifiScanFile)); len(nets) > 0 {
+		return nets, true, nil
+	}
+	return nets, false, err
+}
+
 func wifiScanHandler(w http.ResponseWriter, r *http.Request) {
-	if !procAlive("hostapd") {
-		_, _ = run(3*time.Second, "ip", "link", "set", apIface, "up") // off while on the cable
+	fail := func(msg string) {
+		writeJSON(w, 200, map[string]any{"ok": false, "state": "ready", "manual": true, "message": msg, "error": msg, "networks": []any{}})
 	}
-	out, err := run(8*time.Second, "iw", "dev", apIface, "scan")
-	if err != nil {
-		// Fallback: scan ap-force works on brcmfmac while hostapd is running!
-		out, err = run(8*time.Second, "iw", "dev", apIface, "scan", "ap-force")
-	}
-	if err != nil {
-		writeJSON(w, 200, map[string]any{
-			"ok":       false,
-			"state":    "ready",
-			"manual":   true,
-			"message":  "Varredura indisponível com o AP ativo; informe o SSID manualmente.",
-			"error":    "Varredura indisponível com o AP ativo; informe o SSID manualmente.",
-			"networks": []any{},
-		})
+	if _, err := os.Stat(filepath.Join(sysNetDir, apIface)); err != nil {
+		netLog("busca de Wi-Fi: a placa não mostrou nenhum Wi-Fi (%s)", apIface)
+		fail("O Wi-Fi desta placa não ligou. Use o cabo de rede e envie o relatório do Expert.")
 		return
 	}
-	nets := parseIWScan(out)
-	writeJSON(w, 200, map[string]any{
-		"ok":       true,
-		"state":    "ready",
-		"networks": nets,
-	})
+	ap := procAlive("hostapd")
+	if !ap {
+		_, _ = run(3*time.Second, "ip", "link", "set", apIface, "up") // off while on the cable
+	}
+	nets, saved, err := scanNetworks(ap)
+	if len(nets) == 0 && err != nil {
+		netLog("busca de Wi-Fi falhou: %v", err)
+		fail("Não consegui buscar as redes agora. Digite o nome da rede.")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "state": "ready", "networks": nets, "saved": saved})
 }
 
 func wifiConnectHandler(w http.ResponseWriter, r *http.Request) {
@@ -576,7 +661,7 @@ func joinNetworkTransactional(newProf WifiProfile) {
 				return
 			}
 		}
-		_, _ = run(25*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
+		_, _ = run(45*time.Second, "/usr/local/sbin/pu2pny-ap", "start")
 		setWifi("recovery_ap", "Não foi possível conectar a "+newProf.SSID+" ("+err.Error()+"). O AP PU2PNY-V2 foi restaurado.", map[string]any{
 			"failed_reason": err.Error(),
 		})
