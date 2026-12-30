@@ -9,9 +9,11 @@ export function useUpdate(): UpdateState {
 }
 
 export function ChangeList({ items }: { items: Change[] }) {
+  const lang = document.documentElement.lang;
+  const say = (c: Change) => (lang === 'en' && c.en) || (lang === 'es' && c.es) || c.text;
   return (
     <ul class="chg-list">
-      {items.map((c, i) => <li key={i}><b>{c.kind}:</b> {c.text}</li>)}
+      {items.map((c, i) => <li key={i}><b>{c.kind}:</b> {say(c)}</li>)}
     </ul>
   );
 }

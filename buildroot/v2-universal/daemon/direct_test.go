@@ -586,10 +586,8 @@ func TestDirectChat(t *testing.T) {
 	if chat.convs["PU2FFF"] != nil || direct.Policy("PU2FFF", directInvite{}) != "refuse" {
 		t.Fatal("só contatos")
 	}
-	chat.save()
-	chat = chatBox{}
-	if !strings.Contains(conv("PU2BBB"), "tudo bem?") {
-		t.Fatal("não ficou guardado")
+	if readFile(setupStatePath("direct-chat.json")) != "" {
+		t.Fatal("a conversa foi para o cartão")
 	}
 }
 

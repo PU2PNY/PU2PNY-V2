@@ -5,6 +5,7 @@ import { Lang, tr } from '../i18n';
 import { normalizeCall, useQrzPhotoMap } from '../qrzPhoto';
 import { Flag } from './Flag';
 import { OperatorLinks } from './OperatorLinks';
+import { SaveContact, useContacts } from './SaveContact';
 
 const DAY_MS = 24 * 3600 * 1000;
 const MAX_OPERATORS = 15;
@@ -20,8 +21,9 @@ const dur = (sec?: number) => {
 };
 
 // Uma linha por operador (o mais recente em cima). Ao abrir, a linha 1 mostra 1-1, 1-2...
-export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; history: any[]; onNavigate: (r: string) => void }) {
+export function ActivityByOperator({ lang, history, mine, onNavigate }: { lang: Lang; history: any[]; mine?: string; onNavigate: (r: string) => void }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const book = useContacts();
   const since = Date.now() - DAY_MS;
   const groups = new Map<string, any[]>();
   for (const ev of history) {
@@ -76,9 +78,9 @@ export function ActivityByOperator({ lang, history, onNavigate }: { lang: Lang; 
                           <span class="dim">({evs.length})</span>
                         </button>
                       </td>
-                      <td><OperatorLinks callsign={ev.callsign} id={ev.dmr_id} /></td>
-                      <td>{ev.name || ev.talker_alias || '—'}</td>
-                      <td class="dim">{[ev.city, ev.state_region].filter(Boolean).join(', ') || '—'}</td>
+                      <td><span class="op-cell"><OperatorLinks callsign={ev.callsign} id={ev.dmr_id} /><SaveContact callsign={ev.callsign} name={ev.name || ev.talker_alias} mine={mine} book={book} /></span></td>
+                      <td data-raw>{ev.name || ev.talker_alias || '—'}</td>
+                      <td class="dim" data-raw>{[ev.city, ev.state_region].filter(Boolean).join(', ') || '—'}</td>
                       <td>{status(ev)}</td>
                       <td class="mono">{ev.gateway || '—'}</td>
                       <td>{modeLabel(ev.mode)}</td>

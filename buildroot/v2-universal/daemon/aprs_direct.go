@@ -63,6 +63,9 @@ func normalizeAPRS(m map[string]any) error {
 	if err := intField("beacon_interval_min", 30, 10, 240); err != nil {
 		return err
 	}
+	if err := intField("map_range_km", 50, 10, 300); err != nil {
+		return err
+	}
 	delete(m, "passcode") // the helper computes it from the callsign
 	for _, k := range []string{"comment", "symbol"} {
 		if v, ok := m[k]; ok && v != nil {
@@ -82,6 +85,7 @@ func aprsHandler(w http.ResponseWriter, r *http.Request) {
 			"position_enabled":    false,
 			"beacon_interval_min": 30,
 			"symbol":              "/-",
+			"map_range_km":        50,
 			"comment":             "PU2PNY-V2 Hotspot",
 		}
 		if b, err := os.ReadFile(aprsSettingsPath()); err == nil {
@@ -204,3 +208,20 @@ func aprsMessageHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id, "message": "Mensagem APRS enfileirada para " + to + "."})
 }
+
+// aprsStationsHandler gives the stations heard around, which the 2pny-aprs helper receives
+// from the APRS network and keeps only in the memory.
+func aprsStationsHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET", http.StatusMethodNotAllowed)
+		return
+	}
+	out := map[string]any{"ok": true, "listening": false, "stations": []any{}}
+	if b, err := os.ReadFile(aprsStationsPath); err == nil {
+		_ = json.Unmarshal(b, &out)
+	}
+	out["now"] = time.Now().Unix()
+	writeJSON(w, 200, out)
+}
+
+var aprsStationsPath = envOr("PU2PNY_APRS_STATIONS", "/run/2pny/aprs-stations.json")

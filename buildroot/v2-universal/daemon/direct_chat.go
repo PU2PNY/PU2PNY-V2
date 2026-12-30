@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -13,7 +14,8 @@ import (
 	"unicode/utf8"
 )
 
-// Text conversations between hotspots, private or in a group. Each message goes sealed to
+// Text conversations between hotspots, private or in a group. They live only in the memory:
+// they end with the private call or when the hotspot restarts. Each message goes sealed to
 // each person, by the same paths of the voice, and waits here while the other is away.
 
 const (
@@ -50,10 +52,8 @@ type chatBox struct {
 	mu    sync.Mutex
 	ready bool
 	convs map[string]*chatConv
-	dirty bool
 	busy  map[string]bool
 	rate  map[string][]time.Time
-	priv  map[string]bool // conversations of a private call: never written to the card
 }
 
 var chat chatBox
@@ -69,55 +69,8 @@ func (b *chatBox) loadLocked() {
 		return
 	}
 	b.ready, b.convs, b.busy, b.rate = true, map[string]*chatConv{}, map[string]bool{}, map[string][]time.Time{}
-	var l []*chatConv
-	_ = json.Unmarshal([]byte(readFile(setupStatePath("direct-chat.json"))), &l)
-	for _, c := range l {
-		if c != nil && c.ID != "" {
-			b.convs[c.ID] = c
-		}
-	}
-}
-
-// save writes at most once in each turn of the loop, to spare the card.
-func (b *chatBox) save() {
-	b.mu.Lock()
-	b.loadLocked()
-	if !b.dirty {
-		b.mu.Unlock()
-		return
-	}
-	b.dirty = false
-	l := []*chatConv{}
-	for _, c := range b.convs {
-		if !b.priv[c.ID] {
-			l = append(l, c)
-		}
-	}
-	raw, err := json.Marshal(l)
-	b.mu.Unlock()
-	if err == nil {
-		err = writeSetupState("direct-chat.json", raw)
-	}
-	if err != nil {
-		b.mu.Lock()
-		b.dirty = true
-		b.mu.Unlock()
-	}
-}
-
-// keepPrivate takes the conversation out of the card while the private call lasts, so not
-// even a power cut leaves it behind.
-func (b *chatBox) keepPrivate(conv string) {
-	if conv == "" {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.loadLocked()
-	if b.priv == nil {
-		b.priv = map[string]bool{}
-	}
-	b.priv[conv], b.dirty = true, true
+	// The conversation is never kept: up to R29 it was written here.
+	_ = os.Remove(setupStatePath("direct-chat.json"))
 }
 
 // erasePrivate forgets the messages and the files of a conversation.
@@ -126,9 +79,6 @@ func erasePrivate(conv string) {
 		return
 	}
 	deleteChat(conv)
-	chat.mu.Lock()
-	delete(chat.priv, conv)
-	chat.mu.Unlock()
 	dropFiles(conv)
 }
 
@@ -154,7 +104,6 @@ func (b *chatBox) addLocked(conv string, m chatMessage) bool {
 	if !m.Mine {
 		c.Unread++
 	}
-	b.dirty = true
 	return true
 }
 
@@ -233,7 +182,6 @@ func deliverChat(n *directNode) {
 				}
 				if time.Since(at) > chatMaxAge {
 					m.State[who] = "late"
-					chat.dirty = true
 					continue
 				}
 				if !chat.busy[who] {
@@ -333,7 +281,6 @@ func (a *directApp) Message(from string, kind byte, body []byte) {
 			for i := range c.Messages {
 				if m := &c.Messages[i]; m.Mine && m.ID == id && m.State[from] == "wait" {
 					m.State[from] = "ok"
-					chat.dirty = true
 				}
 			}
 		}
@@ -482,7 +429,7 @@ func markChatRead(conv string) {
 	defer chat.mu.Unlock()
 	chat.loadLocked()
 	if c := chat.convs[conv]; c != nil && c.Unread > 0 {
-		c.Unread, chat.dirty = 0, true
+		c.Unread = 0
 	}
 }
 
@@ -490,10 +437,7 @@ func deleteChat(conv string) {
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
 	chat.loadLocked()
-	if chat.convs[conv] != nil {
-		delete(chat.convs, conv)
-		chat.dirty = true
-	}
+	delete(chat.convs, conv)
 }
 
 func chatUnread() int {

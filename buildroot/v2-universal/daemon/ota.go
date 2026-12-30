@@ -133,6 +133,8 @@ type otaManifest struct {
 type otaChange struct {
 	Kind string `json:"kind"` // Novo, Corrigido or Melhorado
 	Text string `json:"text"`
+	En   string `json:"en,omitempty"`
+	Es   string `json:"es,omitempty"`
 }
 
 type otaFile struct {

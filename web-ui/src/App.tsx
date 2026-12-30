@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, clearLostContact, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
-import { Lang, tr } from './i18n';
+import { Lang, setUiLang, tr } from './i18n';
 import { LiveView } from './views/LiveView';
 import { InternetView } from './views/InternetView';
 import { ProtocolsView } from './views/ProtocolsView';
@@ -114,6 +114,7 @@ export function App() {
     const l = localStorage.getItem('pu2pny-language');
     return l === 'en' || l === 'es' ? l : 'pt';
   });
+  setUiLang(lang); // antes de montar a página: tudo abaixo já sai no idioma escolhido
   const [dash, setDash] = useState<any>({});
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [down, setDown] = useState(false);
@@ -324,7 +325,7 @@ export function App() {
           {route === 'internet' && <InternetView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'protocols' && <ProtocolsView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'direct' && <DirectView live={live} dash={dash} />}
-          {route === 'aprs' && <AprsView dash={dash} />}
+          {route === 'aprs' && <AprsView />}
           {route === 'history' && <HistoryView lang={lang} dash={dash} live={live} />}
           {route === 'display' && <DisplayView dash={dash} onRefreshDash={refreshDash} />}
           {route === 'system' && <SystemView dash={dash} onRefreshDash={refreshDash} />}

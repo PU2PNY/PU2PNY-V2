@@ -14,6 +14,9 @@ STATUS=RUN/"aprs-status.json"
 STORE=STATE/"aprs-messages.json"
 OUTBOX=STATE/"aprs-outbox"
 ACKDIAG=RUN/"aprs-ack.json"
+STATIONS=RUN/"aprs-stations.json"
+MAX_STATIONS=300
+STATION_AGE=3*3600
 VERSION="0.3.28"
 MAX_MESSAGES=120
 MAX_RETRIES=3
@@ -68,10 +71,110 @@ def position_packet(call,lat,lon,symbol,comment):
     comment=str(comment or "").replace("\r"," ").replace("\n"," ")[:43]
     return f"{call}>APRS,TCPIP*:!{fmt_lat(float(lat))}{tbl}{fmt_lon(float(lon))}{code}{comment}"
 
-def login_line(call):
+def map_filter(cfg):
+    """Stations around the hotspot, only when the operator filled in where it is."""
+    try:
+        lat=float(cfg.get("latitude"));lon=float(cfg.get("longitude"))
+        km=max(10,min(300,int(cfg.get("map_range_km") or 50)))
+    except (TypeError,ValueError):return ""
+    if not(-90<=lat<=90 and -180<=lon<=180) or (lat==0 and lon==0):return ""
+    return f"r/{lat:.4f}/{lon:.4f}/{km}"
+
+def login_line(call,flt=""):
     # Port 14580 is bidirectional and already includes direct messages to the
-    # logged-in callsign. Avoid a broad m/ filter to keep traffic/CPU low.
-    return f"user {call} pass {passcode(call)} vers PU2PNY-V2 {VERSION}"
+    # logged-in callsign. The range filter adds only the stations around.
+    return f"user {call} pass {passcode(call)} vers PU2PNY-V2 {VERSION}"+(f" filter {flt}" if flt else "")
+
+LATLON=re.compile(r"(\d{2})([\d ]{2}\.[\d ]{2})([NSns])(.)(\d{3})([\d ]{2}\.[\d ]{2})([EWew])(.)(.*)$",re.S)
+
+def _plain(pos):
+    m=LATLON.match(pos)
+    if not m:return None
+    num=lambda s:float(s.replace(" ","5",1).replace(" ","0"))
+    lat=int(m[1])+num(m[2])/60;lon=int(m[5])+num(m[6])/60
+    if m[3] in "Ss":lat=-lat
+    if m[7] in "Ww":lon=-lon
+    rest=m[9];out={"lat":lat,"lon":lon,"sym":m[4]+m[8]}
+    c=re.match(r"(\d{3})/(\d{3})",rest)
+    if c:
+        rest=rest[7:]
+        if m[8]!="_":out["course"]=int(c[1])%360;out["speed"]=round(int(c[2])*1.852)
+    out["comment"]=rest
+    return out
+
+def _packed(pos):
+    if len(pos)<13 or not re.match(r"[/\\A-Za-j]",pos[0]) or any(not 33<=ord(c)<=124 for c in pos[1:9]):return None
+    b=lambda s:sum((ord(c)-33)*91**(3-i) for i,c in enumerate(s))
+    table=pos[0]
+    if "a"<=table<="j":table=chr(ord(table)-49)
+    out={"lat":90-b(pos[1:5])/380926,"lon":-180+b(pos[5:9])/190463,"sym":table+pos[9],"comment":pos[13:]}
+    c=ord(pos[10])-33
+    if 0<=c<=89 and (ord(pos[12])-33)&0x18!=0x10:
+        out["course"]=c*4%360;out["speed"]=round((1.08**(ord(pos[11])-33)-1)*1.852)
+    return out
+
+def _mice(dest,b):
+    dest=dest.split("-")[0]
+    if len(dest)!=6 or len(b)<9:return None
+    dig=""
+    for c in dest:
+        if c.isdigit():dig+=c
+        elif "A"<=c<="J":dig+=chr(ord(c)-17)
+        elif "P"<=c<="Y":dig+=chr(ord(c)-32)
+        elif c in "KLZ":dig+="0"
+        else:return None
+    lat=int(dig[:2])+float(dig[2:4]+"."+dig[4:])/60
+    if dest[3]<"P":lat=-lat
+    d,m,h,sp,dc,se=(ord(x)-28 for x in b[1:7])
+    if dest[4]>="P":d+=100
+    if 180<=d<=189:d-=80
+    elif 190<=d<=199:d-=190
+    if m>=60:m-=60
+    lon=d+(m+h/100)/60
+    if dest[5]>="P":lon=-lon
+    speed=sp*10+dc//10;course=(dc%10)*100+se
+    if speed>=800:speed-=800
+    if course>=400:course-=400
+    return {"lat":lat,"lon":lon,"sym":b[8]+b[7],"speed":round(speed*1.852),"course":course%360,"comment":re.sub(r'^[>\]`\']?(.{3}\})?',"",b[9:])}
+
+def parse_station(line,deep=0):
+    """Position heard in the network: station, place, symbol, speed and comment."""
+    try:
+        src,rest=line.split(">",1);path,body=rest.split(":",1)
+        if not body:return None
+        kind=body[0];name=src.strip().upper();pos=None
+        if kind=="}" and deep==0:return parse_station(body[1:],1)
+        if kind in "!=":pos=body[1:]
+        elif kind in "/@":pos=body[8:]
+        elif kind==";":
+            name=body[1:10].strip()
+            if body[10]!="*":return {"call":name,"gone":True}
+            pos=body[18:]
+        elif kind==")":
+            m=re.match(r"\)([^!_]{3,9})([!_])(.*)$",body,re.S)
+            if not m:return None
+            name=m[1].strip()
+            if m[2]=="_":return {"call":name,"gone":True}
+            pos=m[3]
+        elif kind in "`'":out=_mice(path.split(",")[0],body)
+        else:return None
+        if pos is not None:out=_plain(pos) or _packed(pos)
+        if not out or not name or not(-90<=out["lat"]<=90 and -180<=out["lon"]<=180):return None
+    except (ValueError,IndexError):return None
+    out["call"]=name[:9]
+    out["lat"]=round(out["lat"],5);out["lon"]=round(out["lon"],5)
+    out["comment"]="".join(c for c in out["comment"] if " "<=c<="~").strip()[:60]
+    return out
+
+def keep_station(stations,st,now):
+    if st.get("gone"):return stations.pop(st["call"],None) is not None
+    st["at"]=int(now);stations.pop(st["call"],None);stations[st["call"]]=st
+    while len(stations)>MAX_STATIONS:stations.pop(next(iter(stations)))
+    return True
+
+def write_stations(stations,listening,now):
+    for k in [k for k,v in stations.items() if now-v["at"]>STATION_AGE]:stations.pop(k)
+    atomic(STATIONS,{"listening":bool(listening),"stations":list(stations.values())},0o644)
 
 def parse_logresp(line,call):
     m=re.match(r"^#\s*logresp\s+(\S+)\s+(verified|unverified)\b",str(line or "").strip(),re.I)
@@ -245,7 +348,7 @@ def server_candidates(configured):
         if host and host not in out:out.append(host)
     return out
 
-def connect_aprs(call,configured,port):
+def connect_aprs(call,configured,port,flt=""):
     """Bounded regional -> worldwide APRS-IS connection fallback."""
     errors=[]
     for host in server_candidates(configured):
@@ -253,7 +356,7 @@ def connect_aprs(call,configured,port):
             sock=socket.create_connection((host,port),timeout=6)
             sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
             sock.settimeout(.25)
-            send(sock,login_line(call))
+            send(sock,login_line(call,flt))
             return sock,host,""
         except Exception as exc:
             errors.append(host+":"+type(exc).__name__)
@@ -282,7 +385,9 @@ def write_status(cfg,call,server,port,store,state,tcp_connected=False,verified=F
 def main():
     sock=None;tcp_connected=False;verified=False;login_started=0
     last_beacon=0;last_message_tx=0;last_rx=0;last_cfg=None;effective_server=""
-    store=load_store();buf=b"";last_status=0;last_outbox_check=0;last_retry_check=0;last_error=""
+    store=load_store();buf=b"";stations={};stations_dirty=True;last_stations=0;last_status=0;last_outbox_check=0;last_retry_check=0;last_error=""
+    for st in readj(STATIONS).get("stations") or []:
+        if isinstance(st,dict) and st.get("call") and st.get("at"):stations[st["call"]]=st
     while True:
         cfg=readj(CFG);enabled=bool(cfg.get("enabled"));base=str(cfg.get("callsign") or "").upper().strip()
         ssid_raw=cfg.get("ssid");ssid=10 if ssid_raw is None else int(ssid_raw)
@@ -294,20 +399,22 @@ def main():
                 try:sock.close()
                 except Exception:pass
             sock=None;tcp_connected=False;verified=False;effective_server=""
+            if stations or stations_dirty:stations.clear();write_stations(stations,False,time.time());stations_dirty=False
             write_status(cfg,call,server,port,store,"disabled" if not enabled else "needs_configuration",
                          last_beacon=last_beacon,last_message_tx=last_message_tx,last_rx=last_rx,
                          last_error="" if not enabled else "callsign_invalid",configured_server=server)
             time.sleep(3);continue
 
-        sig=(call,server,port)
+        flt=map_filter(cfg);sig=(call,server,port,flt)
         if sig!=last_cfg:
+            if last_cfg and last_cfg[3]!=flt:stations.clear()
             if sock:
                 try:sock.close()
                 except Exception:pass
             sock=None;tcp_connected=False;verified=False;last_cfg=sig;buf=b"";last_error="";effective_server=""
 
         if not sock:
-            sock,effective_server,last_error=connect_aprs(call,server,port)
+            sock,effective_server,last_error=connect_aprs(call,server,port,flt)
             if sock:
                 tcp_connected=True;verified=False;login_started=time.time();buf=b"";last_error=""
             else:
@@ -334,7 +441,10 @@ def main():
                 if not verified:continue
                 last_rx=now
                 m=parse_message(line,call)
-                if not m:continue
+                if not m:
+                    st=parse_station(line)
+                    if st and keep_station(stations,st,now):stations_dirty=True
+                    continue
                 if m["type"]=="ack":
                     matched=apply_ack(store,m["source"],m["id"],"ack")
                     atomic(ACKDIAG,{"type":"ack","source":m["source"],"id":m["id"],"matched":matched,"received_at":utc()},0o644)
@@ -415,6 +525,9 @@ def main():
                         last_beacon=now
             except Exception:
                 pass
+
+        if (stations_dirty and now-last_stations>=3) or now-last_stations>=60:
+            write_stations(stations,verified and flt,now);last_stations=now;stations_dirty=False
 
         if now-last_status>=2:
             state="connected" if verified else ("authenticating" if tcp_connected else "offline")

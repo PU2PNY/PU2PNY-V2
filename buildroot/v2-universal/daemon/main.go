@@ -528,6 +528,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/display/screen-on", screenTimeHandler)
 	mux.HandleFunc("/api/aprs", aprsHandler)
 	mux.HandleFunc("/api/aprs/message", aprsMessageHandler)
+	mux.HandleFunc("/api/aprs/stations", aprsStationsHandler)
 	mux.HandleFunc("/api/direct", directHandler)
 	mux.HandleFunc("/api/direct/action", directActionHandler)
 	mux.HandleFunc("/api/direct/chat", directChatHandler)
