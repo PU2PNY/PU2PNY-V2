@@ -23,6 +23,7 @@ Nunca copie arquivo inteiro de um ramo para outro: os scripts de início são di
 cd web-ui && npm ci && npx tsc --noEmit && npm run build
 cd buildroot/v2-universal/daemon && go vet ./... && go test -race ./...
 python3 ci/test-aprs-position.py && python3 ci/test-config-tool.py
+node ci/test-i18n.mjs
 ```
 Para ver o painel no computador, depois do build:
 ```
@@ -32,7 +33,7 @@ PU2PNY_ADDR=127.0.0.1:8098 PU2PNY_DATA_DIR=/tmp/dados PU2PNY_MMDVM_DIR=/tmp/dado
 ```
 
 ## Publicar
-1. Atualize `ota-notas.json`: nova revisão (R29...), título e mudanças com até 140 letras cada, diferentes das anteriores.
+1. Atualize `ota-notas.json`: nova revisão (R31...), título e mudanças com até 140 letras cada, diferentes das anteriores, sempre com `texto`, `en` e `es`.
 2. `git push` em `build/v2-universal`: publica a OTA do Raspberry e gera a imagem (cerca de 5 minutos).
 3. Orange e NanoPi, push normal: publica a OTA e recompila as imagens completas (cerca de 1h20 cada família).
 4. Orange e NanoPi, só OTA: commit com `[skip ci]` e, em Actions, rode `v2-orangepi-ota.yml` ou `v2-nanopi-ota.yml` no ramo certo.
@@ -40,7 +41,9 @@ PU2PNY_ADDR=127.0.0.1:8098 PU2PNY_DATA_DIR=/tmp/dados PU2PNY_MMDVM_DIR=/tmp/dado
    `v2-universal-ota`, `v2-orangepi-armv7-ota`, `v2-orangepi-arm64-ota`, `v2-nanopi-armv7-ota`, `v2-nanopi-arm64-ota`.
 
 As imagens ficam nos Releases `pu2pny-v2-rNN`, `pu2pny-v2-orangepi-rNN` e `pu2pny-v2-nanopi-rNN`.
-O site darionunes.com.br pega sozinho a versão mais nova de cada família.
+O site darionunes.com.br pega sozinho a versão mais nova de cada família. Não mude o nome das tags, dos arquivos nem dos `BUILD-INFO`.
+Se a mudança mexer em `.github/workflows`, envie isso antes, em um commit separado com `[skip ci]`: o GitHub pode recusar criar o Release quando o último commit muda workflow.
+Nas Orange e NanoPi, a OTA leva também MMDVM-Host, DMRGateway e NextionDriver. A OTA rápida reaproveita `radio-<arch>.tar.gz` da última montagem; se `buildroot/external-v2` mudou, ela não publica e a OTA sai no fim da montagem das imagens.
 
 **Não torne o repositório privado:** os hotspots instalados baixam a atualização dos Releases públicos.
 
@@ -57,14 +60,45 @@ Código em `daemon/panel_auth.go`; janela em `web-ui/src/components/PanelPasswor
 
 Com o cabo funcionando, a rede própria `PU2PNY-V2` desliga (`ownNetworkOff`, em `wifi.go`). Fica ligada até terminar a primeira configuração e volta se o cabo parar.
 
+## Idiomas (R30): regra obrigatória
+O painel é escrito em português. A tradução é automática e fica em `web-ui/src/i18n/`:
+
+- `phrases.ts`: cada texto do painel e do hotspot, com inglês e espanhol. As partes que mudam viram `{0}`, `{1}`.
+- `auto.ts`: troca o texto na hora em que ele vai para a tela, inclusive as mensagens que vêm do programa em Go. Fora de uma tela, use `t('texto')`.
+- `ci/test-i18n.mjs`: **impede a publicação** se faltar tradução. Nome próprio, comando ou palavra igual nos três idiomas vai em `ci/i18n-same.json`.
+- Texto escrito por pessoas (conversa, nome, cidade, terminal) precisa de `data-raw` no elemento, para nunca ser traduzido.
+- Mensagem do Go montada com `+` não é conferida pelo teste. Cadastre a frase inteira com `{0}`.
+
+## APRS ao vivo (R30)
+- Fonte: a própria rede APRS-IS, sem chave e sem site de terceiros. O `2pny-aprs` pede um filtro `r/lat/lon/km` em volta do hotspot e grava as estações só na memória (`/run/2pny/aprs-stations.json`, até 300, por 3 horas).
+- O painel lê `/api/aprs/stations` a cada 4 segundos e desenha com Leaflet e OpenStreetMap. O mapa só é carregado na página APRS.
+- Sem latitude e longitude salvas não há filtro, e o mapa pede os dados. A rede não manda o passado: a estação aparece quando transmite.
+- Comentário de estação vem de fora: só entra na página como texto (`textContent`).
+- O OpenStreetMap recusa pedidos sem origem. Como o painel usa `Referrer-Policy: same-origin`, o mapa define `referrerPolicy` nos quadros.
+
+## Direct (R30)
+- Estado: `on`, `busy`, `off`. Em `busy` as mensagens chegam, a chamada é recusada como ocupado e vira chamada perdida uma vez.
+- Contatos e grupos ficam em `direct.json`. **A conversa nunca vai para o cartão**: vive na memória e some ao encerrar a chamada ou reiniciar.
+- Cada hotspot informa o protocolo em uso. Se for diferente, o painel avisa antes de chamar, também em grupo. O cross mode ainda **não existe**: o aviso diz "em breve".
+- Em Ao Vivo, o ícone de pessoa salva indicativo e nome nos contatos (`SaveContact.tsx`).
+
+## Orange Pi e NanoPi: correções da R29, incluídas na R30
+- `iw reg reload` no `S50pu2pny`: o cfg80211 é embutido e procura as regras de rádio antes de o cartão montar. A Orange Pi Zero (kernel 6.6.3) precisa também do certificado `wens.hex`.
+- `single_dhcp`: só um pedido de IP no cabo. `pu2pny-mac`: endereço Wi-Fi fixo no AP6212.
+- `CONFIG_MOTORCOMM_PHY` (cabo da Zero 3), `RUNTIME_UARTS=8`, firmware dos adaptadores USB, `BOOTDELAY=-2` na Zero 2W, `xombe` sem biblioteca externa.
+- No ramo da Raspberry o `xombe` ainda procura `libxombe.so` e não abre. Nada usa o `xombe` hoje. Corrija isso antes de começar o cross mode.
+
 ## Regras do dono
 - Avisos só dizem "Conectado" depois de confirmação real.
 - Nada de amarelo no aviso de atualização: usar a cor do sistema.
 - A caixa de mensagem do Direct fica presa no rodapé da conversa.
 - Ao encerrar a chamada privada, conversa e anexos somem do hotspot.
-- Textos simples, para radioamador.
+- Textos simples, para radioamador, sempre em português, inglês e espanhol.
+- Contatos ficam salvos; conversa não.
+- Todo aviso que fica na tela tem um X para fechar.
 
 ## O que falta
+0. Nada da R29 e da R30 foi testado em aparelho: mapa APRS com a rede real, Ocupado entre dois hotspots, e nenhuma Orange Pi ou NanoPi foi ligada na bancada.
 1. Testar em aparelho real, em cada família: OTA, senha, recuperação pela tomada, cabo com Wi-Fi próprio desligado, rádio e chamada privada com anexo.
 2. Celular real com o teclado aberto na página Direct.
 3. Assinatura digital da atualização, só depois dos testes acima. Um erro aqui impede todos os aparelhos de atualizar.

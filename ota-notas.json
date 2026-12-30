@@ -1,18 +1,42 @@
 {
-  "revisao": "R29",
-  "titulo": "Rede mais estável em Orange Pi e NanoPi",
+  "revisao": "R30",
+  "titulo": "Mapa APRS ao vivo, contatos e idiomas",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "O Wi-Fi agora usa as regras do Brasil."
+      "tipo": "Novo",
+      "texto": "O mapa do APRS mostra ao vivo as estações em volta do hotspot. Preencha sua latitude e longitude.",
+      "en": "The APRS map shows the stations around the hotspot live. Fill in your latitude and longitude.",
+      "es": "El mapa de APRS muestra en vivo las estaciones alrededor del hotspot. Completa tu latitud y longitud."
     },
     {
-      "tipo": "Corrigido",
-      "texto": "O hotspot mantém o mesmo endereço na rede depois de desligar e ligar."
+      "tipo": "Novo",
+      "texto": "Em Ao Vivo, um toque no ícone de pessoa salva o operador nos contatos da chamada privada.",
+      "en": "In Live, one tap on the person icon saves the operator to your private call contacts.",
+      "es": "En En Vivo, un toque en el icono de persona guarda al operador en los contactos de la llamada privada."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "No Direct, escolha Disponível, Ocupado ou Desconectado. O painel avisa se o contato está em outro protocolo.",
+      "en": "In Direct, choose Available, Busy or Disconnected. The panel warns you if the contact is on another protocol.",
+      "es": "En Direct, elige Disponible, Ocupado o Desconectado. El panel avisa si el contacto está en otro protocolo."
     },
     {
       "tipo": "Melhorado",
-      "texto": "As próximas atualizações também levam os programas do rádio, sem gravar o cartão de novo."
+      "texto": "Os contatos ficam salvos, mas as conversas não. Os avisos do Direct têm um X para fechar.",
+      "en": "Contacts stay saved, but conversations do not. Direct notices have an X to close them.",
+      "es": "Los contactos quedan guardados, pero las conversaciones no. Los avisos de Direct tienen una X para cerrar."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "Em inglês e espanhol, o painel não mistura mais palavras em português.",
+      "en": "In English and Spanish, the panel no longer mixes in Portuguese words.",
+      "es": "En inglés y español, el panel ya no mezcla palabras en portugués."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "Wi-Fi com as regras do Brasil e o mesmo endereço na rede depois de desligar e ligar.",
+      "en": "Wi-Fi with the Brazilian rules, and the same network address after turning it off and on.",
+      "es": "Wi-Fi con las reglas de Brasil y la misma dirección en la red tras apagar y encender."
     }
   ]
 }

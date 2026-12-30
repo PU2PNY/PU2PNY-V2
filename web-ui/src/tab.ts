@@ -1,3 +1,5 @@
+import { t } from './i18n';
+
 // A aba do navegador mostra o que acontece: chamada tocando, quem fala e mensagens novas.
 const BASE = document.title || 'PU2PNY-V2';
 let icon: HTMLLinkElement | null = null;
@@ -22,7 +24,8 @@ function setIcon(color: string) {
 }
 
 /** text vazio volta ao normal; blink alterna o título e o ícone. */
-export function tabNotice(text: string, color = '', blink = false) {
+export function tabNotice(raw: string, color = '', blink = false) {
+  const text = t(raw);
   const key = `${text}|${color}|${blink}`;
   if (key === shown) return;
   shown = key;

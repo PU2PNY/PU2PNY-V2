@@ -1,7 +1,7 @@
 import { api, postJSON } from './api';
 import { findMoved, openMoved } from './moved';
 
-export interface Change { kind: string; text: string }
+export interface Change { kind: string; text: string; en?: string; es?: string }
 export interface UpdateInfo { currentRev: string; latestRev: string; available: boolean; current: string; latest: string; changes: Change[]; title: string; staged: boolean; backups: string[]; checkError: string }
 export type Phase = 'closed' | 'checking' | 'none' | 'found' | 'offline' | 'downloading' | 'ready' | 'backup' | 'installing' | 'restarting' | 'done' | 'error' | 'setup';
 export type Kind = 'update' | 'rollback' | 'reboot';

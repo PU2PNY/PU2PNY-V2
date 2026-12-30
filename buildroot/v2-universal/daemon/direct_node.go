@@ -46,6 +46,7 @@ type directPeer struct {
 	searched time.Time
 	misses   int
 	busy     bool
+	proto    string
 	lastSeen time.Time
 	rtt      time.Duration
 }
@@ -97,7 +98,7 @@ type directIntro struct {
 type directHost interface {
 	Proto() string
 	CanUse(proto string) bool
-	Policy(from string, inv directInvite) string // ask, accept or refuse
+	Policy(from string, inv directInvite) string // ask, accept, busy or refuse
 	KnownKeys(name string) (ed, x string)
 	TakeRadio(id, proto string, out func([]byte)) error // stops the gateway and listens in its place
 	Deliver(proto string, frame []byte)
@@ -108,6 +109,7 @@ type directHost interface {
 
 type directNode struct {
 	mu        sync.Mutex
+	busySID   string // last call refused because the operator chose busy
 	host      directHost
 	times     directTimes
 	keys      directKeys
@@ -537,33 +539,45 @@ func (n *directNode) busyFor(who string) bool {
 	n.mu.Lock()
 	in := n.session != nil || n.incoming != nil
 	n.mu.Unlock()
-	return in && n.host.Policy(who, directInvite{}) != "refuse"
+	policy := n.host.Policy(who, directInvite{})
+	return policy == "busy" || (in && policy != "refuse")
 }
 
 // status asks the hotspot of a contact whether it is there, and whether it is in a call.
-func (n *directNode) status(name string) (online, busy bool) {
+func (n *directNode) status(name string) (online, busy bool, proto string) {
 	if n.useServer {
 		if m, err := n.lookup(name); err == nil {
-			return true, m.Busy
+			return true, m.Busy, knownMode(m.Protocol)
 		}
 	}
 	p := n.linked(name)
 	if p == nil {
-		return false, false
+		return false, false, ""
 	}
 	asked := time.Now()
 	n.control(p, directInvite{Type: "status?"})
 	for time.Since(asked) < n.times.relay/2 && !n.stopped() {
 		time.Sleep(20 * time.Millisecond)
 		n.mu.Lock()
-		seen, b := p.lastSeen.After(asked), p.busy
+		seen := p.lastSeen.After(asked)
 		n.mu.Unlock()
 		if seen {
 			time.Sleep(20 * time.Millisecond)
-			return true, b
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			return true, p.busy, p.proto
 		}
 	}
-	return false, false
+	return false, false, ""
+}
+
+// knownMode does not let any text from the other side reach the panel.
+func knownMode(s string) string {
+	switch s = strings.ToUpper(s); s {
+	case "DMR", "DSTAR", "YSF", "P25", "NXDN", "M17", "FM", "POCSAG":
+		return s
+	}
+	return ""
 }
 
 // linked answers whether there is an open direct path right now.
@@ -987,10 +1001,10 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		if n.busyFor(p.name) {
 			why = "busy"
 		}
-		n.control(p, directInvite{Type: "status", Why: why})
+		n.control(p, directInvite{Type: "status", Why: why, Proto: n.host.Proto()})
 	case "status":
 		n.mu.Lock()
-		p.busy = m.Why == "busy"
+		p.busy, p.proto = m.Why == "busy", knownMode(m.Proto)
 		n.mu.Unlock()
 	case "invite":
 		if len(m.Members) > directMaxPeople || directModes[m.Proto].host == 0 {
@@ -1017,6 +1031,17 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 			policy := n.host.Policy(p.name, m)
 			if policy == "refuse" {
 				n.control(p, directInvite{SID: m.SID, Type: "refuse", Why: "refused"})
+				return
+			}
+			if policy == "busy" { // chosen by the operator: it is told once as a missed call
+				n.control(p, directInvite{SID: m.SID, Type: "refuse", Why: "busy"})
+				n.mu.Lock()
+				news := n.busySID != m.SID
+				n.busySID = m.SID
+				n.mu.Unlock()
+				if news {
+					n.host.Changed("missed", p.name)
+				}
 				return
 			}
 			n.meetOthers(m)
@@ -1293,7 +1318,7 @@ func (n *directNode) tick() {
 	}
 }
 
-var directReasons = map[string]string{"offline": "não está disponível para chamadas agora", "refused": "recusou a chamada", "busy": "está em outra chamada",
+var directReasons = map[string]string{"offline": "não está disponível para chamadas agora", "refused": "recusou a chamada", "busy": "está ocupado agora",
 	"mode": "não tem este modo configurado", "no_answer": "não atendeu", "left": "saiu da chamada"}
 
 func (n *directNode) reason(s *directSession) string {

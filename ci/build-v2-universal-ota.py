@@ -25,12 +25,12 @@ KINDS = ("Novo", "Corrigido", "Melhorado")
 def load_notes(previous: Path | None, version: str) -> tuple[str, list[dict]]:
     data = json.loads(NOTES.read_text(encoding="utf-8"))
     title = data["titulo"].strip()
-    changes = [{"kind": c["tipo"], "text": c["texto"].strip()} for c in data["mudancas"]]
+    changes = [{"kind": c["tipo"], "text": c["texto"].strip(), "en": c["en"].strip(), "es": c["es"].strip()} for c in data["mudancas"]]
     assert 0 < len(title) <= 90, "titulo: 1 a 90 letras"
     assert changes, "liste pelo menos uma mudança em ota-notas.json"
     for c in changes:
         assert c["kind"] in KINDS, f"tipo deve ser um de {KINDS}"
-        assert 0 < len(c["text"]) <= 140, "texto: 1 a 140 letras"
+        assert all(0 < len(c[k]) <= 140 for k in ("text", "en", "es")), "texto, en e es: 1 a 140 letras"
     if previous and previous.is_file():
         old = json.loads(previous.read_text(encoding="utf-8"))
         assert old.get("version") == version or old.get("changes") != changes, \
