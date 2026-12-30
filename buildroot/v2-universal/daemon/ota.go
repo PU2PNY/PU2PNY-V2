@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,6 +129,33 @@ type otaManifest struct {
 	Kind     string `json:"kind,omitempty"` // Correção or Adição de serviço
 	// Plain-language list shown to the operator.
 	Changes []otaChange `json:"changes,omitempty"`
+	// This version and the past ones, newest first.
+	History []otaRelease `json:"history,omitempty"`
+}
+
+type otaRelease struct {
+	Revision string      `json:"revision"`
+	Changes  []otaChange `json:"changes"`
+}
+
+func revNumber(s string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(s, "R"))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// missedReleases lists what came after the installed version, for who skipped updates.
+func missedReleases(h []otaRelease, installed string) []otaRelease {
+	out := []otaRelease{}
+	from := revNumber(installed)
+	for _, r := range h {
+		if revNumber(r.Revision) > from {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 type otaChange struct {
@@ -523,6 +551,7 @@ func otaUpdateHandler(w http.ResponseWriter, r *http.Request) {
 			resp["available"] = m.Version != cur
 			resp["notes"] = m.Notes
 			resp["changes"] = m.Changes
+			resp["missed"] = missedReleases(m.History, currentRevision())
 			resp["releases"] = []map[string]any{{
 				"version":       m.Version,
 				"notes":         m.Notes,

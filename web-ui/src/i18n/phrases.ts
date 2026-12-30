@@ -1049,6 +1049,8 @@ export const PHRASES: Record<string, [string, string]> = {
   "minutos": ["minutes", "minutos"],
   "Minutos ou horas": ["Minutes or hours", "Minutos u horas"],
   "Quanto tempo": ["How long", "Cuánto tiempo"],
+  "Novidades de cada versão": ["What is new in each version", "Novedades de cada versión"],
+  "Você vai receber de uma vez o que saiu em {0} versões:": ["You will get at once what came out in {0} versions:", "Vas a recibir de una vez lo que salió en {0} versiones:"],
   "Outro tempo": ["Other time", "Otro tiempo"],
   "escolha um tempo de 1 minuto a 24 horas, ou sempre ligada": ["choose a time from 1 minute to 24 hours, or always on", "elige un tiempo de 1 minuto a 24 horas, o siempre encendida"],
   "A tela apaga após {0} horas sem conversa.": ["The screen turns off after {0} hours without conversation.", "La pantalla se apaga tras {0} horas sin conversación."],

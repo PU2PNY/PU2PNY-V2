@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { movedUrl } from '../moved';
-import { Change, checkUpdate, closeUpdate, install, fullVer, Phase, startDownload, subscribeUpdate, UpdateState } from '../update';
+import { Change, checkUpdate, closeUpdate, install, fullVer, Phase, startDownload, subscribeUpdate, UpdateInfo, UpdateState } from '../update';
 import { Working } from './Working';
 
 const WORKING: Phase[] = ['checking', 'downloading', 'backup', 'installing', 'restarting'];
@@ -9,6 +9,22 @@ export function useUpdate(): UpdateState {
   const [s, set] = useState<UpdateState>(null as any);
   useEffect(() => subscribeUpdate(set), []);
   return s;
+}
+
+/** O que muda para esta pessoa: a versão nova e, se ela pulou alguma, também as que perdeu. */
+export function News({ info }: { info: UpdateInfo }) {
+  if (info.missed.length < 2) return <ChangeList items={info.changes} />;
+  return (
+    <div class="news" tabIndex={0} role="group" aria-label="Novidades de cada versão">
+      <p class="dim">{`Você vai receber de uma vez o que saiu em ${info.missed.length} versões:`}</p>
+      {info.missed.map((r) => (
+        <section key={r.revision}>
+          <h3 data-raw>{r.revision}</h3>
+          <ChangeList items={r.changes} />
+        </section>
+      ))}
+    </div>
+  );
 }
 
 export function ChangeList({ items }: { items: Change[] }) {
@@ -31,7 +47,7 @@ export function UpdateBanner() {
       <svg class="upd-ico" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0 4.500-4.500M12 15l-4.500-4.500M5 20h14" /></svg>
       <div class="upd-text">
         <strong>Nova atualização {fullVer(u.info.latestRev, u.info.latest)}</strong>
-        <ChangeList items={u.info.changes} />
+        <News info={u.info} />
       </div>
       <div class="btn-row">
         {u.info.staged
@@ -91,7 +107,7 @@ export function UpdateDialog() {
       )}
       {phase === 'found' && (
         <>
-          <ChangeList items={u.info.changes} />
+          <News info={u.info} />
           <div class="btn-row end">
             <button type="button" class="btn" onClick={closeUpdate}>Sair</button>
             {u.info.staged

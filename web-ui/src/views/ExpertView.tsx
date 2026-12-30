@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, closeOp, ensurePassword, postJSON, startOp } from '../api';
 import { PowerPanel } from '../components/PowerPanel';
 import { VoicePanel } from '../components/VoicePanel';
-import { ChangeList, useUpdate } from '../components/Update';
+import { News, useUpdate } from '../components/Update';
 import { checkUpdate, install, reboot, rollbackTo, searchUpdate, fullVer, startDownload } from '../update';
 
 const QUICK_CMDS = [
@@ -195,7 +195,7 @@ export function ExpertView() {
           ) : info?.available ? (
             <>
               <strong>O que muda</strong>
-              <ChangeList items={info.changes} />
+              <News info={info} />
             </>
           ) : (
             <p style="margin:0 0 10px">Seu hotspot está atualizado.</p>

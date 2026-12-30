@@ -34,6 +34,7 @@ PU2PNY_ADDR=127.0.0.1:8098 PU2PNY_DATA_DIR=/tmp/dados PU2PNY_MMDVM_DIR=/tmp/dado
 
 ## Publicar
 1. Atualize `ota-notas.json`: nova revisão (R31...), título e mudanças com até 140 letras cada, diferentes das anteriores, sempre com `texto`, `en` e `es`.
+   Antes disso, copie as mudanças da versão publicada para o topo de `ota-historico.json`. O painel mostra dali as novidades de quem pulou versões, e o CI recusa a publicação se faltar.
 2. `git push` em `build/v2-universal`: publica a OTA do Raspberry e gera a imagem (cerca de 5 minutos).
 3. Orange e NanoPi, push normal: publica a OTA e recompila as imagens completas (cerca de 1h20 cada família).
 4. Orange e NanoPi, só OTA: commit com `[skip ci]` e, em Actions, rode `v2-orangepi-ota.yml` ou `v2-nanopi-ota.yml` no ramo certo.

@@ -14,6 +14,8 @@ import re
 import tarfile
 from pathlib import Path
 
+from ota_history import check_previous, history
+
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOTS = ("/www/", "/usr/local/bin/", "/usr/local/sbin/", "/etc/pu2pny/", "/etc/init.d/")
 EXEC_ROOTS = ("/usr/local/bin/", "/usr/local/sbin/", "/etc/init.d/")
@@ -33,6 +35,7 @@ def load_notes(previous: Path | None, version: str) -> tuple[str, list[dict]]:
         assert all(0 < len(c[k]) <= 140 for k in ("text", "en", "es")), "texto, en e es: 1 a 140 letras"
     if previous and previous.is_file():
         old = json.loads(previous.read_text(encoding="utf-8"))
+        check_previous(old, data["revisao"])
         assert old.get("version") == version or old.get("changes") != changes, \
             "ota-notas.json ainda descreve a atualização anterior; escreva o que mudou agora"
     return title, changes
@@ -107,6 +110,7 @@ def main() -> None:
         "sha256": sha,
         "notes": title,
         "changes": changes,
+        "history": history("raspberry", revision(), changes),
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"OTA_BUNDLE_OK files={len(files)} bytes={len(blob)} sha256={sha}")
