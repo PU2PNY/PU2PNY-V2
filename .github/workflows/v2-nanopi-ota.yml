@@ -41,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd web-ui && npm ci --no-audit --no-fund && npm run build)
+          node ci/test-i18n.mjs
 
       - name: Run Go & Python tests
         run: |
