@@ -1,7 +1,13 @@
 {
   "revisao": "R31",
-  "titulo": "Avisos de espera mais claros",
+  "titulo": "Mapa APRS e avisos mais claros",
   "mudancas": [
+    {
+      "tipo": "Melhorado",
+      "texto": "O mapa APRS tem símbolos novos, uma cor para cada tipo de estação, e os nomes não ficam mais uns sobre os outros.",
+      "en": "The APRS map has new symbols, one color for each station type, and names no longer sit on top of each other.",
+      "es": "El mapa APRS tiene símbolos nuevos, un color para cada tipo de estación, y los nombres ya no se enciman."
+    },
     {
       "tipo": "Melhorado",
       "texto": "As janelas de espera mostram um símbolo girando e dizem o que o hotspot está fazendo. Elas fecham sozinhas.",

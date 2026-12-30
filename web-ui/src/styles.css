@@ -883,11 +883,17 @@
   .ap-note { font-size: 12px; margin: 6px 0 0; }
   .ap-empty { padding: 28px 12px; text-align: center; }
   .ap-wrap { background: none; border: 0; }
-  .ap-mark { position: relative; display: grid; place-items: center; inline-size: 30px; block-size: 30px; border-radius: 50%; background: #fff; border: 2px solid #2f6690; box-shadow: 0 1px 4px rgb(0 0 0 / .4); }
-  .ap-mark i { font: normal 16px/1 sans-serif; }
-  .ap-mark b { position: absolute; inset-block-start: 30px; padding: 0 4px; border-radius: 3px; background: rgb(20 24 27 / .85); color: #fff; font: 700 10.5px/1.5 var(--mono); white-space: nowrap; }
+  .ap-mark { position: relative; display: grid; place-items: center; inline-size: 28px; block-size: 28px; }
+  .ap-mark i { display: grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .45); }
+  .ap-mark svg { display: block; }
+  .ap-mark b { position: absolute; inset-block-start: 29px; color: #1b1f22; font: 700 11px/1.4 var(--font, system-ui, sans-serif); white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  .ap-mark.quiet b { display: none; }
+  .ap-wrap:is(:hover, :focus-visible) { z-index: 9999 !important; }
+  .ap-wrap:is(:hover, :focus-visible) .ap-mark b { display: block; }
   .ap-mark.old { opacity: .6; }
-  .ap-mark.me { border-color: #1f8a4c; }
+  .ap-mark.me i { inline-size: 30px; block-size: 30px; }
+  /* sem a linha branca entre os quadros do mapa quando a tela usa zoom de 110%, 125%... */
+  .map-frame .leaflet-tile { inline-size: 257px !important; block-size: 257px !important; mix-blend-mode: normal !important; }
   .ap-card { display: grid; gap: 4px; color: #1b1f22; font-size: 13px; }
   .ap-card p { margin: 0; overflow-wrap: anywhere; }
   .ap-card small { color: #52595e; }
