@@ -32,6 +32,8 @@ const (
 	factoryPassword = "pu2pny73"
 	panelCookie     = "pu2pny_painel"
 	panelSession    = 12 * time.Hour
+	panelKeep       = 180 * 24 * time.Hour // device where the person chose to save the password
+	panelKeepMax    = 20                   // devices
 	panelMinLen     = 8
 	panelIter       = 20000
 	recoverBoots    = 5 // the 4 short ones and the one that stays on
@@ -55,6 +57,8 @@ type panelGate struct {
 	hashing  sync.Mutex // one at a time: a Pi Zero has a single core
 	sessions map[[32]byte]time.Time
 	tries    map[string]panelTry
+	kept     map[[32]byte]time.Time // saved devices; nil while the file was not read
+	keptFor  string                 // the password they belong to
 }
 
 var panel = panelGate{sessions: map[[32]byte]time.Time{}, tries: map[string]panelTry{}}
@@ -147,7 +151,66 @@ func (g *panelGate) failed(client string) {
 	g.tries[client] = t
 }
 
-func (g *panelGate) open(w http.ResponseWriter, client string, dropOthers bool) {
+// The saved device has a random key of its own. Neither the password nor that key are
+// written: only the fingerprint of the key, tied to the current password. Changing the
+// password, or recovering it by the power, ends all of them.
+type panelDevices struct {
+	For  string           `json:"for"`
+	Keys map[string]int64 `json:"keys"` // fingerprint: until when
+}
+
+func panelSecretMark() string {
+	s, err := loadPanelSecret()
+	if s == nil || err != nil {
+		return ""
+	}
+	h := sha256.Sum256(append([]byte("devices"), s.Hash...))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+func (g *panelGate) loadKeptLocked() {
+	mark := panelSecretMark()
+	if g.kept != nil && g.keptFor == mark {
+		return
+	}
+	g.kept, g.keptFor = map[[32]byte]time.Time{}, mark
+	var d panelDevices
+	b, err := os.ReadFile(setupStatePath("panel-devices.json"))
+	if err != nil || json.Unmarshal(b, &d) != nil || mark == "" || d.For != mark {
+		return
+	}
+	for k, until := range d.Keys {
+		if raw, err := base64.RawURLEncoding.DecodeString(k); err == nil && len(raw) == 32 {
+			g.kept[[32]byte(raw)] = time.Unix(until, 0)
+		}
+	}
+}
+
+func (g *panelGate) saveKeptLocked() {
+	for k, until := range g.kept {
+		if time.Now().After(until) {
+			delete(g.kept, k)
+		}
+	}
+	for len(g.kept) > panelKeepMax { // the oldest leaves
+		var old [32]byte
+		first := true
+		for k, until := range g.kept {
+			if first || until.Before(g.kept[old]) {
+				old, first = k, false
+			}
+		}
+		delete(g.kept, old)
+	}
+	d := panelDevices{For: g.keptFor, Keys: map[string]int64{}}
+	for k, until := range g.kept {
+		d.Keys[base64.RawURLEncoding.EncodeToString(k[:])] = until.Unix()
+	}
+	b, _ := json.Marshal(d)
+	_ = writeSetupState("panel-devices.json", b)
+}
+
+func (g *panelGate) open(w http.ResponseWriter, client string, dropOthers, keep bool) {
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	token := base64.RawURLEncoding.EncodeToString(raw)
@@ -161,9 +224,17 @@ func (g *panelGate) open(w http.ResponseWriter, client string, dropOthers bool) 
 			delete(g.sessions, k)
 		}
 	}
-	g.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(panelSession)
+	life := panelSession
+	if keep {
+		life = panelKeep
+		g.loadKeptLocked()
+		g.kept[sha256.Sum256([]byte(token))] = time.Now().Add(life)
+		g.saveKeptLocked()
+	} else {
+		g.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(life)
+	}
 	g.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: panelCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(panelSession.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: panelCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life.Seconds())})
 }
 
 func (g *panelGate) logged(r *http.Request) bool {
@@ -173,14 +244,24 @@ func (g *panelGate) logged(r *http.Request) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	until, ok := g.sessions[sha256.Sum256([]byte(c.Value))]
+	key := sha256.Sum256([]byte(c.Value))
+	until, ok := g.sessions[key]
+	if !ok {
+		g.loadKeptLocked()
+		until, ok = g.kept[key]
+	}
 	return ok && time.Now().Before(until)
 }
 
 func (g *panelGate) close(r *http.Request) {
 	if c, err := r.Cookie(panelCookie); err == nil {
 		g.mu.Lock()
-		delete(g.sessions, sha256.Sum256([]byte(c.Value)))
+		key := sha256.Sum256([]byte(c.Value))
+		delete(g.sessions, key)
+		if g.loadKeptLocked(); !g.kept[key].IsZero() {
+			delete(g.kept, key)
+			g.saveKeptLocked()
+		}
 		g.mu.Unlock()
 	}
 }
@@ -211,6 +292,7 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 		Action   string `json:"action"`
 		Password string `json:"password"`
 		New      string `json:"new"`
+		Keep     bool   `json:"keep"` // save on this device
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
@@ -256,11 +338,11 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "Não foi possível guardar a senha no cartão."})
 			return
 		}
-		panel.open(w, client, true)
+		panel.open(w, client, true, in.Keep)
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Senha do painel salva."})
 		return
 	}
-	panel.open(w, client, false)
+	panel.open(w, client, false, in.Keep)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

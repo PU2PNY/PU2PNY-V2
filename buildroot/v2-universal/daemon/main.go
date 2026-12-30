@@ -369,6 +369,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível ligar o rádio", "detail": strings.TrimSpace(out)})
 			return
 		}
+		screenAfterRadio()
 		writeJSON(w, 200, map[string]any{"ok": true, "operational": procAlive("MMDVM-Host"), "message": "Rádio ligado."})
 	case "factory-reset":
 		out, err := run(20*time.Second, "/usr/bin/python3", "/usr/local/sbin/2pny-config-tool", "reset")
@@ -425,7 +426,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "panel-devices.json", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -585,9 +586,6 @@ func main() {
 			restartRadio()
 			time.Sleep(2 * time.Second)
 			publishDisplayInfoMQTT()
-			if d := loadDisplayConfig(); d.Type == "nextion" && d.Connection == "modem" {
-				sendNextionModemFlush(c, d)
-			}
 		}
 	}()
 

@@ -4,7 +4,7 @@
 Bidirectional APRS-IS client with verified login gating, persistent outbox,
 bounded ACK retries, duplicate suppression and lightweight status.
 """
-import datetime,json,os,re,socket,time
+import datetime,json,math,os,re,socket,time
 from pathlib import Path
 
 STATE=Path("/var/lib/2pny")
@@ -15,7 +15,11 @@ STORE=STATE/"aprs-messages.json"
 OUTBOX=STATE/"aprs-outbox"
 ACKDIAG=RUN/"aprs-ack.json"
 STATIONS=RUN/"aprs-stations.json"
-MAX_STATIONS=300
+VIEW=RUN/"aprs-view.json"   # what the panel shows now; the daemon writes it
+MAX_STATIONS=1500
+VIEW_AGE=60
+MAX_RATE=30                 # positions a second: a busy area cannot take the processor from the radio
+TRAIL=30
 STATION_AGE=3*3600
 VERSION="0.3.28"
 MAX_MESSAGES=120
@@ -79,6 +83,40 @@ def map_filter(cfg):
     except (TypeError,ValueError):return ""
     if not(-90<=lat<=90 and -180<=lon<=180) or (lat==0 and lon==0):return ""
     return f"r/{lat:.4f}/{lon:.4f}/{km}"
+
+def view_filter(view,now):
+    """Area open on the panel, while somebody is looking at it."""
+    try:
+        if not 0<=now-float(view["at"])<=VIEW_AGE:return ""
+        n,w,s,e=(float(view[k]) for k in ("n","w","s","e"))
+    except (KeyError,TypeError,ValueError):return ""
+    if not(-90<=s<n<=90 and -180<=w<e<=180):return ""
+    return f"a/{n:.2f}/{w:.2f}/{s:.2f}/{e:.2f}"
+
+ALIAS=re.compile(r"(WIDE|TRACE|RELAY|ECHO|GATE|TCPIP|TCPXX|RFONLY|NOGATE|HOP|TEMP|[A-Z]{2}\d-)\d*",re.I)
+CALLSIGN=re.compile(r"[A-Z0-9]{3,9}(-[A-Z0-9]{1,2})?$")
+
+def heard_by(path):
+    """Radio way of a packet: repeaters (digipeaters) that passed it and the station that
+    put it in the internet. Empty when it did not go by radio."""
+    parts=[p.strip().upper() for p in path.split(",")[1:]]
+    if any(p.startswith(("TCPIP","TCPXX")) for p in parts):return []
+    q=next((i for i,p in enumerate(parts) if re.fullmatch(r"QA[A-Z]",p)),len(parts))
+    used=[i for i in range(q) if parts[i].endswith("*")]
+    out=[p.rstrip("*") for p in parts[:used[-1]+1]] if used else []
+    if q+1<len(parts) and parts[q] in ("QAR","QAO"):out.append(parts[q+1])
+    seen=[]
+    for c in out:
+        if CALLSIGN.match(c) and re.search(r"\d",c) and not ALIAS.match(c) and c not in seen:seen.append(c)
+    return seen[:6]
+
+def buddies(stations,now):
+    """Who heard somebody and has no known place yet: ask the network for them, wherever they are."""
+    out=[]
+    for st in reversed(list(stations.values())):
+        if now-st["at"]>1800 or len(out)>=20:break
+        out+=[c for c in st.get("via",[]) if c not in stations and c not in out]
+    return "b/"+"/".join(sorted(out[:20])) if out else ""
 
 def login_line(call,flt=""):
     # Port 14580 is bidirectional and already includes direct messages to the
@@ -162,13 +200,25 @@ def parse_station(line,deep=0):
         if not out or not name or not(-90<=out["lat"]<=90 and -180<=out["lon"]<=180):return None
     except (ValueError,IndexError):return None
     out["call"]=name[:9]
+    if deep==0 and kind not in ";)":
+        via=[c for c in heard_by(path) if c!=out["call"]]
+        if via:out["via"]=via
     out["lat"]=round(out["lat"],5);out["lon"]=round(out["lon"],5)
     out["comment"]="".join(c for c in out["comment"] if " "<=c<="~").strip()[:60]
     return out
 
 def keep_station(stations,st,now):
     if st.get("gone"):return stations.pop(st["call"],None) is not None
-    st["at"]=int(now);stations.pop(st["call"],None);stations[st["call"]]=st
+    st["at"]=int(now);old=stations.pop(st["call"],None)
+    if old:
+        way=old.get("trail") or [[old["lat"],old["lon"]]]
+        # About 50 m: a fixed station that rounds its place differently leaves no trail.
+        if abs(way[-1][0]-st["lat"])+abs(way[-1][1]-st["lon"])*math.cos(math.radians(st["lat"]))>.0005:
+            st["trail"]=(way+[[st["lat"],st["lon"]]])[-TRAIL:]
+        elif old.get("trail"):st["trail"]=way
+        # The copy that came by the internet does not erase who heard it by radio just now.
+        if "via" not in st and old.get("via") and now-old["at"]<30:st["via"]=old["via"]
+    stations[st["call"]]=st
     while len(stations)>MAX_STATIONS:stations.pop(next(iter(stations)))
     return True
 
@@ -386,6 +436,7 @@ def main():
     sock=None;tcp_connected=False;verified=False;login_started=0
     last_beacon=0;last_message_tx=0;last_rx=0;last_cfg=None;effective_server=""
     store=load_store();buf=b"";stations={};stations_dirty=True;last_stations=0;last_status=0;last_outbox_check=0;last_retry_check=0;last_error=""
+    sent_flt="";last_flt=0;area="";rate_at=0;rate_n=0
     for st in readj(STATIONS).get("stations") or []:
         if isinstance(st,dict) and st.get("call") and st.get("at"):stations[st["call"]]=st
     while True:
@@ -414,7 +465,9 @@ def main():
             sock=None;tcp_connected=False;verified=False;last_cfg=sig;buf=b"";last_error="";effective_server=""
 
         if not sock:
-            sock,effective_server,last_error=connect_aprs(call,server,port,flt)
+            area=view_filter(readj(VIEW),time.time()) if flt else ""
+            sent_flt=" ".join(x for x in (flt,area) if x);last_flt=time.time()
+            sock,effective_server,last_error=connect_aprs(call,server,port,sent_flt)
             if sock:
                 tcp_connected=True;verified=False;login_started=time.time();buf=b"";last_error=""
             else:
@@ -425,7 +478,7 @@ def main():
         now=time.time()
         auth_rejected=False
         try:
-            data=sock.recv(4096)
+            data=sock.recv(65536)
             if data==b"":raise ConnectionError("closed")
             buf+=data
             while b"\n" in buf:
@@ -442,7 +495,9 @@ def main():
                 last_rx=now
                 m=parse_message(line,call)
                 if not m:
-                    st=parse_station(line)
+                    if int(now)!=rate_at:rate_at=int(now);rate_n=0
+                    rate_n+=1
+                    st=parse_station(line) if rate_n<=MAX_RATE else None
                     if st and keep_station(stations,st,now):stations_dirty=True
                     continue
                 if m["type"]=="ack":
@@ -502,6 +557,19 @@ def main():
                     try:sock.close()
                     except Exception:pass
                     sock=None;tcp_connected=False;verified=False;effective_server="";continue
+
+            # The map moved, or somebody new was heard by a station of unknown place.
+            if flt and now-last_flt>=3:
+                area=view_filter(readj(VIEW),now)
+                want=" ".join(x for x in (flt,area,buddies(stations,now)) if x)
+                core=lambda x:[p for p in x.split() if not p.startswith("b/")]
+                if want!=sent_flt and (core(want)!=core(sent_flt) or now-last_flt>=30):
+                    try:send(sock,"#filter "+want);sent_flt=want;last_flt=now
+                    except Exception as exc:
+                        last_error=type(exc).__name__
+                        try:sock.close()
+                        except Exception:pass
+                        sock=None;tcp_connected=False;verified=False;effective_server="";continue
 
             if now-last_retry_check>=2:
                 try:

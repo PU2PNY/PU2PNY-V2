@@ -185,7 +185,7 @@ func TestR18ScreenIsChosenAlone(t *testing.T) {
 		{"new card, OLED", def, true, none, yes, true, "oled", 3},
 		{"new card, nothing", def, true, none, no, false, "none", 3},
 		{"new card, blank Nextion", def, true, blank, yes, false, "none", 3},
-		{"wrong layout fixed", nx, false, simple, no, true, "nextion", 2},
+		{"saved layout is never changed", nx, false, simple, no, false, "nextion", 3},
 		{"right layout kept", nx, false, l3, no, false, "nextion", 3},
 		{"no answer keeps the choice", nx, false, none, yes, false, "nextion", 3},
 		{"turned off by the owner", off, false, l3, yes, false, "none", 3},

@@ -873,7 +873,7 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 	case "send":
 		err, msg = sendChat(n, in.ID, in.Text), "Enviada."
 	case "read":
-		markChatRead(in.ID)
+		markChatRead(n, in.ID)
 	case "delete-chat":
 		erasePrivate(in.ID)
 		msg = "Conversa apagada deste hotspot."

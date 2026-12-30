@@ -11,23 +11,24 @@ const DISPLAY_TYPES = [
   { id: 'tft', label: 'TFT' },
 ];
 
-const SCREEN_TIMES: [number, string][] = [[10, '10 minutos'], [30, '30 minutos'], [60, '1 hora'], [0, 'Sempre ligada']];
+const SCREEN_TIMES: [number, string][] = [[30, '30 segundos'], [600, '10 minutos'], [1800, '30 minutos'], [3600, '1 hora'], [0, 'Sempre ligada']];
 
-/** Tempo de tela escolhido pela pessoa: de 1 minuto a 24 horas. */
-function OwnTime({ now, onSave }: { now: number; onSave: (minutes: number) => void }) {
-  const [unit, setUnit] = useState(now >= 60 && now % 60 === 0 ? 60 : 1);
+/** Tempo de tela escolhido pela pessoa: de 10 segundos a 24 horas. Tudo em segundos. */
+function OwnTime({ now, onSave }: { now: number; onSave: (seconds: number) => void }) {
+  const [unit, setUnit] = useState(now >= 3600 && now % 3600 === 0 ? 3600 : now % 60 === 0 && now ? 60 : now ? 1 : 60);
   const [n, setN] = useState(String(now ? now / unit : 5));
   const total = Number(n) * unit;
-  const ok = /^\d+$/.test(n) && total >= 1 && total <= 1440;
+  const ok = /^\d+$/.test(n) && total >= 10 && total <= 86400;
   return (
     <form class="own-time" onSubmit={(e) => { e.preventDefault(); if (ok) onSave(total); }}>
-      <input type="number" inputMode="numeric" min={1} max={unit === 60 ? 24 : 1440} step={1} value={n} aria-label="Quanto tempo" aria-invalid={!ok} onInput={(e: any) => setN(e.currentTarget.value)} />
-      <select value={unit} aria-label="Minutos ou horas" onChange={(e: any) => setUnit(Number(e.currentTarget.value))}>
-        <option value={1}>minutos</option>
-        <option value={60}>horas</option>
+      <input type="number" inputMode="numeric" min={unit === 1 ? 10 : 1} max={86400 / unit} step={1} value={n} aria-label="Quanto tempo" aria-invalid={!ok} onInput={(e: any) => setN(e.currentTarget.value)} />
+      <select value={unit} aria-label="Segundos, minutos ou horas" onChange={(e: any) => setUnit(Number(e.currentTarget.value))}>
+        <option value={1}>segundos</option>
+        <option value={60}>minutos</option>
+        <option value={3600}>horas</option>
       </select>
       <button type="submit" class="btn primary" disabled={!ok}>Aplicar</button>
-      {!ok && <span class="dim" role="alert">Escolha de 1 minuto a 24 horas.</span>}
+      {!ok && <span class="dim" role="alert">Escolha de 10 segundos a 24 horas.</span>}
     </form>
   );
 }
@@ -99,16 +100,17 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
   }
 
   const [pickTime, setPickTime] = useState(false);
-  async function screenTime(minutes?: number) {
+  async function screenTime(seconds?: number) {
     const op = startOp('Tempo de tela ligada', 'Aplicando...');
     try {
-      const r = await postJSON('/api/display/screen-on', minutes === undefined ? {} : { minutes }, 15000);
-      setCfg((c: any) => ({ ...c, screen_on_min: r.screen_on_min }));
+      const r = await postJSON('/api/display/screen-on', seconds === undefined ? {} : { seconds }, 15000);
+      setCfg((c: any) => ({ ...c, screen_on_min: r.screen_on_min, screen_on_sec: r.screen_on_sec || 0 }));
       op.done(r.message, 1500);
     } catch (e: any) { op.error(e.message); }
   }
 
-  const other = pickTime || !SCREEN_TIMES.some(([m]) => m === (cfg?.screen_on_min || 0));
+  const lit = cfg?.screen_on_sec || (cfg?.screen_on_min || 0) * 60; // segundos
+  const other = pickTime || !SCREEN_TIMES.some(([m]) => m === lit);
 
   const usbPorts: string[] = det?.nextion?.usb_ports || [];
   const radioCfg = dash?.config || {};
@@ -256,13 +258,13 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
               <div class="seg" role="group" aria-label="Tempo de tela ligada">
                 {(SCREEN_TIMES).map(([m, t]) => (
-                  <button key={m} type="button" class={!other && (cfg.screen_on_min || 0) === m ? 'active' : ''} aria-pressed={!other && (cfg.screen_on_min || 0) === m} onClick={() => { setPickTime(false); screenTime(m); }}>{t}</button>
+                  <button key={m} type="button" class={!other && lit === m ? 'active' : ''} aria-pressed={!other && lit === m} onClick={() => { setPickTime(false); screenTime(m); }}>{t}</button>
                 ))}
                 <button type="button" class={other ? 'active' : ''} aria-pressed={other} onClick={() => setPickTime(true)}>Outro tempo</button>
               </div>
-              {cfg.screen_on_min > 0 && <button type="button" class="btn sm" onClick={() => screenTime()}>Acender agora</button>}
+              {lit > 0 && <button type="button" class="btn sm" onClick={() => screenTime()}>Acender agora</button>}
             </div>
-            {other && <OwnTime key={cfg.screen_on_min} now={cfg.screen_on_min || 0} onSave={(m) => { setPickTime(false); screenTime(m); }} />}
+            {other && <OwnTime key={lit} now={lit} onSave={(m) => { setPickTime(false); screenTime(m); }} />}
             <p class="dim" style="margin:6px 0 0;font-size:12px">Conta a partir da última conversa. A tela acende sozinha quando alguém transmite. Vale na hora, sem reiniciar o rádio.</p>
           </div>
         )}

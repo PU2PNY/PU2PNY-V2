@@ -42,8 +42,11 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   useEffect(() => {
     loadChat();
     window.addEventListener('pny-direct', loadChat);
+    // Voltou para esta aba: só agora a pessoa viu o que chegou.
+    const back = () => { if (!document.hidden) loadChat(); };
+    document.addEventListener('visibilitychange', back);
     const iv = window.setInterval(() => { if (!document.hidden) loadChat(); }, 6000);
-    return () => { window.removeEventListener('pny-direct', loadChat); clearInterval(iv); };
+    return () => { window.removeEventListener('pny-direct', loadChat); document.removeEventListener('visibilitychange', back); clearInterval(iv); };
   }, [open]);
 
   // Logo depois de ligar, acompanha de segundo em segundo até ficar disponível.
@@ -325,13 +328,14 @@ function Messages({ list, files, group }: { list: any[]; files: any; group: bool
       {list.length === 0 && <p class="dx-empty">Nenhuma mensagem ainda. Só quem está nesta conversa consegue ler. A conversa não fica guardada: some ao encerrar a chamada ou reiniciar o hotspot.</p>}
       {list.map((m, i) => {
         const st = Object.values(m.state || {}) as string[];
-        const got = st.filter((x) => x === 'ok').length;
-        const label = st.includes('fail') ? 'não chegou: veja se o outro hotspot está atualizado' : st.includes('late') ? 'não entregue' : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
+        const got = st.filter((x) => x === 'ok' || x === 'read').length;
+        const seen = st.filter((x) => x === 'read').length;
+        const label = st.includes('fail') ? 'não chegou: veja se o outro hotspot está atualizado' : st.includes('late') ? 'não entregue' : seen && seen === st.length ? 'visualizada' : seen ? `visualizada por ${seen} de ${st.length}` : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
         return (
           <div key={m.id + m.from} class={`dx-msg ${m.mine ? 'mine' : ''}`}>
             {group && !m.mine && list[i - 1]?.from !== m.from && <b>{m.from}</b>}
             {m.file ? <FileCard m={m} st={files[`${m.from}/${m.id}`]} /> : <p data-raw>{m.text}</p>}
-            <small>{day(m.at)}{m.mine && ` · ${label}`}</small>
+            <small>{day(m.at)}{m.mine && <> · <span class={seen === st.length && seen ? 'dx-seen' : ''}>{got > 0 && <i aria-hidden="true">{got === st.length ? '✓✓ ' : '✓ '}</i>}<span>{label}</span></span></>}</small>
           </div>
         );
       })}

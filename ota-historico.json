@@ -1,5 +1,22 @@
 [
   {
+    "revisao": "R32",
+    "mudancas": [
+      {
+        "tipo": "Novo",
+        "texto": "Em Display, o botão Outro tempo deixa você escolher quanto a tela fica ligada, de 1 minuto a 24 horas.",
+        "en": "In Display, the Other time button lets you choose how long the screen stays on, from 1 minute to 24 hours.",
+        "es": "En Display, el botón Otro tiempo te deja elegir cuánto queda encendida la pantalla, de 1 minuto a 24 horas."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Quem ficou sem atualizar vê, daqui para frente, as novidades de todas as versões que perdeu, e não só da última.",
+        "en": "From now on, if you skipped updates, you see what changed in every version you missed, not just the last one.",
+        "es": "Desde ahora, si te saltaste actualizaciones, ves las novedades de todas las versiones, no solo de la última."
+      }
+    ]
+  },
+  {
     "revisao": "R31",
     "mudancas": [
       {

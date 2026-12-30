@@ -56,10 +56,30 @@ def main() -> int:
     assert m.map_filter({"latitude": -23.317, "longitude": -46.223}) == "r/-23.3170/-46.2230/50"
     assert m.map_filter({}) == "" and m.map_filter({"latitude": "x", "longitude": 1}) == ""
     assert m.login_line("PU2PNY-10").count("filter") == 0
+    # Links between stations, trail and the area open on the panel
+    hb = m.heard_by
+    assert hb("APRS,PY2AAA-3*,WIDE2-1,qAR,PY2IGT-10") == ["PY2AAA-3", "PY2IGT-10"]
+    assert hb("APRS,PY2AAA-3,WIDE1*,PY2BBB-1*,WIDE2*,qAO,PY2IGT") == ["PY2AAA-3", "PY2BBB-1", "PY2IGT"]
+    assert hb("APRS,WIDE1-1,WIDE2-1,qAR,PY2IGT") == ["PY2IGT"]
+    assert hb("APRS,TCPIP*,qAC,T2BR") == [] and hb("APRS,qAS,PY2X") == [] and hb("APRS") == [] and hb("APRS,qAR") == []
+    st = m.parse_station("PU2AAA-9>APDR16,PY2AAA-3*,qAR,PY2IGT:=2319.02S/04613.38W>")
+    assert st["via"] == ["PY2AAA-3", "PY2IGT"], st
+    assert "via" not in m.parse_station("PY2XX>APRS,qAR,PY2IGT:;REPETIDOR*111111z2319.02S/04613.38Wr")
     box = {}
-    for i in range(400):
+    P = lambda la, **k: dict({"call": "PU2AAA-9", "lat": la, "lon": -46.0}, **k)
+    m.keep_station(box, P(-23.0, via=["PY2IGT"]), 100); m.keep_station(box, P(-23.0001), 110)
+    assert "trail" not in box["PU2AAA-9"] and box["PU2AAA-9"]["via"] == ["PY2IGT"], box
+    assert m.buddies(box, 120) == "b/PY2IGT"
+    for i in range(50):
+        m.keep_station(box, P(-23.0 - i / 100), 200 + i * 60)
+    assert len(box["PU2AAA-9"]["trail"]) == m.TRAIL and box["PU2AAA-9"]["trail"][-1] == [-23.49, -46.0] and "via" not in box["PU2AAA-9"]
+    v = {"n": -22, "w": -47, "s": -24, "e": -45, "at": 1000}
+    assert m.view_filter(v, 1010) == "a/-22.00/-47.00/-24.00/-45.00"
+    assert m.view_filter(v, 1100) == "" and m.view_filter({}, 1) == "" and m.view_filter({**v, "n": -30}, 1010) == "" and m.view_filter({**v, "n": "x y"}, 1010) == ""
+    box = {}
+    for i in range(1700):
         m.keep_station(box, {"call": f"S{i}", "lat": 0, "lon": 0}, i)
-    assert len(box) == m.MAX_STATIONS and "S399" in box
+    assert len(box) == m.MAX_STATIONS and "S1699" in box
 
     print("PASS: APRS position formatting verified in software")
     return 0

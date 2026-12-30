@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,8 +32,11 @@ type chatMessage struct {
 	Text  string            `json:"text"`
 	At    string            `json:"at"`
 	Mine  bool              `json:"mine,omitempty"`
-	State map[string]string `json:"state,omitempty"` // for each recipient: wait, ok, late or fail
+	State map[string]string `json:"state,omitempty"` // for each recipient: wait, ok, read, late or fail
 	File  *chatFile         `json:"file,omitempty"`
+
+	seen map[string]bool // mine: who opened it before the file was complete
+	told bool            // from others: the sender already knows that it was seen
 }
 
 type chatConv struct {
@@ -285,6 +289,11 @@ func (a *directApp) Message(from string, kind byte, body []byte) {
 			}
 		}
 		chat.mu.Unlock()
+	case dkRead:
+		var ids []string
+		if json.Unmarshal(body, &ids) != nil || len(ids) > readBatch || !chatWasRead(from, ids) {
+			return
+		}
 	case dkFile:
 		onFileOffer(n, from, body)
 		return
@@ -424,13 +433,93 @@ func chatSnapshot(open string) map[string]any {
 	return out
 }
 
-func markChatRead(conv string) {
+const readBatch = 40 // ids in one packet
+
+var readRetry = []time.Duration{0, 1500 * time.Millisecond, 5 * time.Second}
+
+// markChatRead is called when the conversation is open on the screen. Who wrote is told.
+func markChatRead(n *directNode, conv string) {
+	chat.mu.Lock()
+	chat.loadLocked()
+	by := map[string][]string{}
+	if c := chat.convs[conv]; c != nil {
+		c.Unread = 0
+		for i := range c.Messages {
+			if m := &c.Messages[i]; !m.Mine && !m.told {
+				m.told = true
+				by[m.From] = append(by[m.From], m.ID)
+			}
+		}
+	}
+	chat.mu.Unlock()
+	if n == nil {
+		return
+	}
+	for who, ids := range by {
+		go tellRead(n, conv, who, ids)
+	}
+}
+
+// tellRead repeats the notice, because it has no confirmation: receiving it twice changes nothing.
+func tellRead(n *directNode, conv, who string, ids []string) {
+	for _, d := range loadDirectStore().Blocked {
+		if d == who {
+			return
+		}
+	}
+	p, err := n.quick(who)
+	if err != nil {
+		chat.mu.Lock()
+		if c := chat.convs[conv]; c != nil {
+			for i := range c.Messages {
+				for _, id := range ids {
+					if m := &c.Messages[i]; m.From == who && m.ID == id {
+						m.told = false // goes with the next one
+					}
+				}
+			}
+		}
+		chat.mu.Unlock()
+		return
+	}
+	for _, d := range readRetry {
+		time.Sleep(d)
+		if n.stopped() {
+			return
+		}
+		for l := ids; len(l) > 0; {
+			k := min(len(l), readBatch)
+			b, _ := json.Marshal(l[:k])
+			n.send(p, dkRead, b)
+			l = l[k:]
+		}
+	}
+}
+
+// chatWasRead accepts the notice only from who received the message.
+func chatWasRead(from string, ids []string) bool {
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
 	chat.loadLocked()
-	if c := chat.convs[conv]; c != nil && c.Unread > 0 {
-		c.Unread = 0
+	changed := false
+	for _, c := range chat.convs {
+		for i := range c.Messages {
+			m := &c.Messages[i]
+			st, sent := m.State[from]
+			if !m.Mine || !sent || st == "read" || !slices.Contains(ids, m.ID) {
+				continue
+			}
+			if m.File != nil && st != "ok" {
+				if m.seen == nil {
+					m.seen = map[string]bool{}
+				}
+				m.seen[from] = true
+				continue
+			}
+			m.State[from], changed = "read", true
+		}
 	}
+	return changed
 }
 
 func deleteChat(conv string) {

@@ -85,6 +85,18 @@ O painel é escrito em português. A tradução é automática e fica em `web-ui
 
 - Símbolos 3D (R31): `web-ui/src/assets/aprs-3d.webp`, ordem em `aprsIcons.ts`, modelos em `tools/aprs-3d`. Nomes que se encostam são escondidos por `tidy()` em `AprsMap.tsx`.
 
+- Área vista (R33): o painel manda os limites do mapa em `/api/aprs/stations?n=&s=&w=&e=`; o daemon grava `/run/2pny/aprs-view.json` e o `2pny-aprs` troca o filtro com `#filter` (`a/` da área e `b/` de quem ouviu alguém e não tem posição). Vale 60 s sem ninguém olhando. Máximo de 30 posições por segundo e 1500 estações.
+- Ligações: `via` (quem repetiu e quem pôs na internet) sai do caminho do pacote; `trail` guarda 30 pontos.
+
+## Tela (R33): a configuração salva manda
+- A MMDVM-Display só desenha a página de espera ao ligar e depois de uma conversa. Tudo que recarrega a página (busca, teste, religar o rádio) tem de terminar em `redrawIdle()`, uma vez só: a fila dela tem 2000 bytes.
+- Nada muda sozinho o que a pessoa salvou: `autoDetectDisplay` só age sem `display.json`; a proteção automática do DMR só age no valor padrão (360 ms).
+- `keepScreenPrograms` religa o programa da tela se ele parar.
+- Prova com o programa oficial: `PU2PNY_DISPLAY_BIN=<MMDVM-Display compilado> go test -run TestScreenComes` (precisa de mosquitto).
+
+## Senha salva no aparelho (R33)
+- `panel-devices.json` guarda só a impressão da chave do aparelho, presa à senha atual. Trocar ou recuperar a senha apaga todos. Fora da cópia de segurança.
+
 ## Janelas de espera (R31)
 - Use `Working` e `useSlow` (`components/Working.tsx`): símbolo girando, texto do que está sendo feito e fechamento automático. Não existe mais "Continuar sem esperar" (pedido do Dario). "Fechar" só aparece se demorar demais, para ninguém ficar preso sem internet.
 

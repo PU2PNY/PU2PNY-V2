@@ -27,9 +27,32 @@ var (
 
 const screenMaxMin = 24 * 60 // longest time the person can choose
 
+const screenMinSec = 10
+
+func validScreenSeconds(s int) bool { return s >= screenMinSec && s <= screenMaxMin*60 }
+
+func (d DisplayConfig) screenFor() time.Duration {
+	if d.ScreenOnSec > 0 {
+		return time.Duration(d.ScreenOnSec) * time.Second
+	}
+	return time.Duration(d.ScreenOnMin) * time.Minute
+}
+
+// setScreenSeconds keeps whole minutes in the old field, which every version understands.
+func (d *DisplayConfig) setScreenSeconds(s int) {
+	d.ScreenOnMin, d.ScreenOnSec = (s+59)/60, 0
+	if s%60 != 0 {
+		d.ScreenOnSec = s
+	}
+}
+
 func validScreenTime(m int) bool { return m >= 0 && m <= screenMaxMin } // 0 = always lit
 
-func screenTimeText(m int) string {
+func screenTimeText(sec int) string {
+	if sec%60 != 0 {
+		return fmt.Sprintf("A tela apaga após %d segundos sem conversa.", sec)
+	}
+	m := sec / 60
 	switch {
 	case m == 0:
 		return "A tela fica sempre ligada."
@@ -104,7 +127,7 @@ func screenWake() {
 // screenStep decides once; superviseScreen calls it every few seconds.
 func screenStep(now time.Time) {
 	d := loadDisplayConfig()
-	if d.ScreenOnMin == 0 || (!hasNextion(d) && !hasOLED(d)) {
+	if d.screenFor() == 0 || (!hasNextion(d) && !hasOLED(d)) {
 		if screenIsDark() {
 			screenWake()
 		}
@@ -116,7 +139,7 @@ func screenStep(now time.Time) {
 		screenLast = now
 	}
 	send := false
-	if now.Sub(screenLast) >= time.Duration(d.ScreenOnMin)*time.Minute {
+	if now.Sub(screenLast) >= d.screenFor() {
 		if send = !screenDark || now.Sub(screenSentAt) >= screenResend; send {
 			screenDark, screenSentAt = true, now
 		}
@@ -128,9 +151,16 @@ func screenStep(now time.Time) {
 }
 
 func superviseScreen() {
+	var next time.Time
+	var wait time.Duration
 	for {
-		time.Sleep(5 * time.Second)
+		every := 5 * time.Second
+		if loadDisplayConfig().ScreenOnSec > 0 {
+			every = 2 * time.Second
+		}
+		time.Sleep(every)
 		screenStep(time.Now())
+		keepScreenPrograms(&next, &wait)
 	}
 }
 
@@ -145,22 +175,28 @@ func screenTimeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Minutes *int `json:"minutes"`
+		Seconds *int `json:"seconds"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil || (in.Minutes != nil && !validScreenTime(*in.Minutes)) {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "escolha um tempo de 1 minuto a 24 horas, ou sempre ligada"})
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil || (in.Minutes != nil && !validScreenTime(*in.Minutes)) ||
+		(in.Seconds != nil && *in.Seconds != 0 && !validScreenSeconds(*in.Seconds)) {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "escolha um tempo de 10 segundos a 24 horas, ou sempre ligada"})
 		return
 	}
 	d := loadDisplayConfig()
 	msg := "Tela ligada."
-	if in.Minutes != nil {
-		d.ScreenOnMin = *in.Minutes
+	if in.Minutes != nil && in.Seconds == nil {
+		s := *in.Minutes * 60
+		in.Seconds = &s
+	}
+	if in.Seconds != nil {
+		d.setScreenSeconds(*in.Seconds)
 		b, err := json.MarshalIndent(d, "", "  ")
 		if err != nil || writeSetupState("display.json", b) != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível salvar"})
 			return
 		}
-		msg = screenTimeText(d.ScreenOnMin)
+		msg = screenTimeText(*in.Seconds)
 	}
 	screenWake()
-	writeJSON(w, 200, map[string]any{"ok": true, "screen_on_min": d.ScreenOnMin, "message": msg})
+	writeJSON(w, 200, map[string]any{"ok": true, "screen_on_min": d.ScreenOnMin, "screen_on_sec": d.ScreenOnSec, "message": msg})
 }

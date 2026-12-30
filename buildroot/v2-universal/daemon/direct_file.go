@@ -288,7 +288,9 @@ func sendFile(n *directNode, conv, name, kind string, data []byte) error {
 			if c := chat.convs[conv]; c != nil {
 				for i := range c.Messages {
 					if q := &c.Messages[i]; q.Mine && q.ID == o.ID {
-						q.State[x] = state
+						if q.State[x] = state; state == "ok" && q.seen[x] {
+							q.State[x] = "read" // opened while it was still arriving
+						}
 					}
 				}
 			}

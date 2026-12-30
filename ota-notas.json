@@ -1,24 +1,48 @@
 {
-  "revisao": "R32",
-  "titulo": "Tempo de tela e novidades completas",
+  "revisao": "R33",
+  "titulo": "Nextion, rede APRS e mensagens visualizadas",
   "mudancas": [
     {
-      "tipo": "Novo",
-      "texto": "Em Display, o botão Outro tempo deixa você escolher quanto a tela fica ligada, de 1 minuto a 24 horas.",
-      "en": "In Display, the Other time button lets you choose how long the screen stays on, from 1 minute to 24 hours.",
-      "es": "En Display, el botón Otro tiempo te deja elegir cuánto queda encendida la pantalla, de 1 minuto a 24 horas."
+      "tipo": "Corrigido",
+      "texto": "A Nextion volta completa e com o brilho e o modelo que você salvou, depois de atualizar, reiniciar ou mexer na placa.",
+      "en": "The Nextion comes back complete, with the brightness and layout you saved, after an update, a restart or a board change.",
+      "es": "La Nextion vuelve completa, con el brillo y el modelo que guardaste, tras actualizar, reiniciar o cambiar algo en la placa."
     },
     {
       "tipo": "Novo",
-      "texto": "Quem ficou sem atualizar vê, daqui para frente, as novidades de todas as versões que perdeu, e não só da última.",
-      "en": "From now on, if you skipped updates, you see what changed in every version you missed, not just the last one.",
-      "es": "Desde ahora, si te saltaste actualizaciones, ves las novedades de todas las versiones, no solo de la última."
+      "texto": "O mapa APRS ouve a rede no lugar que você estiver vendo. Mova o mapa para acompanhar qualquer região.",
+      "en": "The APRS map listens to the network wherever you are looking. Move the map to follow any region.",
+      "es": "El mapa APRS escucha la red en el lugar que estés viendo. Mueve el mapa para seguir cualquier región."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Quando uma estação é ouvida, o mapa mostra a ligação até quem a recebeu e o trajeto de quem está andando.",
+      "en": "When a station is heard, the map shows the link to whoever received it, and the track of those on the move.",
+      "es": "Cuando se escucha una estación, el mapa muestra el enlace con quien la recibió y el trayecto de quien se mueve."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Para quem pulou versões: mapa APRS ao vivo em 3D, contatos salvos com um toque e painel em inglês e espanhol.",
-      "en": "If you skipped versions: live 3D APRS map, contacts saved with one tap, and the panel fully in English and Spanish.",
-      "es": "Si te saltaste versiones: mapa APRS en vivo en 3D, contactos con un toque y panel completo en inglés y español."
+      "texto": "Os símbolos do mapa APRS ficaram menores e crescem quando você aproxima. O nome fica ao lado.",
+      "en": "The APRS map symbols are smaller and grow as you zoom in. The name is shown beside them.",
+      "es": "Los símbolos del mapa APRS son más pequeños y crecen al acercar. El nombre aparece al lado."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "No Direct, a mensagem mostra quando foi visualizada. Os dois hotspots precisam desta versão.",
+      "en": "In Direct, a message shows when it has been seen. Both hotspots need this version.",
+      "es": "En Direct, el mensaje muestra cuándo fue visto. Los dos hotspots necesitan esta versión."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Marque Salvar a senha neste aparelho e o painel não pede a senha de novo por 6 meses.",
+      "en": "Check Save the password on this device and the panel will not ask for it again for 6 months.",
+      "es": "Marca Guardar la contraseña en este dispositivo y el panel no la pide de nuevo durante 6 meses."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "O tempo de tela ligada agora aceita segundos, a partir de 10.",
+      "en": "Screen on time now accepts seconds, from 10 up.",
+      "es": "El tiempo de pantalla encendida ahora acepta segundos, desde 10."
     }
   ]
 }

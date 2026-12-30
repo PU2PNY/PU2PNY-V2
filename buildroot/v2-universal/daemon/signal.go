@@ -91,6 +91,8 @@ const (
 	lossWindow  = 6
 	lossNeeded  = 3
 	lossMaxBuff = 600
+
+	defaultDMRJitter = 360
 	lossMinCall = 3.0 // seconds
 )
 
@@ -127,7 +129,7 @@ func noteNetworkLoss(mode string, loss, dur float64) {
 // effect the next time the radio starts, so the hotspot stays on the air.
 func applyDMRBuffer() {
 	c := loadConfig()
-	if !strings.EqualFold(c.Protocol, "DMR") || c.DMRJitter >= lossMaxBuff {
+	if !strings.EqualFold(c.Protocol, "DMR") || c.DMRJitter != defaultDMRJitter { // the owner chose another value
 		return
 	}
 	old := c.DMRJitter
