@@ -1,5 +1,52 @@
 [
   {
+    "revisao": "R33",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "A Nextion volta completa e com o brilho e o modelo que você salvou, depois de atualizar, reiniciar ou mexer na placa.",
+        "en": "The Nextion comes back complete, with the brightness and layout you saved, after an update, a restart or a board change.",
+        "es": "La Nextion vuelve completa, con el brillo y el modelo que guardaste, tras actualizar, reiniciar o cambiar algo en la placa."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "O mapa APRS ouve a rede no lugar que você estiver vendo. Mova o mapa para acompanhar qualquer região.",
+        "en": "The APRS map listens to the network wherever you are looking. Move the map to follow any region.",
+        "es": "El mapa APRS escucha la red en el lugar que estés viendo. Mueve el mapa para seguir cualquier región."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Quando uma estação é ouvida, o mapa mostra a ligação até quem a recebeu e o trajeto de quem está andando.",
+        "en": "When a station is heard, the map shows the link to whoever received it, and the track of those on the move.",
+        "es": "Cuando se escucha una estación, el mapa muestra el enlace con quien la recibió y el trayecto de quien se mueve."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Os símbolos do mapa APRS ficaram menores e crescem quando você aproxima. O nome fica ao lado.",
+        "en": "The APRS map symbols are smaller and grow as you zoom in. The name is shown beside them.",
+        "es": "Los símbolos del mapa APRS son más pequeños y crecen al acercar. El nombre aparece al lado."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "No Direct, a mensagem mostra quando foi visualizada. Os dois hotspots precisam desta versão.",
+        "en": "In Direct, a message shows when it has been seen. Both hotspots need this version.",
+        "es": "En Direct, el mensaje muestra cuándo fue visto. Los dos hotspots necesitan esta versión."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Marque Salvar a senha neste aparelho e o painel não pede a senha de novo por 6 meses.",
+        "en": "Check Save the password on this device and the panel will not ask for it again for 6 months.",
+        "es": "Marca Guardar la contraseña en este dispositivo y el panel no la pide de nuevo durante 6 meses."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "O tempo de tela ligada agora aceita segundos, a partir de 10.",
+        "en": "Screen on time now accepts seconds, from 10 up.",
+        "es": "El tiempo de pantalla encendida ahora acepta segundos, desde 10."
+      }
+    ]
+  },
+  {
     "revisao": "R32",
     "mudancas": [
       {

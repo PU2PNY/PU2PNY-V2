@@ -351,7 +351,7 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 func panelProtected(r *http.Request) (bool, error) {
 	free := map[string]bool{}
 	switch r.URL.Path {
-	case "/api/config/export", "/api/config/import", "/api/expert/terminal":
+	case "/api/config/export", "/api/config/import", "/api/expert/terminal", "/api/history/clear":
 		return true, nil
 	case "/api/config", "/api/expert/qrz":
 		return r.Method != http.MethodGet && r.Method != http.MethodHead, nil

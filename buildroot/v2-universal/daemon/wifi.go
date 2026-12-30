@@ -16,7 +16,7 @@ import (
 )
 
 // Wi-Fi manager for PU2PNY-V2 Universal:
-// - Persistent primary + backup Wi-Fi profiles (/var/lib/pu2pny/wifi-profiles.json)
+// - Persistent primary + 4 backup Wi-Fi profiles (/var/lib/pu2pny/wifi-profiles.json)
 // - Fast boot connect: primary -> backup -> automatic recovery AP (PU2PNY-V2)
 // - Background watchdog: auto-failover to backup or recovery AP on sustained disconnect
 // - Exact panel compatibility for both wizard.html and internet.html
@@ -32,7 +32,54 @@ type WifiProfile struct {
 type WifiProfilesStore struct {
 	Primary   *WifiProfile `json:"primary,omitempty"`
 	Secondary *WifiProfile `json:"secondary,omitempty"`
-	Country   string       `json:"country,omitempty"`
+	// Networks 3 to 5. Older versions ignore this field and go on with the first two.
+	Extra   []*WifiProfile `json:"extra,omitempty"`
+	Country string         `json:"country,omitempty"`
+}
+
+const wifiSlots = 5 // network 1 is the main one, 2 to 5 are backups
+
+func (st *WifiProfilesStore) slot(n int) **WifiProfile {
+	switch {
+	case n == 1:
+		return &st.Primary
+	case n == 2:
+		return &st.Secondary
+	case n > 2 && n <= wifiSlots:
+		for len(st.Extra) < wifiSlots-2 {
+			st.Extra = append(st.Extra, nil)
+		}
+		return &st.Extra[n-3]
+	}
+	return nil
+}
+
+type wifiSaved struct {
+	WifiProfile
+	slot int
+}
+
+// saved lists the networks in the order they are tried.
+func (st *WifiProfilesStore) saved() []wifiSaved {
+	var out []wifiSaved
+	for n := 1; n <= wifiSlots; n++ {
+		if p := *st.slot(n); p != nil && strings.TrimSpace(p.SSID) != "" {
+			out = append(out, wifiSaved{*p, n})
+		}
+	}
+	return out
+}
+
+// nearFirst puts first the networks that are in range, so that a hotspot carried
+// elsewhere does not wait for the ones left at home.
+func nearFirst(nets []wifiSaved, seen []ScannedNet) []wifiSaved {
+	near := map[string]bool{}
+	for _, n := range seen {
+		near[n.SSID] = true
+	}
+	out := append([]wifiSaved(nil), nets...)
+	sort.SliceStable(out, func(i, j int) bool { return near[out[i].SSID] && !near[out[j].SSID] })
+	return out
 }
 
 var (
@@ -155,7 +202,7 @@ func connectProfile(p WifiProfile, country string, timeoutSec int) (string, erro
 
 // bootNetworkManager: fast boot Wi-Fi bring-up:
 // 1. Try primary saved Wi-Fi
-// 2. If primary fails, try backup saved Wi-Fi
+// 2. If primary fails, try the backups, the ones in range first
 // 3. If neither succeeds (or none saved), start recovery AP PU2PNY-V2
 // 4. Periodically watch Wi-Fi health and failover/recover automatically
 func bootNetworkManager() {
@@ -163,32 +210,37 @@ func bootNetworkManager() {
 		wifiConnectMu.Lock()
 		defer wifiConnectMu.Unlock()
 		st := loadWifiProfiles()
-		hasPrimary := st.Primary != nil && strings.TrimSpace(st.Primary.SSID) != ""
-		hasSecondary := st.Secondary != nil && strings.TrimSpace(st.Secondary.SSID) != ""
+		nets := st.saved()
 		rounds := 1
-		if isBoot && (hasPrimary || hasSecondary) {
+		if isBoot && len(nets) > 0 {
 			// After a power outage, routers often take 1-3 minutes longer than the Pi.
 			// Stay in STA-only mode to avoid AP<->STA toggling that can wedge brcmfmac.
 			rounds = 6
 		}
+		began := time.Now()
 		for round := 1; round <= rounds; round++ {
-			if hasPrimary {
-				timeout := 20
-				if isBoot {
-					timeout = 25
-				}
-				setWifi("connecting", fmt.Sprintf("Conectando à rede principal %s (tentativa %d/%d)...", st.Primary.SSID, round, rounds), nil)
-				if ip, err := connectProfile(*st.Primary, st.Country, timeout); err == nil {
-					kickMDNS()
-					setWifi("connected", "Conectado a "+st.Primary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Primary.SSID, "ip": ip, "role": "primary"})
-					return
+			if round > 1 && time.Since(began) > 4*time.Minute {
+				break // with many networks saved, the own network must not take longer to open
+			}
+			order := nets
+			if len(nets) > 1 && !procAlive("hostapd") {
+				_, _ = run(3*time.Second, "ip", "link", "set", apIface, "up")
+				if out, err := run(8*time.Second, "iw", "dev", apIface, "scan"); err == nil {
+					order = nearFirst(nets, parseIWScan(out))
 				}
 			}
-			if hasSecondary {
-				setWifi("connecting", "Principal indisponível; conectando ao Wi-Fi backup "+st.Secondary.SSID+"...", nil)
-				if ip, err := connectProfile(*st.Secondary, st.Country, 20); err == nil {
+			for _, n := range order {
+				timeout, role := 20, "secondary"
+				if n.slot == 1 {
+					role = "primary"
+					if isBoot {
+						timeout = 25
+					}
+				}
+				setWifi("connecting", fmt.Sprintf("Conectando à rede Wi-Fi %d, %s (tentativa %d/%d)...", n.slot, n.SSID, round, rounds), nil)
+				if ip, err := connectProfile(n.WifiProfile, st.Country, timeout); err == nil {
 					kickMDNS()
-					setWifi("connected", "Conectado ao backup "+st.Secondary.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": st.Secondary.SSID, "ip": ip, "role": "secondary"})
+					setWifi("connected", "Conectado a "+n.SSID+" (IP "+ip+"). Acesse http://"+mdnsHost(), map[string]any{"ssid": n.SSID, "ip": ip, "role": role, "slot": n.slot})
 					return
 				}
 			}
@@ -225,7 +277,7 @@ func bootNetworkManager() {
 			continue
 		}
 		st := loadWifiProfiles()
-		hasSaved := (st.Primary != nil && st.Primary.SSID != "") || (st.Secondary != nil && st.Secondary.SSID != "")
+		hasSaved := len(st.saved()) > 0
 		_, _, _, staUp := wifiLinkMetrics()
 		apActive := procAlive("hostapd")
 		if ownNetworkOff() {
@@ -512,11 +564,14 @@ func joinNetworkTransactional(newProf WifiProfile) {
 				return
 			}
 		}
-		if st.Secondary != nil && st.Secondary.SSID != "" && st.Secondary.SSID != newProf.SSID {
-			if ip, rerr := connectProfile(*st.Secondary, country, 18); rerr == nil {
+		for _, n := range st.saved() {
+			if n.slot == 1 || n.SSID == newProf.SSID {
+				continue
+			}
+			if ip, rerr := connectProfile(n.WifiProfile, country, 18); rerr == nil {
 				cleanIP := strings.Split(ip, "/")[0]
-				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede backup "+st.Secondary.SSID+" ativada (IP "+cleanIP+").", map[string]any{
-					"ssid": st.Secondary.SSID, "ip": cleanIP, "failed_reason": err.Error(),
+				setWifi("error", "Falha em "+newProf.SSID+" ("+err.Error()+"). Rede backup "+n.SSID+" ativada (IP "+cleanIP+").", map[string]any{
+					"ssid": n.SSID, "ip": cleanIP, "failed_reason": err.Error(),
 				})
 				return
 			}
@@ -550,7 +605,13 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			"active_ssid": activeSSID,
 			"country":     st.Country,
 			"ap_active":   procAlive("hostapd"),
+			"slots":       wifiSlots,
 		}
+		nets := []any{}
+		for _, n := range st.saved() {
+			nets = append(nets, map[string]any{"slot": n.slot, "ssid": n.SSID, "label": n.Label})
+		}
+		resp["networks"] = nets
 		if st.Primary != nil && st.Primary.SSID != "" {
 			resp["primary"] = map[string]any{"ssid": st.Primary.SSID, "label": st.Primary.Label, "bssid": st.Primary.BSSID, "saved": true}
 		}
@@ -580,9 +641,22 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := loadWifiProfiles()
+	if in.Slot == 0 && in.Action != "set-label" {
+		in.Slot = 2 // pages of older versions only know the network 2
+	}
+	switch in.Action {
+	case "save-secondary", "remove-secondary", "switch", "save-backup", "remove-backup":
+		if in.Slot < 2 || in.Slot > wifiSlots {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
+			return
+		}
+	}
 	switch in.Action {
 	case "set-label":
-		p := map[int]*WifiProfile{1: st.Primary, 2: st.Secondary}[in.Slot]
+		var p *WifiProfile
+		if at := st.slot(in.Slot); at != nil {
+			p = *at
+		}
 		if p == nil {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "configure a rede antes de dar um nome"})
 			return
@@ -594,36 +668,35 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "label": p.Label, "message": "Nome da rede salvo."})
 
-	case "save-secondary":
+	case "save-secondary", "save-backup":
 		ssid := strings.TrimSpace(in.SSID)
 		if ssid == "" {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o nome da rede Wi-Fi 2"})
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o nome da rede (SSID)"})
 			return
 		}
-		st.Secondary = &WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Label: cleanWifiLabel(in.Label)}
+		*st.slot(in.Slot) = &WifiProfile{SSID: ssid, Password: in.Password, BSSID: strings.TrimSpace(in.BSSID), Label: cleanWifiLabel(in.Label)}
 		if err := saveWifiProfiles(st); err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar a rede Wi-Fi 2"})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar a rede Wi-Fi"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi 2 salva: " + ssid + "."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": fmt.Sprintf("Rede Wi-Fi %d salva: %s.", in.Slot, ssid)})
 
-	case "remove-secondary":
-		st.Secondary = nil
+	case "remove-secondary", "remove-backup":
+		*st.slot(in.Slot) = nil
 		if err := saveWifiProfiles(st); err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao remover a rede Wi-Fi 2"})
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao remover a rede Wi-Fi"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi 2 removida."})
+		writeJSON(w, 200, map[string]any{"ok": true, "message": fmt.Sprintf("Rede Wi-Fi %d removida.", in.Slot)})
 
 	case "switch":
-		if st.Secondary == nil || strings.TrimSpace(st.Secondary.SSID) == "" {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "rede Wi-Fi 2 não configurada"})
+		at := st.slot(in.Slot)
+		if *at == nil || strings.TrimSpace((*at).SSID) == "" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "esta rede Wi-Fi não está configurada"})
 			return
 		}
-		oldPrimary := st.Primary
-		newPrimary := *st.Secondary
-		st.Primary = &newPrimary
-		st.Secondary = oldPrimary
+		newPrimary := **at
+		*at, st.Primary = st.Primary, &newPrimary
 		if err := saveWifiProfiles(st); err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar troca de redes"})
 			return
@@ -638,10 +711,8 @@ func wifiProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"ok": true, "message": "Rede Wi-Fi já conectada."})
 			return
 		}
-		if st.Primary != nil && st.Primary.SSID != "" {
-			go joinNetworkTransactional(*st.Primary)
-		} else if st.Secondary != nil && st.Secondary.SSID != "" {
-			go joinNetworkTransactional(*st.Secondary)
+		if nets := st.saved(); len(nets) > 0 {
+			go joinNetworkTransactional(nets[0].WifiProfile)
 		}
 		writeJSON(w, 202, map[string]any{"ok": true, "message": "Seleção automática de Wi-Fi iniciada."})
 

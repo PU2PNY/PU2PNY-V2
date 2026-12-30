@@ -7,7 +7,7 @@ import { accessName } from '../components/AccessPanel';
 import { radioBusyNow } from '../watch';
 import { confirmLink } from '../linkwait';
 import { LinkBar } from '../components/LinkBar';
-import { ActivityByOperator } from '../components/ActivityByOperator';
+import { StationTable } from '../components/StationTable';
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const LABELS: Record<string, string> = {
@@ -146,7 +146,6 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
   const conn = dash?.connectivity || {};
   const tel = dash?.telemetry || {};
   const active = live?.active || null;
-  const history = Array.isArray(live?.history) ? live.history : [];
 
   const loadProfiles = () => {
     api('/api/protocol/profiles').then((d) => setProfiles(d.profiles || {})).catch(() => {});
@@ -460,7 +459,13 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
         </section>
       </div>
 
-      <ActivityByOperator mine={dash?.config?.callsign} lang={lang} history={history} onNavigate={onNavigate} />
+      <StationTable
+        scope="day"
+        title={tr(lang, 'recentQso')}
+        live={live}
+        dash={dash}
+        actions={() => <button type="button" class="btn sm" onClick={() => onNavigate('/history')}>Ver histórico completo</button>}
+      />
     </>
   );
 }
