@@ -883,15 +883,14 @@
   .ap-note { font-size: 12px; margin: 6px 0 0; }
   .ap-empty { padding: 28px 12px; text-align: center; }
   .ap-wrap { background: none; border: 0; }
-  .ap-mark { position: relative; display: grid; place-items: center; inline-size: 28px; block-size: 28px; }
-  .ap-mark i { display: grid; place-items: center; inline-size: 26px; block-size: 26px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .45); }
-  .ap-mark svg { display: block; }
-  .ap-mark b { position: absolute; inset-block-start: 29px; color: #1b1f22; font: 700 11px/1.4 var(--font, system-ui, sans-serif); white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
+  .ap-mark { position: relative; inline-size: 48px; block-size: 48px; }
+  .ap-mark i { display: block; inline-size: 48px; block-size: 48px; background-size: 400% 400%; background-repeat: no-repeat; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .35)); }
+  .ap-mark b { position: absolute; inset-block-start: 46px; inset-inline-start: 50%; transform: translateX(-50%); color: #1b1f22; font: 700 11px/1.4 var(--font, system-ui, sans-serif); white-space: nowrap; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; }
   .ap-mark.quiet b { display: none; }
   .ap-wrap:is(:hover, :focus-visible) { z-index: 9999 !important; }
   .ap-wrap:is(:hover, :focus-visible) .ap-mark b { display: block; }
   .ap-mark.old { opacity: .6; }
-  .ap-mark.me i { inline-size: 30px; block-size: 30px; }
+  .ap-mark.me i { scale: 1.2; transform-origin: 50% 80%; }
   /* sem a linha branca entre os quadros do mapa quando a tela usa zoom de 110%, 125%... */
   .map-frame .leaflet-tile { inline-size: 257px !important; block-size: 257px !important; mix-blend-mode: normal !important; }
   .ap-card { display: grid; gap: 4px; color: #1b1f22; font-size: 13px; }

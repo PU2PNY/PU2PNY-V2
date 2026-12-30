@@ -4,9 +4,9 @@
   "mudancas": [
     {
       "tipo": "Melhorado",
-      "texto": "O mapa APRS tem símbolos novos, uma cor para cada tipo de estação, e os nomes não ficam mais uns sobre os outros.",
-      "en": "The APRS map has new symbols, one color for each station type, and names no longer sit on top of each other.",
-      "es": "El mapa APRS tiene símbolos nuevos, un color para cada tipo de estación, y los nombres ya no se enciman."
+      "texto": "O mapa APRS mostra as estações em 3D e alta definição, e os nomes não ficam mais uns sobre os outros.",
+      "en": "The APRS map shows stations in 3D and high definition, and names no longer sit on top of each other.",
+      "es": "El mapa APRS muestra las estaciones en 3D y alta definición, y los nombres ya no se enciman."
     },
     {
       "tipo": "Melhorado",

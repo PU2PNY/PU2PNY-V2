@@ -210,5 +210,6 @@
 "D-Star REF",
 "D-Star XRF",
 "D-Star DCS",
-"RadioID"
+"RadioID",
+"*.webp"
 ]
