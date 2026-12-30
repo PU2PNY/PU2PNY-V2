@@ -11,6 +11,8 @@ import re
 import tarfile
 from pathlib import Path
 
+from ota_history import history
+
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_ROOTS = ("/www/", "/usr/local/bin/", "/usr/local/sbin/", "/etc/pu2pny/", "/etc/init.d/")
 EXEC_ROOTS = ("/usr/local/bin/", "/usr/local/sbin/", "/etc/init.d/")
@@ -119,6 +121,7 @@ def main() -> None:
         "sha256": sha,
         "notes": title,
         "changes": changes,
+        "history": history("orangepi", revision(), changes),
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"ORANGEPI_OTA_BUNDLE_OK arch={args.arch} channel={channel} files={len(files)} bytes={len(blob)} sha256={sha}")
