@@ -929,6 +929,11 @@
   .pw-forgot ol { margin: 8px 0; padding-inline-start: 20px; }
   .pw-forgot li { margin-block: 3px; }
   .pw-help p { margin: 0 0 8px; font-size: 13px; }
+  .working-head { display: flex; align-items: center; gap: 12px; }
+  dialog.pny-dialog .working-head h1 { margin: 0; }
+  .working { position: relative; flex: none; inline-size: 48px; block-size: 48px; display: grid; place-items: center; color: var(--accent); }
+  .working::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--surface-3); border-block-start-color: var(--accent); animation: updSpin 1s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .working::before { animation: none !important; border-color: var(--accent); } }
   .prog-track { block-size: 6px; background: var(--surface-3); border-radius: 999px; overflow: hidden; margin: 10px 0; }
   .prog-bar { block-size: 100%; background: var(--accent); transition: width .2s ease; }
   .prog-bar.indet { inline-size: 35%; animation: pnyindet 1.1s ease-in-out infinite alternate; }

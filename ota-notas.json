@@ -1,36 +1,18 @@
 {
-  "revisao": "R30",
-  "titulo": "Mapa APRS ao vivo, contatos e idiomas",
+  "revisao": "R31",
+  "titulo": "Avisos de espera mais claros",
   "mudancas": [
     {
-      "tipo": "Novo",
-      "texto": "O mapa do APRS mostra ao vivo as estações em volta do hotspot. Preencha sua latitude e longitude.",
-      "en": "The APRS map shows the stations around the hotspot live. Fill in your latitude and longitude.",
-      "es": "El mapa de APRS muestra en vivo las estaciones alrededor del hotspot. Completa tu latitud y longitud."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "Em Ao Vivo, um toque no ícone de pessoa salva o operador nos contatos da chamada privada.",
-      "en": "In Live, one tap on the person icon saves the operator to your private call contacts.",
-      "es": "En En Vivo, un toque en el icono de persona guarda al operador en los contactos de la llamada privada."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "No Direct, escolha Disponível, Ocupado ou Desconectado. O painel avisa se o contato está em outro protocolo.",
-      "en": "In Direct, choose Available, Busy or Disconnected. The panel warns you if the contact is on another protocol.",
-      "es": "En Direct, elige Disponible, Ocupado o Desconectado. El panel avisa si el contacto está en otro protocolo."
+      "tipo": "Melhorado",
+      "texto": "As janelas de espera mostram um símbolo girando e dizem o que o hotspot está fazendo. Elas fecham sozinhas.",
+      "en": "Waiting windows show a spinning symbol and say what the hotspot is doing. They close by themselves.",
+      "es": "Las ventanas de espera muestran un símbolo girando y dicen qué hace el hotspot. Se cierran solas."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Os contatos ficam salvos, mas as conversas não. Os avisos do Direct têm um X para fechar.",
-      "en": "Contacts stay saved, but conversations do not. Direct notices have an X to close them.",
-      "es": "Los contactos quedan guardados, pero las conversaciones no. Los avisos de Direct tienen una X para cerrar."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "Em inglês e espanhol, o painel não mistura mais palavras em português.",
-      "en": "In English and Spanish, the panel no longer mixes in Portuguese words.",
-      "es": "En inglés y español, el panel ya no mezcla palabras en portugués."
+      "texto": "Saiu o botão Continuar sem esperar. Se demorar demais, aparece Fechar para você seguir usando o painel.",
+      "en": "The Continue without waiting button is gone. If it takes too long, Close appears so you can keep using the panel.",
+      "es": "Se quitó el botón Continuar sin esperar. Si tarda demasiado, aparece Cerrar para seguir usando el panel."
     }
   ]
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { findMoved, movedUrl, openMoved } from '../moved';
+import { Working, useSlow } from './Working';
 
 const LINK_TEXT: Record<string, string> = { connected: 'conectado', connecting: 'conectando', running: 'em operação' };
 
@@ -18,6 +19,9 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
   const unreachable = down;
   const offline = loaded && !setup && conn.internet === false;
   const bad = !busy && (unreachable || offline);
+
+  // Sem rede por muito tempo a pessoa precisa entrar no painel para corrigir o Wi-Fi.
+  const slow = useSlow(open && bad, 20000);
 
   useEffect(() => {
     if (bad) {
@@ -75,14 +79,14 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
 
   const hide = () => { setDismissed(true); setOpen(false); };
   return (
-    <dialog ref={ref} class="pny-dialog" aria-labelledby="pny-conn-title" onCancel={(e) => { e.preventDefault(); hide(); }}>
-      <h1 id="pny-conn-title">{title}</h1>
+    <dialog ref={ref} class="pny-dialog" aria-labelledby="pny-conn-title" onCancel={(e) => { e.preventDefault(); if (!bad || slow || moved) hide(); }}>
+      <div class="working-head">{bad && !moved && <Working icon="radio" />}<h1 id="pny-conn-title">{title}</h1></div>
       <div class="prog-track"><div class={`prog-bar ${bad ? 'indet' : 'done'}`} /></div>
-      <p>{text}</p>
-      {bad && (
+      <p role="status">{text}</p>
+      {bad && (slow || moved) && (
         <div class="btn-row" style="justify-content:flex-end">
           {moved && <button type="button" class="btn sm primary" onClick={openMoved}>Abrir o painel</button>}
-          <button type="button" class="btn sm" onClick={hide}>Continuar sem esperar</button>
+          <button type="button" class="btn sm" onClick={hide}>Fechar</button>
         </div>
       )}
     </dialog>
