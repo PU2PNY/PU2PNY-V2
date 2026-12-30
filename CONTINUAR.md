@@ -52,7 +52,9 @@ Nas Orange e NanoPi, a OTA leva também MMDVM-Host, DMRGateway e NextionDriver. 
 - A página `darionunes.com.br/pu2pny-v2/` vem do Worker `darionunes-site` (Cloudflare). O código-fonte dele não está neste repositório.
 - Título, descrição, tabela de versões, seção Pi-Star/WPSD/J-Star e 5 dúvidas são acrescentados por um segundo Worker, `pu2pny-v2-seo` (cópia em `site/pu2pny-v2-seo.js`), na rota `darionunes.com.br/pu2pny-v2/`. Para desfazer, apague a rota. Se o site original for refeito com esses textos, apague a rota também, para não repetir.
 - Textos honestos: o projeto não é Pi-Star, WPSD nem J-Star, e não funciona no openSPOT.
-- Falha conhecida no `darionunes-site`: quando o GitHub recusa a consulta (erro 429) e aquele ponto da Cloudflare não tem cópia guardada, o site cai na reserva fixa R25, no número mostrado e no arquivo baixado. Na NanoPi, sem reserva, o download responde 404. Corrigir na função `procurar`/`versaoAtual`.
+- Versão mais nova no `darionunes-site` (corrigido em 30/12/2026): ele lê a `revision` do canal de OTA da placa (`<canal>/manifest.json`) e confere se a imagem daquela versão está completa; se ainda não está, usa a anterior completa. A lista do GitHub ficou só como segundo caminho, porque ela recusa a Cloudflare (erro 429). Sem resposta nenhuma, vale a última versão confirmada e, sem ela, o site pede para tentar de novo (503). Não existe mais reserva fixa R25.
+- Por isso, a tag da imagem tem que ser `pu2pny-v2-rN`, `pu2pny-v2-orangepi-rN` ou `pu2pny-v2-nanopi-rN`, com o mesmo N da `revision` da OTA.
+- Voltar atrás no `darionunes-site`: versão anterior `dc605273-533b-4a85-b3b9-d404f73ab9f6`.
 
 ## Senha do painel (R28)
 Código em `daemon/panel_auth.go`; janela em `web-ui/src/components/PanelPassword.tsx`; testes em `r28_test.go`.
