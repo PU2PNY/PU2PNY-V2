@@ -1071,6 +1071,8 @@
   .dx-msg.mine { align-self: flex-end; text-align: end; }
   .dx-msg.mine p { text-align: start; border-radius: 16px 4px 16px 16px; background: color-mix(in srgb, var(--brand) 26%, var(--surface)); }
   .dx-msg small { font-size: 11px; padding-inline: 4px; }
+  .dx-msg small i { font-style: normal; letter-spacing: -2px; margin-inline-end: 3px; }
+  .dx-seen { color: var(--accent); font-weight: 700; }
   .dx-compose { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin: 4px 12px 12px; padding: 7px; border-radius: 26px; border: 2px solid var(--brand); background: var(--surface); flex-shrink: 0; }
   .dx-compose:focus-within { box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 22%, transparent); }
   .dx-tool { inline-size: 40px; block-size: 44px; border: 0; border-radius: 50%; background: none; font-size: 21px; line-height: 1; cursor: pointer; flex-shrink: 0; }

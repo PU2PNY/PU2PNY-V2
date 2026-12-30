@@ -487,7 +487,7 @@ func (n *directNode) fromPeer(raw []byte, from *net.UDPAddr) {
 		n.onVoice(p.name, body)
 	case dkFileAck:
 		n.onFileAck(p.name, body)
-	case dkText, dkTextAck, dkGroup, dkFile, dkFileData:
+	case dkText, dkTextAck, dkRead, dkGroup, dkFile, dkFileData:
 		n.host.Message(p.name, h.kind, body)
 	}
 }

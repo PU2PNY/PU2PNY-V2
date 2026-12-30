@@ -1114,6 +1114,8 @@ export const PHRASES: Record<string, [string, string]> = {
   "Você aparece como ocupado. As chamadas não tocam.": ["You appear as busy. Calls do not ring.", "Apareces como ocupado. Las llamadas no suenan."],
   "ligado": ["on", "activado"],
   "desligado": ["off", "desactivado"],
+  "visualizada": ["seen", "visto"],
+  "visualizada por {0} de {1}": ["seen by {0} of {1}", "visto por {0} de {1}"],
   "entregue": ["delivered", "entregado"],
   "recusada": ["refused", "rechazada"],
   "payload inválido": ["invalid data", "datos inválidos"],
