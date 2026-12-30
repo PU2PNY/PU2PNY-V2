@@ -425,7 +425,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "setup-complete", "language", "voice.json", "memories.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "panel-devices.json", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil

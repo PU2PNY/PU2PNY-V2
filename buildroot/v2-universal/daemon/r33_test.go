@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -92,5 +95,101 @@ func TestDirectReadCrosses(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("o aviso não chegou")
+	}
+}
+
+func TestPanelSavedDevice(t *testing.T) {
+	h := panelTest(t)
+	forget := func() { // the hotspot restarted
+		panel.mu.Lock()
+		panel.sessions, panel.kept = map[[32]byte]time.Time{}, nil
+		panel.mu.Unlock()
+	}
+	forget()
+	a, b := &panelUser{h: h, remote: "192.168.0.9"}, &panelUser{h: h, remote: "192.168.0.8"}
+	in := func(u *panelUser) bool { c, _ := u.do("GET", "/api/config/export", ""); return c == 299 }
+	if c, s := a.do("POST", "/api/auth", `{"action":"login","password":"pu2pny73","new":"minhasenha1","keep":true}`); c != 200 || a.cookie.MaxAge != 180*24*3600 {
+		t.Fatal(c, s)
+	}
+	if c, _ := b.do("POST", "/api/auth", `{"action":"login","password":"minhasenha1"}`); c != 200 || b.cookie.MaxAge != 12*3600 || !in(a) || !in(b) {
+		t.Fatal("entrada comum")
+	}
+	raw := readFile(setupStatePath("panel-devices.json"))
+	if raw == "" || strings.Contains(raw, a.cookie.Value) || strings.Contains(raw, "minhasenha1") {
+		t.Fatal("a chave ou a senha foi escrita no cartão", raw)
+	}
+	if forget(); !in(a) || in(b) {
+		t.Fatal("depois de reiniciar, só o aparelho salvo entra")
+	}
+	if c, _ := b.do("POST", "/api/auth", `{"action":"login","password":"errada","keep":true}`); c != 403 || in(b) {
+		t.Fatal("senha errada")
+	}
+	// Leaving ends only this device, also after a restart.
+	c := &panelUser{h: h, remote: "192.168.0.7"}
+	c.do("POST", "/api/auth", `{"action":"login","password":"minhasenha1","keep":true}`)
+	old := *c.cookie
+	c.do("POST", "/api/auth", `{"action":"logout"}`)
+	c.cookie = &old
+	if forget(); in(c) || !in(a) {
+		t.Fatal("sair não valeu")
+	}
+	// A new password ends the saved devices.
+	b.do("POST", "/api/auth", `{"action":"change","password":"minhasenha1","new":"outrasenha2","keep":true}`)
+	if in(a) || !in(b) {
+		t.Fatal("a troca da senha não tirou o aparelho antigo")
+	}
+	if forget(); in(a) || !in(b) {
+		t.Fatal("voltou depois de reiniciar")
+	}
+	for i := 0; i < 30; i++ {
+		(&panelUser{h: h, remote: "192.168.0.6"}).do("POST", "/api/auth", `{"action":"login","password":"outrasenha2","keep":true}`)
+	}
+	if forget(); strings.Count(readFile(setupStatePath("panel-devices.json")), ":")-2 > panelKeepMax {
+		t.Fatal("aparelhos demais")
+	}
+	// Recovery by the power removes the password: nobody saved goes in.
+	x := &panelUser{h: h, remote: "192.168.0.5"}
+	x.do("POST", "/api/auth", `{"action":"login","password":"outrasenha2","keep":true}`)
+	_ = os.Remove(setupStatePath("auth.json"))
+	if in(x) {
+		t.Fatal("entrou sem senha criada")
+	}
+}
+
+func TestAprsAreaAndLinks(t *testing.T) {
+	os1, ov := aprsStationsPath, aprsViewPath
+	aprsStationsPath, aprsViewPath = t.TempDir()+"/s.json", t.TempDir()+"/v.json"
+	defer func() { aprsStationsPath, aprsViewPath = os1, ov; aprsView = aprsArea{} }()
+	_ = os.WriteFile(aprsStationsPath, []byte(`{"listening":true,"stations":[
+	 {"call":"PY2IGT","lat":-10,"lon":-40,"sym":"/&","at":4},{"call":"PY2DIG-3","lat":-23.4,"lon":-46.3,"sym":"/#","at":5},
+	 {"call":"PU2AAA-9","lat":-23.3,"lon":-46.2,"sym":"/>","at":9,"via":["PY2DIG-3","PY2IGT","SEM1POS"],"trail":[[-23.2,-46.2],[-23.3,-46.2]]}]}`), 0o600)
+	get := func(q string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		aprsStationsHandler(w, httptest.NewRequest("GET", "/api/aprs/stations"+q, nil))
+		var m map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &m)
+		return w.Code, m
+	}
+	_, m := get("")
+	if len(m["stations"].([]any)) != 3 || m["total"] != 3.0 || readFile(aprsViewPath) != "" {
+		t.Fatal(m)
+	}
+	_, m = get("?n=-22&s=-24&w=-47&e=-45")
+	l := m["stations"].([]any)
+	if len(l) != 2 || l[0].(map[string]any)["call"] != "PU2AAA-9" {
+		t.Fatal("área ou ordem", l)
+	}
+	// The link goes to who heard it, even out of the screen; who has no known place is left out.
+	if b, _ := json.Marshal(l[0].(map[string]any)["hops"]); string(b) != `[["PY2DIG-3",-23.4,-46.3],["PY2IGT",-10,-40]]` {
+		t.Fatal(string(b))
+	}
+	if v := readFile(aprsViewPath); !strings.Contains(v, `"n":`) || !strings.Contains(v, `"at":`) {
+		t.Fatal("o programa do APRS não soube da área", v)
+	}
+	for _, bad := range []string{"?n=x&s=1&w=1&e=1", "?n=NaN&s=1&w=1&e=2", "?n=1&s=2&w=1&e=2", "?n=99999&s=1&w=5&e=1"} {
+		before := readFile(aprsViewPath)
+		if _, m = get(bad); len(m["stations"].([]any)) != 3 || readFile(aprsViewPath) != before {
+			t.Fatal(bad)
+		}
 	}
 }

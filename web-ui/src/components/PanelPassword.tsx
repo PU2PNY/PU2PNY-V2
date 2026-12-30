@@ -29,6 +29,7 @@ function PassForm({ st, change, onDone, onCancel }: { st: AuthState; change?: bo
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
   const [show, setShow] = useState(false);
+  const [keep, setKeep] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const choose = st.first || change;
@@ -40,7 +41,7 @@ function PassForm({ st, change, onDone, onCancel }: { st: AuthState; change?: bo
     if (choose && next !== again) { setErr('As duas senhas novas não são iguais.'); return; }
     setBusy(true); setErr('');
     try {
-      await postJSON('/api/auth', { action: change && !st.first ? 'change' : 'login', password: pass, new: choose ? next : undefined });
+      await postJSON('/api/auth', { action: change && !st.first ? 'change' : 'login', password: pass, new: choose ? next : undefined, keep });
       onDone();
     } catch (x: any) { setErr(x.message); setBusy(false); }
   }
@@ -52,6 +53,8 @@ function PassForm({ st, change, onDone, onCancel }: { st: AuthState; change?: bo
       {choose && <PassInput id="pw-new" label={`Sua nova senha (mínimo ${st.min} caracteres)`} value={next} show={show} onInput={setNext} auto="new-password" />}
       {choose && <PassInput id="pw-again" label="Repita a nova senha" value={again} show={show} onInput={setAgain} auto="new-password" />}
       <label class="pw-show"><input type="checkbox" checked={show} onChange={(e: any) => setShow(e.currentTarget.checked)} /> Mostrar a senha</label>
+      <label class="pw-show"><input type="checkbox" checked={keep} onChange={(e: any) => setKeep(e.currentTarget.checked)} /> Salvar a senha neste aparelho</label>
+      <p class="dim pw-note">{keep ? 'Ele não pede mais a senha por 6 meses, mesmo se o hotspot reiniciar. Não use em aparelho de outra pessoa.' : 'Sem marcar, a senha vale por 12 horas neste navegador.'}</p>
       <div class="pw-err err" role="alert">{err}</div>
       {!st.first && <Forgot />}
       <div class="btn-row" style="justify-content:flex-end">
@@ -70,7 +73,7 @@ function PassDialog({ st, change, onDone, onCancel }: { st: AuthState; change?: 
       <h1 id="pw-title">{st.first ? 'Crie a senha do painel' : change ? 'Trocar a senha do painel' : 'Senha do painel'}</h1>
       <p>{st.first
         ? 'Esta parte do hotspot é protegida. Use a senha padrão só desta vez e escolha a sua.'
-        : change ? 'Os outros aparelhos vão precisar da senha nova.' : 'Terminal, cópia de segurança, configurações e atualização pedem a senha. Ela vale por 12 horas neste navegador.'}</p>
+        : change ? 'Os outros aparelhos vão precisar da senha nova.' : 'Terminal, cópia de segurança, configurações e atualização pedem a senha.'}</p>
       <PassForm st={st} change={change} onDone={onDone} onCancel={onCancel} />
     </dialog>
   );

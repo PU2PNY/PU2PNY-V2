@@ -3,12 +3,15 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -209,19 +212,113 @@ func aprsMessageHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id, "message": "Mensagem APRS enfileirada para " + to + "."})
 }
 
-// aprsStationsHandler gives the stations heard around, which the 2pny-aprs helper receives
-// from the APRS network and keeps only in the memory.
+type aprsStation struct {
+	Call    string       `json:"call"`
+	Lat     float64      `json:"lat"`
+	Lon     float64      `json:"lon"`
+	Sym     string       `json:"sym"`
+	Comment string       `json:"comment,omitempty"`
+	Speed   int          `json:"speed,omitempty"`
+	Course  int          `json:"course,omitempty"`
+	At      int64        `json:"at"`
+	Via     []string     `json:"via,omitempty"`   // who heard it by radio, until the internet
+	Trail   [][2]float64 `json:"trail,omitempty"` // where it passed
+	Hops    [][3]any     `json:"hops,omitempty"`  // Via with the known places: name, lat, lon
+}
+
+type aprsArea struct {
+	N  float64 `json:"n"`
+	W  float64 `json:"w"`
+	S  float64 `json:"s"`
+	E  float64 `json:"e"`
+	At int64   `json:"at"`
+}
+
+const aprsMaxShown = 600 // the most recent ones; more than that only slows the page
+
+var (
+	aprsViewPath = envOr("PU2PNY_APRS_VIEW", "/run/2pny/aprs-view.json")
+	aprsViewMu   sync.Mutex
+	aprsView     aprsArea
+)
+
+func parseAprsArea(q url.Values) (aprsArea, bool) {
+	var a aprsArea
+	for k, p := range map[string]*float64{"n": &a.N, "w": &a.W, "s": &a.S, "e": &a.E} {
+		f, err := strconv.ParseFloat(q.Get(k), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return a, false
+		}
+		*p = f
+	}
+	a.N, a.S = math.Min(a.N, 85), math.Max(a.S, -85)
+	a.E, a.W = math.Min(a.E, 180), math.Max(a.W, -180)
+	return a, a.S < a.N && a.W < a.E
+}
+
+// noteAprsView tells the 2pny-aprs helper which area is on the screen, so that the network
+// sends it. A little more than the screen is asked, to not change at each small move.
+func noteAprsView(a aprsArea) {
+	aprsViewMu.Lock()
+	defer aprsViewMu.Unlock()
+	now := time.Now().Unix()
+	v := aprsView
+	h, w := (a.N-a.S)*.25, (a.E-a.W)*.25
+	inside := a.N <= v.N && a.S >= v.S && a.E <= v.E && a.W >= v.W && (v.N-v.S) < 3*(a.N-a.S)
+	if inside && now-v.At < 15 && now >= v.At {
+		return
+	}
+	if !inside {
+		v = aprsArea{N: math.Min(a.N+h, 85), S: math.Max(a.S-h, -85), E: math.Min(a.E+w, 180), W: math.Max(a.W-w, -180)}
+	}
+	v.At = now
+	b, _ := json.Marshal(v)
+	tmp := aprsViewPath + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil && os.Rename(tmp, aprsViewPath) == nil {
+		aprsView = v
+	}
+}
+
+// aprsStationsHandler gives the stations heard, which the 2pny-aprs helper receives from
+// the APRS network and keeps only in the memory. With n, w, s and e, only that area.
 func aprsStationsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET", http.StatusMethodNotAllowed)
 		return
 	}
-	out := map[string]any{"ok": true, "listening": false, "stations": []any{}}
-	if b, err := os.ReadFile(aprsStationsPath); err == nil {
-		_ = json.Unmarshal(b, &out)
+	var in struct {
+		Listening bool          `json:"listening"`
+		Stations  []aprsStation `json:"stations"`
 	}
-	out["now"] = time.Now().Unix()
-	writeJSON(w, 200, out)
+	if b, err := os.ReadFile(aprsStationsPath); err == nil {
+		_ = json.Unmarshal(b, &in)
+	}
+	area, ok := parseAprsArea(r.URL.Query())
+	if ok {
+		noteAprsView(area)
+	}
+	at := make(map[string]int, len(in.Stations))
+	for i := range in.Stations {
+		at[in.Stations[i].Call] = i
+	}
+	out := []aprsStation{}
+	total := 0
+	for i := len(in.Stations) - 1; i >= 0; i-- { // the helper writes the most recent at the end
+		s := in.Stations[i]
+		if ok && (s.Lat > area.N || s.Lat < area.S || s.Lon > area.E || s.Lon < area.W) {
+			continue
+		}
+		if total++; len(out) >= aprsMaxShown {
+			continue
+		}
+		for _, c := range s.Via {
+			if k, known := at[c]; known {
+				s.Hops = append(s.Hops, [3]any{c, in.Stations[k].Lat, in.Stations[k].Lon})
+			}
+		}
+		out = append(out, s)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "listening": in.Listening, "stations": out, "total": total, "now": time.Now().Unix()})
 }
 
 var aprsStationsPath = envOr("PU2PNY_APRS_STATIONS", "/run/2pny/aprs-stations.json")
