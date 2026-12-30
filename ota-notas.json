@@ -1,7 +1,19 @@
 {
   "revisao": "R35",
-  "titulo": "Wi-Fi na Orange Pi e Talker Alias",
+  "titulo": "Troca de memória, Wi-Fi na Orange Pi e Talker Alias",
   "mudancas": [
+    {
+      "tipo": "Corrigido",
+      "texto": "Ao trocar de memória ou de modo, o rádio não fica mais parado: se a placa MMDVM não responder, o hotspot tenta de novo.",
+      "en": "When changing memory or mode, the radio no longer stays off: if the MMDVM board does not answer, it tries again.",
+      "es": "Al cambiar de memoria o de modo, la radio ya no queda parada: si la placa MMDVM no responde, lo intenta de nuevo."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "A placa MMDVM Dual Hat não aparece mais como Simplex depois de uma falha.",
+      "en": "The MMDVM Dual Hat board no longer shows as Simplex after a failure.",
+      "es": "La placa MMDVM Dual Hat ya no aparece como Simplex después de una falla."
+    },
     {
       "tipo": "Corrigido",
       "texto": "Orange Pi: a busca de redes Wi-Fi agora mostra a lista também na primeira configuração.",

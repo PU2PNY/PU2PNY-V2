@@ -349,7 +349,10 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		direct.abandon() // or the end of the call would turn the radio on again
 		endActiveCall("radio off")
 		resetGatewayLinks()
-		out, err := run(20*time.Second, "/usr/local/sbin/pu2pny-radio", "stop")
+		radioOff.Store(true)
+		modemMu.Lock()
+		out, err := run(20*time.Second, radioScript, "stop")
+		modemMu.Unlock()
 		if err != nil {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível desligar o rádio", "detail": strings.TrimSpace(out)})
 			return
@@ -364,9 +367,8 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		radioBusy.Add(1)
 		defer radioBusy.Add(-1)
 		resetGatewayLinks()
-		out, err := run(25*time.Second, "/usr/local/sbin/pu2pny-radio", "restart")
-		if err != nil {
-			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível ligar o rádio", "detail": strings.TrimSpace(out)})
+		if !bringRadioUp() {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "não foi possível ligar o rádio", "detail": radioLastError()})
 			return
 		}
 		screenAfterRadio()
@@ -577,6 +579,7 @@ func main() {
 	go watchLink()
 	go direct.supervise()
 	go superviseLive()
+	go superviseRadio()
 	go startOperatorSaver()
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
