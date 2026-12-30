@@ -7,6 +7,12 @@ const missAt = new Map<string, number>(); // sem foto: tenta de novo depois de 1
 const MISS_MS = 60_000;
 const inFlight = new Map<string, Promise<string>>();
 
+// O navegador só abre 6 conexões com o hotspot. As fotos usam no máximo 3, para o resto do painel não esperar.
+let photoSlots = 3;
+const photoQueue: (() => void)[] = [];
+const takeSlot = () => new Promise<void>((go) => { if (photoSlots > 0) { photoSlots--; go(); } else photoQueue.push(go); });
+const freeSlot = () => { const next = photoQueue.shift(); if (next) next(); else photoSlots++; };
+
 export function normalizeCall(raw?: string): string {
   // "PU2PNY-ND", "PU2PNY/DAR" e "CT7/PU2PNY" são o mesmo operador
   const parts = String(raw || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
@@ -30,6 +36,7 @@ export function loadQrzPhoto(raw?: string): Promise<string> {
   if (existing) return existing;
 
   const p = (async () => {
+    await takeSlot();
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 25000);
     try {
@@ -58,6 +65,7 @@ export function loadQrzPhoto(raw?: string): Promise<string> {
       return '';
     } finally {
       window.clearTimeout(timer);
+      freeSlot();
       inFlight.delete(call);
     }
   })();

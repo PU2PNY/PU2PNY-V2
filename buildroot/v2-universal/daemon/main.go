@@ -377,6 +377,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			// Fallback: clean state dir directly if helper unavailable
 			_ = factoryResetFallback()
 		}
+		_ = hist.clear(false)
 		_ = out
 		writeJSON(w, 200, map[string]any{
 			"ok":              true,
@@ -407,6 +408,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			announceRestart(reason)
 			saveOperatorStore()
+			_ = hist.flush()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "reboot")
 		}()
@@ -416,6 +418,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			time.Sleep(600 * time.Millisecond)
 			saveOperatorStore()
+			_ = hist.flush()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "poweroff")
 		}()
@@ -513,6 +516,9 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/expert/qrz", qrzCredsHandler)
 	mux.HandleFunc("/api/expert/terminal", expertTerminalHandler)
 	mux.HandleFunc("/api/history/summary", historySummaryHandler)
+	mux.HandleFunc("/api/history/stations", historyStationsHandler)
+	mux.HandleFunc("/api/history/events", historyEventsHandler)
+	mux.HandleFunc("/api/history/clear", historyClearHandler)
 	mux.HandleFunc("/api/connectivity", connectivityHandler)
 	mux.HandleFunc("/api/contacts", contactsHandler)
 	mux.HandleFunc("/api/config", configHandler)
@@ -563,6 +569,7 @@ func main() {
 	go manageEthernet()
 	go startMDNS()
 	go bootNetworkManager()
+	go startHistory()
 	go startMQTTLiveSubscriber()
 	go startAutoHostSync()
 	go startUpdateWatch()

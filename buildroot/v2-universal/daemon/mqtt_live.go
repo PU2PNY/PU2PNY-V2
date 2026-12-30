@@ -181,6 +181,7 @@ func endActiveCall(why string) {
 }
 
 func pushHistoryLocked(ev LiveEvent) {
+	hist.add(ev)
 	liveHistory = append([]LiveEvent{ev}, liveHistory...)
 	if len(liveHistory) > liveMaxHist {
 		liveHistory = liveHistory[:liveMaxHist]

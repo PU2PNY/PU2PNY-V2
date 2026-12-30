@@ -1,27 +1,59 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { findMoved, movedUrl, openMoved } from '../moved';
+import { subscribeOp } from '../api';
+import { LINK_REASON } from './LinkBar';
 import { Working, useSlow } from './Working';
 
-const LINK_TEXT: Record<string, string> = { connected: 'conectado', connecting: 'conectando', running: 'em operação' };
-
-// Janela de conexão: aparece quando o hotspot acabou de ligar, reiniciou ou perdeu a
-// internet, e fecha sozinha assim que tudo volta.
-export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean; dash: any; down: boolean; refresh: () => void }) {
+// Janela de conexão: abre no momento em que o hotspot perde a internet ou o servidor. Na volta
+// mostra primeiro a internet, depois o servidor, e fecha sozinha. Só diz "conectado" com a
+// confirmação do próprio servidor.
+const STEP_MS = 1500; // tempo para ler cada passo, mesmo quando os dois chegam juntos
+const QUIET = ['not_configured', 'radio_off', 'direct', 'restarting', 'no_internet', 'user']; // não é queda do servidor
+export function ConnectionDialog({ busy: updating, hold, dash, down, refresh }: { busy: boolean; hold: boolean; dash: any; down: boolean; refresh: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
   const wasBad = useRef(false);
   const [moved, setMoved] = useState(false);
 
+  // Outra janela já está mostrando uma troca de servidor ou o religar do rádio: não abre por cima.
+  const [opOpen, setOpOpen] = useState(false);
+  useEffect(() => { const off = subscribeOp((o) => setOpOpen(o.open)); return () => { off(); }; }, []);
+  const busy = updating || hold || opOpen;
+
   const conn = dash?.connectivity || {};
   const loaded = Boolean(dash?.version);
   const setup = loaded && !dash?.wifi_configured && !conn.ethernet; // primeira configuração, sem rede ainda
   const unreachable = down;
   const offline = loaded && !setup && conn.internet === false;
-  const bad = !busy && (unreachable || offline);
+  const link = dash?.link || {};
+  const quiet = QUIET.includes(link.reason);
+  const up = link.state === 'connected' || link.state === 'running';
+  // Caiu: o servidor disse que desconectou, ou estava conectado e voltou a tentar.
+  const before = useRef<any>({});
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    const was = before.current;
+    before.current = link;
+    if (!loaded || setup || up || quiet) setLost(false);
+    else if (link.state === 'disconnected' || (was.state === 'connected' && link.state === 'connecting')) setLost(true);
+  }, [loaded, setup, link.state, link.reason, link.server]);
+  const noServer = loaded && !unreachable && !offline && (lost || (wasBad.current && link.state === 'connecting' && !quiet));
+  const bad = !busy && (unreachable || offline || noServer);
+
+  // Passo 1: internet de volta. Passo 2: servidor. Cada um fica o tempo de ser lido.
+  const netDown = unreachable || offline;
+  const [step, setStep] = useState<'' | 'net' | 'server'>('');
+  useEffect(() => {
+    if (netDown) { setStep('net'); return; }
+    if (step !== 'net') return;
+    const t = window.setTimeout(() => setStep('server'), STEP_MS);
+    return () => clearTimeout(t);
+  }, [netDown, step]);
+  const showNet = !netDown && step === 'net';
 
   // Sem rede por muito tempo a pessoa precisa entrar no painel para corrigir o Wi-Fi.
-  const slow = useSlow(open && bad, 20000);
+  const slow = useSlow(open && bad, 20000) || (noServer && !showNet);
 
   useEffect(() => {
     if (bad) {
@@ -30,11 +62,10 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
       return;
     }
     setDismissed(false);
-    if (!wasBad.current) return;
-    wasBad.current = false;
-    const t = window.setTimeout(() => setOpen(false), 1800);
+    if (!wasBad.current || showNet || busy) return;
+    const t = window.setTimeout(() => { wasBad.current = false; setOpen(false); }, STEP_MS + (link.state === 'running' ? 1500 : 300));
     return () => clearTimeout(t);
-  }, [bad, dismissed]);
+  }, [bad, dismissed, showNet, busy]);
 
   // sem resposta: procura o hotspot pelo nome, caso o roteador tenha trocado o endereço
   useEffect(() => {
@@ -62,10 +93,15 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     if ((!open || busy) && el.open) el.close();
   }, [open, busy]);
 
-  // Voltar o contato ou a internet não quer dizer que o servidor já conectou: diz os dois.
-  const link = dash?.link || {};
-  let title = 'Hotspot com internet';
-  let text = [conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : ''), link.server && `${link.server}: ${LINK_TEXT[link.state] || 'desconectado'}`].filter(Boolean).join(' · ');
+  const place = [link.server, link.dest_kind === 'module' ? link.dest : ''].filter(Boolean).join(' ');
+  const via = conn.wifi_ssid || (conn.ethernet ? 'cabo de rede' : '');
+  const goes = Boolean(link.server) && !quiet;
+  let title = 'Conectado à internet';
+  let text = via;
+  if (!showNet && goes && up) {
+    title = link.state === 'connected' ? 'Conectado ao servidor' : 'Rádio ligado';
+    text = link.state === 'connected' ? place : 'Este modo não informa se o servidor aceitou a conexão.';
+  }
   if (moved) {
     title = 'Achei seu hotspot em outro endereço';
     text = `Ele está funcionando, só não responde mais no endereço desta página. Abra por ${movedUrl()}`;
@@ -73,15 +109,20 @@ export function ConnectionDialog({ busy, dash, down, refresh }: { busy: boolean;
     title = 'Sem contato com o hotspot';
     text = 'Esta tela não está conseguindo falar com ele. Pode estar reiniciando ou sem Wi-Fi. Este aviso some sozinho.';
   } else if (offline) {
-    title = 'Conectando à internet';
+    title = 'Sem internet';
     text = conn.wifi_ssid ? `Rede ${conn.wifi_ssid} encontrada. Aguardando a internet responder.` : 'Procurando a rede do hotspot.';
+  } else if (noServer && !showNet) {
+    title = link.state === 'connecting' ? `Agora conectando em ${place}...` : 'Servidor desconectado';
+    text = lost ? `O hotspot perdeu o servidor ${place}` : 'O hotspot está tentando voltar sozinho.';
+    if (LINK_REASON[link.reason]) text = `${place}: ${LINK_REASON[link.reason]}`;
   }
+  const waiting = bad && !showNet;
 
   const hide = () => { setDismissed(true); setOpen(false); };
   return (
     <dialog ref={ref} class="pny-dialog" aria-labelledby="pny-conn-title" onCancel={(e) => { e.preventDefault(); if (!bad || slow || moved) hide(); }}>
-      <div class="working-head">{bad && !moved && <Working icon="radio" />}<h1 id="pny-conn-title">{title}</h1></div>
-      <div class="prog-track"><div class={`prog-bar ${bad ? 'indet' : 'done'}`} /></div>
+      <div class="working-head">{waiting && !moved && <Working icon="radio" />}<h1 id="pny-conn-title">{title}</h1></div>
+      <div class="prog-track"><div class={`prog-bar ${waiting ? 'indet' : 'done'}`} /></div>
       <p role="status">{text}</p>
       {bad && (slow || moved) && (
         <div class="btn-row" style="justify-content:flex-end">

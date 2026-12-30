@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -360,10 +361,10 @@ var (
 // internetHint never waits: it returns the last known answer and refreshes it aside.
 func internetHint() bool {
 	if netUpMu.TryLock() {
-		stale := time.Since(netUpAt) > 5*time.Second
+		stale := time.Since(netUpAt) > 2*time.Second
 		netUpMu.Unlock()
 		if stale {
-			go internetUp()
+			go internetUpWithin(2 * time.Second)
 		}
 	}
 	return netHint.Load()
@@ -371,12 +372,16 @@ func internetHint() bool {
 
 // internetUp remembers the answer for a few seconds: while offline each probe can take
 // 4 s, and the panel, the supervisors and the sync all ask.
-func internetUp() bool {
+func internetUp() bool { return internetUpWithin(5 * time.Second) }
+
+func internetUpWithin(age time.Duration) bool {
 	netUpMu.Lock()
 	defer netUpMu.Unlock()
-	if time.Since(netUpAt) > 5*time.Second {
+	if time.Since(netUpAt) > age {
 		netUpV = probeInternet()
-		netHint.Store(netUpV)
+		if netHint.Swap(netUpV) != netUpV {
+			linkChanged() // the open pages know at once
+		}
 		netUpAt = time.Now()
 	}
 	return netUpV
@@ -386,13 +391,41 @@ func probeInternet() bool {
 	if defaultIface() == "" {
 		return false
 	}
-	for _, addr := range strings.Split(netProbeAddrs, ",") {
-		if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
-			conn.Close()
+	// All addresses at the same time: without internet the answer takes 2 s, not 2 s each.
+	addrs := strings.Split(netProbeAddrs, ",")
+	ok := make(chan bool, len(addrs))
+	for i, addr := range addrs {
+		go func() {
+			time.Sleep(time.Duration(i) * 300 * time.Millisecond) // the next ones only if the first is slow
+			if i > 0 && len(ok) > 0 {
+				ok <- false
+				return
+			}
+			conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+			if err == nil {
+				conn.Close()
+			}
+			ok <- err == nil
+		}()
+	}
+	for range addrs {
+		if <-ok {
 			return true
 		}
 	}
 	return false
+}
+
+// noCarrier is true when no cable and no Wi-Fi is attached: there is nothing to ask the
+// internet, so the warning does not wait for the probe.
+func noCarrier(root string) bool {
+	files, _ := filepath.Glob(filepath.Join(root, "*", "carrier"))
+	for _, f := range files {
+		if filepath.Base(filepath.Dir(f)) != "lo" && readTrim(f) == "1" {
+			return false
+		}
+	}
+	return len(files) > 0
 }
 
 func connectivityV3() map[string]any {
