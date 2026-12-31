@@ -391,7 +391,7 @@ jobs:
           - **Windows (Rufus):** baixe o \`.img.zip\` da sua placa, extraia o \`.img\` (ou selecione o \`.img.zip\` direto no Rufus) e grave.
           - **Balena Etcher / Linux / macOS:** pode usar o \`.img.xz\` (CRC32) ou \`.img.zip\`.
 
-          > **Estado de validação:** SW/CI validado (Buildroot + ELF + QEMU + testes Go/Python); validação física em bancada Orange Pi pendente.
+          > **Versão oficial.** Conferida em testes automáticos. Confirmação nas placas Orange Pi em andamento.
           EOF
           )
 
