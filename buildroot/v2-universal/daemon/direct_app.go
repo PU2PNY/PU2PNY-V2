@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ type directContact struct {
 	X        string `json:"x,omitempty"`
 	online   bool
 	busy     bool
+	call     string // private or group
 	proto    string // mode on the air there, when it told us
 	checked  time.Time
 }
@@ -502,7 +504,66 @@ func directLive() bool {
 	return false
 }
 
+// callGroup is the group of the call in progress, with whoever was added to it. The guests
+// are in the group only while the call lasts; nil when the call is not of a group.
+func callGroup(n *directNode) *directGroup {
+	n.mu.Lock()
+	s := n.session
+	if s == nil || s.Group == "" {
+		n.mu.Unlock()
+		return nil
+	}
+	g := directGroup{ID: s.GID, Name: s.Group, Members: []string{n.name}}
+	var on []string
+	for x, m := range s.Members {
+		if m.State == "connected" {
+			on = append(on, x)
+		}
+	}
+	n.mu.Unlock()
+	sort.Strings(on)
+	d := loadDirectStore()
+	if g.ID == "" { // called by a version that does not send it
+		g.ID = strings.TrimPrefix(groupConv(g.Name), "#")
+	}
+	if saved := d.group(g.ID); saved != nil {
+		g.Owner, g.Members = saved.Owner, append([]string(nil), saved.Members...)
+	}
+	for _, x := range on {
+		if !g.has(x) {
+			g.Members = append(g.Members, x)
+		}
+	}
+	return &g
+}
+
+// groupOf finds a group by its id: the one of the call first, because it may have guests.
+func groupOf(n *directNode, id string) *directGroup {
+	if g := callGroup(n); g != nil && g.ID == id && id != "" {
+		return g
+	}
+	d := loadDirectStore()
+	return d.group(id)
+}
+
+// adoptGroup learns the id of the group of this call from who is in it, when the caller has
+// a version that does not send the id and the group is not saved here.
+func adoptGroup(n *directNode, from, id string) {
+	g := callGroup(n)
+	if g == nil || g.ID != "" || !g.has(from) || knownGID(id) == "" {
+		return
+	}
+	n.mu.Lock()
+	if n.session != nil && n.session.GID == "" {
+		n.session.GID = id
+	}
+	n.mu.Unlock()
+}
+
 func groupConv(name string) string {
+	if knownGID(name) != "" {
+		return "#" + name
+	}
 	d := loadDirectStore()
 	for _, g := range d.Groups {
 		if g.Name == name {
@@ -515,10 +576,10 @@ func groupConv(name string) string {
 func directSummary() map[string]any {
 	n := direct.get()
 	if n == nil {
-		return map[string]any{"state": "off", "unread": chatUnread()}
+		return map[string]any{"state": "off", "unread": chatUnread(""), "unread_groups": chatUnread("#")}
 	}
 	out := n.Snapshot()
-	out["unread"] = chatUnread()
+	out["unread"], out["unread_groups"] = chatUnread(""), chatUnread("#")
 	return out
 }
 
@@ -541,12 +602,12 @@ func checkContacts() {
 			continue
 		}
 		go func(name string) {
-			online, busy, proto := n.status(name)
+			online, busy, proto, call := n.fullStatus(name)
 			directStoreMu.Lock()
 			was := directOnline[name]
-			directOnline[name] = directContact{online: online, busy: busy, proto: proto, checked: time.Now()}
+			directOnline[name] = directContact{online: online, busy: busy, proto: proto, call: call, checked: time.Now()}
 			directStoreMu.Unlock()
-			if was.online != online || was.busy != busy || was.proto != proto {
+			if was.online != online || was.busy != busy || was.proto != proto || was.call != call {
 				broadcastEvent(map[string]any{"reason": "direct", "run_id": runID})
 			}
 		}(c.Callsign)
@@ -556,12 +617,22 @@ func checkContacts() {
 func directPayload() map[string]any {
 	n := direct.get()
 	d, out := loadDirectStore(), directSummary()
-	contacts := []map[string]any{}
+	contacts, mine := []map[string]any{}, ""
+	if n != nil {
+		mine = n.callKind()
+	}
 	directStoreMu.Lock()
 	for i, c := range d.Contacts {
 		row := map[string]any{"callsign": c.Callsign, "name": c.Name, "known": c.X != "", "n": i + 1}
-		row["online"] = directOnline[c.Callsign].online || (n != nil && n.inCall(c.Callsign) != nil)
-		row["busy"] = row["online"] == true && directOnline[c.Callsign].busy
+		with := n != nil && n.inCall(c.Callsign) != nil
+		row["online"] = n != nil && (directOnline[c.Callsign].online || with)
+		if row["online"] == true { // being in a conversation is told apart from being busy
+			row["call"] = directOnline[c.Callsign].call
+			if with {
+				row["call"] = mine
+			}
+		}
+		row["busy"] = row["online"] == true && directOnline[c.Callsign].busy && row["call"] == ""
 		if row["online"] == true {
 			row["protocol"] = directOnline[c.Callsign].proto
 		}
@@ -583,6 +654,15 @@ func directPayload() map[string]any {
 	copy(groups, d.Groups)
 	for i := range groups {
 		groups[i].Keys = nil
+	}
+	if n != nil {
+		if g := callGroup(n); g != nil && g.ID != "" {
+			out["group_id"] = g.ID
+			if d.group(g.ID) == nil { // added to a group that is not saved here
+				groups = append(groups, *g)
+				out["guest"] = true
+			}
+		}
 	}
 	blocked := make([]string, len(d.Blocked))
 	copy(blocked, d.Blocked)
@@ -643,13 +723,13 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 	if len(name) > 24 {
 		name = name[:24]
 	}
-	needCall := map[string]bool{"call": true, "add": true, "remove": true, "block": true, "unblock": true}[in.Action]
+	needCall := map[string]bool{"call": true, "add": true, "remove": true, "block": true, "unblock": true, "invite": true}[in.Action]
 	if needCall && !directNameRx.MatchString(call) {
 		fail(400, "indicativo inválido")
 		return
 	}
 	n := direct.get()
-	if n == nil && map[string]bool{"call": true, "group-call": true, "answer": true, "refuse": true, "send": true, "group-save": true}[in.Action] {
+	if n == nil && map[string]bool{"call": true, "group-call": true, "answer": true, "refuse": true, "send": true, "group-save": true, "invite": true}[in.Action] {
 		fail(409, "ligue antes a opção Disponível")
 		return
 	}
@@ -694,8 +774,10 @@ func directActionHandler(w http.ResponseWriter, r *http.Request) {
 		d := loadDirectStore()
 		err = errors.New("grupo não encontrado")
 		if g := d.group(in.ID); g != nil {
-			err, msg = n.Call(g.Members, g.Name), "Chamando o grupo "+g.Name+"."
+			err, msg = n.Call(g.Members, g.Name, g.ID), "Chamando o grupo "+g.Name+"."
 		}
+	case "invite":
+		err, msg = n.Invite(call), "Chamando "+call+" para o grupo."
 	case "answer":
 		go func() { _ = n.Answer(true) }()
 		msg = "Atendendo."

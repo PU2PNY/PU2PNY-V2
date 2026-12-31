@@ -203,7 +203,7 @@ func currentProfile(c Config) ProtocolProfile {
 		DMRNet2Enabled: c.DMRNet2Enabled, DMRNet2Name: c.DMRNet2Name, DMRNet2Address: c.DMRNet2Address,
 		DMRNet2Port: c.DMRNet2Port, DMRNet2Pass: c.DMRNet2Pass, DMRNet2Kind: c.DMRNet2Kind,
 		DMRNet2Module: c.DMRNet2Module, DMRNet2ESSID: c.DMRNet2ESSID,
-		ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias,
+		ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias, Manual: c.Manual,
 	}
 }
 
@@ -222,9 +222,9 @@ func runRFCommand(cmd rfCommand) (string, bool) {
 	if cmd.Memory > 0 {
 		m, ok := loadRFCommands().Slots[strconv.Itoa(cmd.Memory)]
 		if !ok {
-			return fmt.Sprintf("memória %d vazia", cmd.Memory), false
+			return fmt.Sprintf("perfil %d vazio", cmd.Memory), false
 		}
-		p, what = m.Profile, fmt.Sprintf("memória %d (%s)", cmd.Memory, m.Name)
+		p, what = m.Profile, fmt.Sprintf("perfil %d (%s)", cmd.Memory, m.Name)
 		if currentProfile(c) == p && linkedTo(c, p) {
 			return what + " já estava ativa", false
 		}
@@ -302,14 +302,77 @@ func noteRFCommand(c Config, mode, call, dmrID, dst, dgid string, group bool) bo
 	return true
 }
 
+// slotServer names the server, with the module only where there is one.
+func slotServer(p ProtocolProfile) string {
+	if p.Protocol == "DSTAR" || p.Protocol == "M17" || (p.Protocol == "DMR" && isXLX(p.NetworkKind, p.ServerName)) {
+		return strings.TrimSpace(p.ServerName + " " + p.Module)
+	}
+	return p.ServerName
+}
+
+// slotName is what the operator wrote, or the server when nothing was written.
+func slotName(name string, p ProtocolProfile) string {
+	r := []rune(cleanText(strings.ReplaceAll(name, "\n", " ")))
+	if len(r) == 0 {
+		r = []rune(slotServer(p))
+	}
+	return string(r[:minInt(len(r), 24)])
+}
+
+// storeSlot keeps the configuration of the page as one of the nine profiles, without
+// touching what is on the air, unless it was asked to use it now.
+func storeSlot(w http.ResponseWriter, c Config, n int, name string, p ProtocolProfile, pass, net2 string, use bool) {
+	fail := func(code int, msg string) { writeJSON(w, code, map[string]any{"ok": false, "error": msg}) }
+	if n < 1 || n > rfMemories {
+		fail(400, "escolha um perfil de 1 a 9")
+		return
+	}
+	usable := false
+	for _, m := range rfCmdModes {
+		usable = usable || m == p.Protocol
+	}
+	if !usable {
+		fail(409, "os perfis funcionam em DMR, D-Star, C4FM, P25 e NXDN")
+		return
+	}
+	rfCmdMu.Lock()
+	defer rfCmdMu.Unlock()
+	s := loadRFCommands()
+	// A password left blank is kept only for the same server: it never goes to another one.
+	p.ServerPassword, p.DMRNet2Pass = pass, net2
+	for _, old := range []ProtocolProfile{s.Slots[strconv.Itoa(n)].Profile, c.Profiles[p.Protocol], currentProfile(c)} {
+		if old.Protocol != p.Protocol {
+			continue
+		}
+		if p.ServerPassword == "" && old.ServerAddress == p.ServerAddress {
+			p.ServerPassword = old.ServerPassword
+		}
+		if p.DMRNet2Pass == "" && old.DMRNet2Address == p.DMRNet2Address {
+			p.DMRNet2Pass = old.DMRNet2Pass
+		}
+	}
+	s.Slots[strconv.Itoa(n)] = memorySlot{Name: slotName(name, p), Profile: p}
+	if saveRFCommands(s) != nil {
+		fail(500, "não foi possível salvar")
+		return
+	}
+	msg := fmt.Sprintf("Perfil %d salvo.", n)
+	if use {
+		go func() { _ = activateProfile(p) }()
+		msg = fmt.Sprintf("Perfil %d salvo e ativado.", n)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "active": use, "message": msg})
+}
+
 func rfCommandsHandler(w http.ResponseWriter, r *http.Request) {
 	reply := func(msg string) {
-		s := loadRFCommands()
+		s, now := loadRFCommands(), currentProfile(loadConfig())
 		slots := []map[string]any{}
 		for i := 1; i <= rfMemories; i++ {
 			if m, ok := s.Slots[strconv.Itoa(i)]; ok {
 				slots = append(slots, map[string]any{"n": i, "name": m.Name, "protocol": m.Profile.Protocol,
-					"server": strings.TrimSpace(m.Profile.ServerName + " " + m.Profile.Module), "rx_hz": m.Profile.RXHz})
+					"server": slotServer(m.Profile), "rx_hz": m.Profile.RXHz,
+					"active": now == m.Profile, "profile": sanitizeProfile(m.Profile)})
 			}
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "enabled": !s.Off, "slots": slots, "max": rfMemories, "message": msg})
@@ -337,7 +400,7 @@ func rfCommandsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Action != "toggle" && (in.N < 1 || in.N > rfMemories) {
-		fail(400, "escolha uma memória de 1 a 9")
+		fail(400, "escolha um perfil de 1 a 9")
 		return
 	}
 	rfCmdMu.Lock()
@@ -358,22 +421,15 @@ func rfCommandsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := currentProfile(c)
-		name := []rune(strings.TrimSpace(in.Name))
-		if len(name) > 24 {
-			name = name[:24]
-		}
-		if len(name) == 0 {
-			name = []rune(strings.TrimSpace(p.ServerName + " " + p.Module))
-		}
-		s.Slots[key] = memorySlot{Name: string(name), Profile: p}
-		msg = fmt.Sprintf("Guardado na memória %d.", in.N)
+		s.Slots[key] = memorySlot{Name: slotName(in.Name, p), Profile: p}
+		msg = fmt.Sprintf("Perfil %d salvo.", in.N)
 	case "delete":
 		delete(s.Slots, key)
-		msg = fmt.Sprintf("Memória %d apagada.", in.N)
+		msg = fmt.Sprintf("Perfil %d apagado.", in.N)
 	case "use":
 		m, ok := s.Slots[key]
 		if !ok {
-			fail(404, "memória vazia")
+			fail(404, "perfil vazio")
 			return
 		}
 		go func() { _ = activateProfile(m.Profile) }()

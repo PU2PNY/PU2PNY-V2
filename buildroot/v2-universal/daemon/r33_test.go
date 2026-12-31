@@ -48,7 +48,7 @@ func TestDirectRead(t *testing.T) {
 	chat.addLocked("PU2CCC", chatMessage{ID: id, From: "PU2CCC", Text: "oi"})
 	chat.mu.Unlock()
 	markChatRead(n, "PU2CCC")
-	if chatUnread() != 0 {
+	if chatUnread("") != 0 {
 		t.Fatal("continua não lida")
 	}
 	until(t, "tentar de novo depois", func() bool {

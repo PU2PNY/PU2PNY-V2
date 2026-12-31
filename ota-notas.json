@@ -1,18 +1,48 @@
 {
-  "revisao": "R36",
-  "titulo": "Diagnóstico de Wi-Fi e de áudio",
+  "revisao": "R37",
+  "titulo": "Grupos, perfis e servidor manual",
   "mudancas": [
     {
-      "tipo": "Melhorado",
-      "texto": "Se o Wi-Fi não conectar, o painel diz o motivo: senha errada, rede não encontrada ou roteador sem resposta.",
-      "en": "If the Wi-Fi does not connect, the panel says why: wrong password, network not found or router not answering.",
-      "es": "Si el Wi-Fi no conecta, el panel dice el motivo: contraseña errónea, red no encontrada o router sin respuesta."
+      "tipo": "Novo",
+      "texto": "Direct: durante a chamada em grupo, o botão + chama mais uma pessoa sem parar a conversa.",
+      "en": "Direct: during a group call, the + button calls one more person without stopping the conversation.",
+      "es": "Direct: durante la llamada de grupo, el botón + llama a otra persona sin parar la conversación."
     },
     {
-      "tipo": "Melhorado",
-      "texto": "O relatório do Expert mostra se a placa ouviu o seu rádio, para achar mais rápido a causa da falta de áudio.",
-      "en": "The Expert report shows whether the board heard your radio, to find the cause of missing audio faster.",
-      "es": "El informe de Expert muestra si la placa oyó tu radio, para hallar más rápido la causa de la falta de audio."
+      "tipo": "Corrigido",
+      "texto": "Fotos e arquivos enviados no grupo chegam a todas as estações conectadas na chamada.",
+      "en": "Photos and files sent in the group reach every station connected to the call.",
+      "es": "Las fotos y archivos enviados en el grupo llegan a todas las estaciones conectadas en la llamada."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Contatos e Grupos em abas separadas, com busca. A lista mostra quem está em conversa. Sons ficam na engrenagem.",
+      "en": "Contacts and Groups in separate tabs, with search. The list shows who is in a call. Sounds are in the gear menu.",
+      "es": "Contactos y Grupos en pestañas separadas, con búsqueda. La lista muestra quién está en conversación. Sonidos en el engranaje."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Ao Vivo: o ícone ao lado do operador agora permite chamar no privado ou adicionar aos contatos.",
+      "en": "Live: the icon next to the operator now lets you call in private or add to contacts.",
+      "es": "En Vivo: el icono junto al operador ahora permite llamar en privado o agregar a los contactos."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Perfis dentro de cada protocolo: por exemplo, 1 XLX, 2 BrandMeister e 3 TGIF. Troque no painel ou pelo rádio.",
+      "en": "Profiles inside each protocol: for example, 1 XLX, 2 BrandMeister and 3 TGIF. Switch on the panel or by radio.",
+      "es": "Perfiles dentro de cada protocolo: por ejemplo, 1 XLX, 2 BrandMeister y 3 TGIF. Cambia en el panel o por la radio."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Configuração manual em todos os protocolos: servidor, porta, TG, refletor, módulo e DG-ID.",
+      "en": "Manual setup in all protocols: server, port, TG, reflector, module and DG-ID.",
+      "es": "Configuración manual en todos los protocolos: servidor, puerto, TG, reflector, módulo y DG-ID."
+    },
+    {
+      "tipo": "Corrigido",
+      "texto": "P25, NXDN e o modo DG-ID do C4FM agora conectam no servidor escolhido.",
+      "en": "P25, NXDN and the C4FM DG-ID mode now connect to the chosen server.",
+      "es": "P25, NXDN y el modo DG-ID de C4FM ahora conectan al servidor elegido."
     }
   ]
 }

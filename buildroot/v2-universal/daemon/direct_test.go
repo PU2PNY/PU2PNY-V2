@@ -531,7 +531,7 @@ func TestDirectChat(t *testing.T) {
 	}
 	text("PU2BBB", "", "0123456789abcdef", "olá <b>\u202Emundo")
 	text("PU2BBB", "", "0123456789abcdef", "olá de novo") // repeated by the network
-	if s := conv("PU2BBB"); strings.Count(s, `"id":"0123456789abcdef"`) != 1 || strings.Contains(s, "\u202E") || chatUnread() != 1 {
+	if s := conv("PU2BBB"); strings.Count(s, `"id":"0123456789abcdef"`) != 1 || strings.Contains(s, "\u202E") || chatUnread("") != 1 {
 		t.Fatal(s)
 	}
 	if code, _ := c.do("POST", "/api/direct/action", `{"action":"send","id":"PU2BBB","text":"tudo bem?"}`); code != 200 {

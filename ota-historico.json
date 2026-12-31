@@ -1,5 +1,22 @@
 [
   {
+    "revisao": "R36",
+    "mudancas": [
+      {
+        "tipo": "Melhorado",
+        "texto": "Se o Wi-Fi não conectar, o painel diz o motivo: senha errada, rede não encontrada ou roteador sem resposta.",
+        "en": "If the Wi-Fi does not connect, the panel says why: wrong password, network not found or router not answering.",
+        "es": "Si el Wi-Fi no conecta, el panel dice el motivo: contraseña errónea, red no encontrada o router sin respuesta."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "O relatório do Expert mostra se a placa ouviu o seu rádio, para achar mais rápido a causa da falta de áudio.",
+        "en": "The Expert report shows whether the board heard your radio, to find the cause of missing audio faster.",
+        "es": "El informe de Expert muestra si la placa oyó tu radio, para hallar más rápido la causa de la falta de audio."
+      }
+    ]
+  },
+  {
     "revisao": "R35",
     "mudancas": [
       {

@@ -26,7 +26,7 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
   useEffect(() => {
     if (!d) return;
     const p = prev.current;
-    prev.current = { state, title, group: d.group, names, unread: Number(d.unread || 0) };
+    prev.current = { state, title, group: d.group, gid: d.group_id, names, unread: Number(d.unread || 0), groups: Number(d.unread_groups || 0) };
     if (!p) return;
     if (state === 'active' && p.state !== 'active') {
       play('start');
@@ -36,9 +36,11 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
     if (['calling', 'active'].includes(p.state) && !inCall) {
       play('end');
       setFlash(null);
-      if (state !== 'incoming') setOver({ title: p.title, group: p.group, names: p.names, why: d.last });
+      if (state !== 'incoming') setOver({ title: p.title, group: p.group, gid: p.gid, names: p.names, why: d.last });
     }
-    if (Number(d.unread || 0) > p.unread) play('msg');
+    const groups = Number(d.unread_groups || 0);
+    if (Number(d.unread || 0) - groups > p.unread - p.groups) play('msg');
+    else if (groups > p.groups) play('group');
   }, [d]);
 
   useEffect(() => { if (!flash) return; const t = window.setTimeout(() => setFlash(null), 3200); return () => clearTimeout(t); }, [flash]);
@@ -76,7 +78,7 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
     setBusy(false); load();
   }
   function redial() {
-    const g = over.group && (d.groups || []).find((x: any) => x.name === over.group);
+    const g = over.group && (d.groups || []).find((x: any) => (over.gid ? x.id === over.gid : x.name === over.group));
     run(g ? 'group-call' : 'call', g ? { id: g.id } : { callsign: over.names[0] });
   }
 
