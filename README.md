@@ -34,15 +34,13 @@ Escolha a imagem **exata** da sua placa. Os botões entregam sempre a versão ma
 | Placa | Imagem |
 |---|---|
 | Raspberry Pi Zero, Zero W, Zero 2 W, 2, 3, 4 e 5 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2.img.zip) · [Baixar .xz](https://darionunes.com.br/baixar/pu2pny-v2.img.xz) |
-| Orange Pi Zero e Zero LTS * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero.img.zip) |
-| Orange Pi Zero 2W * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero2w.img.zip) |
-| Orange Pi Zero 3 * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero3.img.zip) |
-| NanoPi NEO * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo.img.zip) |
-| NanoPi NEO Air * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-air.img.zip) |
-| NanoPi NEO2 * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo2.img.zip) |
-| NanoPi NEO Plus2 * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-plus2.img.zip) |
-
-\* Versão oficial, com confirmação em placa real em andamento.
+| Orange Pi Zero e Zero LTS | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero.img.zip) |
+| Orange Pi Zero 2W | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero2w.img.zip) |
+| Orange Pi Zero 3 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero3.img.zip) |
+| NanoPi NEO | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo.img.zip) |
+| NanoPi NEO Air | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-air.img.zip) |
+| NanoPi NEO2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo2.img.zip) |
+| NanoPi NEO Plus2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-plus2.img.zip) |
 
 As versões e os códigos SHA-256 para conferir o arquivo estão em [Releases](https://github.com/PU2PNY/PU2PNY-V2/releases).
 
