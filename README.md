@@ -2,7 +2,7 @@
 
 # PU2PNY-V2
 
-**Sistema de hotspot digital para radioamadores**
+**Sistema de hotspot digital para radioamadores · versão oficial**
 
 Grave o cartão, ligue o hotspot e configure tudo pelo celular ou computador.
 
@@ -42,7 +42,7 @@ Escolha a imagem **exata** da sua placa. Os botões entregam sempre a versão ma
 | NanoPi NEO2 * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo2.img.zip) |
 | NanoPi NEO Plus2 * | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-plus2.img.zip) |
 
-\* Imagens novas, ainda aguardando confirmação em placa real.
+\* Versão oficial, com confirmação em placa real em andamento.
 
 As versões e os códigos SHA-256 para conferir o arquivo estão em [Releases](https://github.com/PU2PNY/PU2PNY-V2/releases).
 
