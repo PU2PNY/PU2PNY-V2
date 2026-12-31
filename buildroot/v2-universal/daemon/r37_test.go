@@ -3,10 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -66,16 +66,32 @@ func TestR37GroupMeetsWithLoss(t *testing.T) {
 	var n []*directNode
 	for i, x := range []string{"PU2AAA", "PU2BBB", "PU2CCC"} {
 		n = append(n, station(t, srv, x, &fakeHost{proto: "DMR", policy: "accept"}))
-		var k atomic.Int64
-		k.Store(int64(i))
 		n[i].mu.Lock()
-		n[i].lose = func() bool { return k.Add(1)%3 == 0 }
+		n[i].lose = func() bool { return rand.IntN(4) == 0 }
 		n[i].mu.Unlock()
 	}
 	available(t, n...)
 	_ = n[0].Call([]string{"PU2BBB", "PU2CCC"}, "Clube")
 	for _, x := range n {
+		t.Cleanup(func() { t.Log(x.name, members(x), x.last) })
 		until(t, "todos com todos", func() bool { return strings.Count(members(x), `"connected"`) == 2 })
+	}
+	// Two of them lose each other for a moment, while both go on with the first one.
+	for _, x := range [][2]int{{1, 2}, {2, 1}} {
+		a, b := n[x[0]], n[x[1]].name
+		a.setMember(a.session, b, "left", "perdeu a conexão")
+		a.mu.Lock()
+		a.session.Members[b].apart = true
+		a.mu.Unlock()
+	}
+	for _, x := range n[1:] {
+		until(t, "os dois se reencontram", func() bool { return strings.Count(members(x), `"connected"`) == 2 })
+	}
+	n[2].Hangup() // who hangs up is not brought back
+	until(t, "saiu", func() bool { return !strings.Contains(members(n[1]), `"PU2CCC","note":"","path"`) })
+	time.Sleep(3 * quick.ka)
+	if n[2].Snapshot()["state"] != "idle" || strings.Count(members(n[1]), `"connected"`) != 1 {
+		t.Fatal("voltou depois de desligar", members(n[1]))
 	}
 }
 
