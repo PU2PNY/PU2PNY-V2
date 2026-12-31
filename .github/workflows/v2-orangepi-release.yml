@@ -10,6 +10,10 @@ on:
         description: 'Placa(s): all, orangepi-zero, orangepi-zero2w, orangepi-zero3'
         required: false
         default: 'all'
+      artifact_run:
+        description: 'Só publicar: ID de um run anterior com as imagens já compiladas (não compila nada)'
+        required: false
+        default: ''
   push:
     branches: [build/v2-orangepi]
     paths:
@@ -102,6 +106,7 @@ jobs:
 
   build:
     needs: plan
+    if: ${{ !inputs.artifact_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -352,16 +357,19 @@ jobs:
 
   publish:
     needs: build
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
+    if: ${{ !cancelled() && (inputs.artifact_run || needs.build.result == 'success' || needs.build.result == 'failure') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           path: artifacts
+          run-id: ${{ inputs.artifact_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Publish Orange Pi release images + architecture-isolated OTA channels
         env:
@@ -404,6 +412,8 @@ jobs:
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "PU2PNY-V2 Orange Pi ${IMG_REV^^}" --notes "$NOTES"
 
           # Publish architecture-isolated OTA channels (armv7 & arm64)
+          # Ao publicar imagens de outro run, os canais OTA já foram publicados e ficam como estão.
+          [ -z "${{ inputs.artifact_run }}" ] || exit 0
           for arch in armv7 arm64; do
             dir=$(find artifacts -type d -path "*/ota-out/$arch" | head -n1 || true)
             [ -n "$dir" ] || continue
