@@ -391,7 +391,7 @@ jobs:
           - **Windows (Rufus):** baixe o \`.img.zip\` da sua placa, extraia o \`.img\` (ou selecione o \`.img.zip\` direto no Rufus) e grave.
           - **Balena Etcher / Linux / macOS:** pode usar o \`.img.xz\` (CRC32) ou \`.img.zip\`.
 
-          > **Versão oficial.** Conferida em testes automáticos. Confirmação nas placas Orange Pi em andamento.
+          > **Versão oficial.** Funciona nas placas da tabela acima.
           EOF
           )
 
