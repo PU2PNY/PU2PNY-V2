@@ -402,7 +402,7 @@ jobs:
           - **Balena Etcher / Linux / macOS:** use o \`.img.xz\` (menor download, CRC32) ou o \`.img.zip\`.
 
           > **Compatibilidade MMDVM:** HATs padrão Raspberry Pi (pinos 8/10) funcionam direto em \`/dev/ttyS1\` (\`/dev/serial0\`). Placas dedicadas Repeater Builder STM32-DVM-NanoPi em \`/dev/ttyS2\` também são suportadas automaticamente.
-          > **Estado de validação:** SW/CI validado (Buildroot + ELF + DTB + QEMU + testes Go/Python); validação física em bancada NanoPi pendente.
+          > **Versão oficial.** Conferida em testes automáticos. Confirmação nas placas NanoPi em andamento.
           EOF
           )
 
