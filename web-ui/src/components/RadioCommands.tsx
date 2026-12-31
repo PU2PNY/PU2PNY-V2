@@ -29,7 +29,7 @@ const SERVER: Record<string, [string, string][]> = {
 
 const modeCmd = (p: string, m: [string, string, number]) =>
   p === 'DSTAR' ? `UR: ${m[1] === 'D-Star' ? 'DSTAR' : m[1]}` : p === 'YSF' ? `DG-ID 9${m[2]}` : p === 'DMR' ? `Chamada privada 900${m[2]}` : `TG 900${m[2]}`;
-const memCmd = (p: string, n: number) =>
+export const memCmd = (p: string, n: number) =>
   p === 'DSTAR' ? `UR: MEM${n}` : p === 'YSF' ? `DG-ID 8${n}` : p === 'DMR' ? `Chamada privada 901${n}` : `TG 901${n}`;
 
 // Como enviar um comando em cada tipo de rádio.
@@ -60,7 +60,7 @@ export function CommandTip({ proto }: { proto: string }) {
           {other.map((m) => <tr key={m[0]}><td>{m[1]}</td><td>{modeCmd(proto, m)}</td></tr>)}
           <tr><th colSpan={2}>Trocar de servidor</th></tr>
           {SERVER[proto].map(([a, b]) => <tr key={a}><td>{a}</td><td>{b}</td></tr>)}
-          <tr><td>Memória 1 a 9</td><td>{memCmd(proto, 1)} a {proto === 'DSTAR' ? 'MEM9' : proto === 'YSF' ? '89' : '9019'}</td></tr>
+          <tr><td>Perfil 1 a 9</td><td>{memCmd(proto, 1)} a {proto === 'DSTAR' ? 'MEM9' : proto === 'YSF' ? '89' : '9019'}</td></tr>
         </tbody>
       </table>
       <p>Exemplo: para ir a {other[0][1]}, use <b>{modeCmd(proto, other[0])}</b>. Se trocar de modo, mude também o modo do seu rádio.</p>
@@ -68,7 +68,7 @@ export function CommandTip({ proto }: { proto: string }) {
   );
 }
 
-/** Troca de modo e de servidor pelo rádio do dono, com nove memórias. */
+/** Troca de modo e de servidor pelo rádio do dono, com nove perfis. */
 export function RadioCommands({ dash }: { dash: any }) {
   const active = String(dash?.config?.protocol || '').toUpperCase();
   const [d, setD] = useState<any>(null);
@@ -78,13 +78,19 @@ export function RadioCommands({ dash }: { dash: any }) {
   const [msg, setMsg] = useState<[string, string]>(['', '']);
   const proto = view || (SERVER[active] ? active : 'DMR');
 
-  useEffect(() => { api('/api/rf/commands').then(setD).catch(() => {}); }, []);
+  useEffect(() => {
+    const load = () => api('/api/rf/commands').then(setD).catch(() => {});
+    load();
+    window.addEventListener('pny-profiles', load);
+    return () => window.removeEventListener('pny-profiles', load);
+  }, []);
 
   async function send(body: any) {
     setBusy(true); setMsg(['', '']);
     try {
       const r = await postJSON('/api/rf/commands', body, 30000);
       setD(r); setMsg(['ok', r.message]);
+      window.dispatchEvent(new Event('pny-profiles'));
     } catch (e: any) { setMsg(['err', e.message]); }
     setBusy(false);
   }
@@ -130,8 +136,8 @@ export function RadioCommands({ dash }: { dash: any }) {
         </div>
       </div>
 
-      <h3 class="cmd-title" style="margin-top:16px">Memórias: servidores guardados para chamar pelo rádio</h3>
-      {slots.length === 0 && <p class="dim" style="margin:0 0 8px">Nenhuma ainda. Ative um servidor e guarde aqui.</p>}
+      <h3 class="cmd-title" style="margin-top:16px">Perfis de todos os protocolos</h3>
+      {slots.length === 0 && <p class="dim" style="margin:0 0 8px">Nenhum perfil ainda. Crie em Perfis, no alto da página, ou guarde aqui o servidor em uso.</p>}
       <div class="kv-list">
         {slots.map((s) => (
           <div class="kv mem" key={s.n}>
@@ -139,17 +145,17 @@ export function RadioCommands({ dash }: { dash: any }) {
             <b class="mono">{memCmd(proto, s.n)}</b>
             <span class="btn-row">
               <button type="button" class="btn sm" disabled={busy} onClick={() => { radioBusyNow(); send({ action: 'use', n: s.n }); }}>Usar</button>
-              <button type="button" class="btn sm danger" disabled={busy} onClick={() => { if (confirm(`Apagar a memória ${s.n} (${s.name})?`)) send({ action: 'delete', n: s.n }); }}>Apagar</button>
+              <button type="button" class="btn sm danger" disabled={busy} onClick={() => { if (confirm(`Apagar o perfil ${s.n} (${s.name})?`)) send({ action: 'delete', n: s.n }); }}>Apagar</button>
             </span>
           </div>
         ))}
       </div>
       {free ? (
         <div class="inline-input" style="margin-top:10px;flex-wrap:wrap">
-          <input style="min-inline-size:180px" value={name} maxLength={24} aria-label="Nome da memória" placeholder={current ? `Nome (ex.: ${current})` : 'Nome'} onInput={(e: any) => setName(e.currentTarget.value)} />
-          <button type="button" class="btn" disabled={busy || !SERVER[active]} onClick={() => send({ action: 'store', n: free, name }).then(() => setName(''))}>Guardar o servidor atual na memória {free}</button>
+          <input style="min-inline-size:180px" value={name} maxLength={24} aria-label="Nome do perfil" placeholder={current ? `Nome (ex.: ${current})` : 'Nome'} onInput={(e: any) => setName(e.currentTarget.value)} />
+          <button type="button" class="btn" disabled={busy || !SERVER[active]} onClick={() => send({ action: 'store', n: free, name }).then(() => setName(''))}>Guardar o servidor em uso no perfil {free}</button>
         </div>
-      ) : <p class="dim">As 9 memórias estão ocupadas. Apague uma para guardar outra.</p>}
+      ) : <p class="dim">Os 9 perfis estão ocupados. Apague um para guardar outro.</p>}
       {msg[1] && <p class={msg[0]} role="status">{msg[1]}</p>}
     </section>
   );

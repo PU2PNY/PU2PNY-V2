@@ -135,8 +135,7 @@ func sendChat(n *directNode, conv, text string) error {
 	n.mu.Unlock()
 	to := []string{conv}
 	if strings.HasPrefix(conv, "#") {
-		d := loadDirectStore()
-		g := d.group(conv[1:])
+		g := groupOf(n, conv[1:])
 		if g == nil {
 			return errors.New("grupo não encontrado")
 		}
@@ -215,12 +214,11 @@ func deliverChat(n *directNode) {
 				var group []byte
 				if strings.HasPrefix(x.conv, "#") {
 					w.Group = x.conv[1:]
-					d := loadDirectStore()
-					g := d.group(w.Group)
-					if g == nil {
+					if groupOf(n, w.Group) == nil {
 						continue
 					}
-					if !told[w.Group] {
+					d := loadDirectStore() // a guest does not receive the group itself
+					if g := d.group(w.Group); g != nil && g.has(who) && !told[w.Group] {
 						told[w.Group] = true
 						group, _ = json.Marshal(g)
 					}
@@ -319,7 +317,8 @@ func (a *directApp) Message(from string, kind byte, body []byte) {
 		}
 		conv := from
 		if w.Group != "" {
-			g := d.group(w.Group)
+			adoptGroup(n, from, w.Group)
+			g := groupOf(n, w.Group)
 			if g == nil || !g.has(from) {
 				return // it will send the group again
 			}
@@ -529,13 +528,16 @@ func deleteChat(conv string) {
 	delete(chat.convs, conv)
 }
 
-func chatUnread() int {
+// chatUnread counts what was not read yet, in the conversations that begin with the prefix.
+func chatUnread(prefix string) int {
 	chat.mu.Lock()
 	defer chat.mu.Unlock()
 	chat.loadLocked()
 	n := 0
 	for _, c := range chat.convs {
-		n += c.Unread
+		if strings.HasPrefix(c.ID, prefix) {
+			n += c.Unread
+		}
 	}
 	return n
 }

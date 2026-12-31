@@ -6,6 +6,13 @@ import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
 import { Info } from '../components/Info';
+import { ProfileBar, PROFILES_EVENT, SLOT_MODES } from '../components/ProfileBar';
+
+// Como escrever o servidor à mão em cada tipo: exemplo do nome e porta de costume.
+const HAND: Record<string, [string, string, string]> = {
+  XLX: ['Refletor', 'XLX026', '62030'], DMR: ['Nome do servidor', 'Clube SP', '62031'], DSTAR: ['Refletor', 'DCS018', ''], YSF: ['Refletor', 'BR-XLX026', '42000'], FCS: ['Sala FCS', 'FCS00112', ''],
+  P25: ['Número (TG) do refletor', '10200', '41000'], NXDN: ['Número (TG) do refletor', '65000', '41400'], POCSAG: ['Nome do servidor', 'DAPNET', '43434'], M17: ['Refletor', 'M17-BRA', '17000'], FM: ['Nome do servidor', 'USRP', '34001'],
+};
 
 const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const DEFS: Record<string, { label: string; help: string; families: [string, string][] }> = {
@@ -40,6 +47,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [catalog, setCatalog] = useState<any[]>([]);
   const [family, setFamily] = useState('');
   const [search, setSearch] = useState('');
+  const [manual, setManual] = useState(false);
+  const [slotN, setSlotN] = useState(0); // 0: o modo em si; 1 a 9: um perfil
+  const [slotName, setSlotName] = useState('');
 
   // Form fields
   const [callsign, setCallsign] = useState('');
@@ -102,7 +112,11 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   }
 
   function hydrateForm(proto: string, profMap: Record<string, any>, baseCfg: any) {
-    const x = profMap[proto] || (String(baseCfg.protocol || '').toUpperCase() === proto ? baseCfg : {});
+    fill(profMap[proto] || (String(baseCfg.protocol || '').toUpperCase() === proto ? baseCfg : {}), proto, baseCfg);
+    setSlotN(0); setSlotName('');
+  }
+
+  function fill(x: any, proto: string, baseCfg: any) {
     const rx = x.rx_hz || baseCfg.rx_hz || 438800000;
     const tx = x.tx_hz || rx;
     setUseMode(x.use_mode === 'repeater' ? 'repeater' : 'hotspot');
@@ -133,6 +147,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     setRan(x.ran || 1);
     setPassword('');
     setSearch('');
+    setManual(Boolean(x.manual));
   }
 
   async function fetchCatalog(proto: string) {
@@ -141,7 +156,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       const list = Array.isArray(d.servers) ? d.servers : [];
       setCatalog(list);
       // If form has no server filled yet, select top server cleanly
-      if (list.length > 0 && !profiles[proto]?.server_address && !serverName) applyServerItem(list[0], proto);
+      if (list.length > 0 && !profiles[proto]?.server_address && !serverName && !manual) applyServerItem(list[0], proto);
     } catch {}
   }
 
@@ -195,24 +210,34 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     }
   }
 
+  function editSlot(n: number, s: any) {
+    if (s) fill(s.profile, selected, cfg);
+    setSlotN(n); setSlotName(s?.name || '');
+    document.getElementById('proto-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   async function saveProtocol(activate: boolean) {
     const cs = callsign.trim().toUpperCase();
     const id = dmrId.trim();
-    const chosen = filtered.find((x) => x.name === serverName && x.address === address) || filtered[0];
+    const chosen = manual ? undefined : filtered.find((x) => x.name === serverName && x.address === address) || (slotN ? undefined : filtered[0]);
     let pw = password;
-    if (!pw && chosen?.default_password && !profiles[selected]?.password_set) pw = chosen.default_password;
+    if (!pw && chosen?.default_password && (slotN || !profiles[selected]?.password_set)) pw = chosen.default_password;
 
     const targetSrv = serverName || chosen?.name || address;
     const modLabel = (selected === 'DSTAR' || selected === 'M17' || (selected === 'DMR' && family === 'XLX')) && remoteMod ? ` · Mod ${remoteMod}` : '';
+    const label = slotN ? `perfil ${slotN}` : `perfil ${DEFS[selected].label}`;
     const op = startOp(
-      activate ? `Conectando ao ${DEFS[selected].label}` : `Salvando perfil ${DEFS[selected].label}`,
+      activate ? `Conectando ao ${DEFS[selected].label}` : `Salvando ${label}`,
       activate
         ? `Conectando ao protocolo ${DEFS[selected].label} (${targetSrv}${modLabel})... Aguardando conexão e áudio no rádio.`
         : 'Salvando perfil sem reiniciar o rádio ativo...'
     );
     try {
       const r = await postJSON('/api/protocol/profiles', {
-        action: activate ? 'apply' : 'save',
+        action: slotN ? 'slot' : activate ? 'apply' : 'save',
+        slot: slotN,
+        slot_name: slotName,
+        manual,
         activate,
         protocol: selected,
         callsign: cs,
@@ -251,6 +276,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       }, 40000);
       setPassword('');
       setNet2Pass('');
+      if (slotN) window.dispatchEvent(new Event(PROFILES_EVENT));
       if (activate) {
         op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
         await confirmLink(op, `${DEFS[selected].label} · ${targetSrv}${modLabel}`);
@@ -278,6 +304,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   }
 
   const activeProto = String(cfg.protocol || '').toUpperCase();
+  const hand = HAND[selected === 'DMR' && family === 'XLX' ? 'XLX' : selected === 'YSF' && family === 'FCS' ? 'FCS' : selected];
+  const autoPort = selected === 'DSTAR' || (selected === 'YSF' && family === 'FCS');
   const showModule = selected === 'DSTAR' || selected === 'M17' || (selected === 'DMR' && family === 'XLX');
   const showPassField = selected === 'DMR' || selected === 'POCSAG';
   const unconfigured = !cfg.callsign || !activeProto || !cfg.rx_hz;
@@ -343,16 +371,45 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         </div>
       </section>
 
+      {SLOT_MODES.includes(selected) && <ProfileBar key={selected} proto={selected} label={DEFS[selected].label} editing={slotN} onEdit={editSlot} onLeave={() => hydrateForm(selected, profiles, cfg)} onUsed={() => { loadAll(false); onRefreshDash(); }} />}
+
       <div class="grid-live">
         {/* Complete per-protocol configuration editor */}
-        <section class="panel">
+        <section class="panel" id="proto-form">
           <div class="panel-head">
-            <h2>Configurar {DEFS[selected].label}</h2>
+            <h2>{slotN ? `Perfil ${slotN} · ${DEFS[selected].label}` : `Configurar ${DEFS[selected].label}`}</h2>
             <button type="button" class="btn sm" onClick={updateLists}>↻ Atualizar listas</button>
           </div>
           <p class="dim" style="margin:0 0 10px;font-size:12px">{DEFS[selected].help}</p>
 
-          <div class="grid-2" style="margin-bottom:10px">
+          {slotN > 0 && (
+            <div class="field" style="margin-bottom:10px">
+              <label for="slot-name">Nome do perfil</label>
+              <input id="slot-name" value={slotName} maxLength={24} placeholder={serverName || 'BrandMeister Brasil'} onInput={(e: any) => setSlotName(e.currentTarget.value)} />
+            </div>
+          )}
+
+          <div class="seg" style="margin-bottom:12px" role="radiogroup" aria-label="Como escolher o servidor">
+            <button type="button" role="radio" aria-checked={!manual} class={manual ? '' : 'active'} onClick={() => setManual(false)}>Escolher na lista</button>
+            <button type="button" role="radio" aria-checked={manual} class={manual ? 'active' : ''} onClick={() => { setManual(true); if (!DEFS[selected].families.some(([v]) => v === family)) setFamily(DEFS[selected].families[0][0]); }}>Configurar manualmente</button>
+          </div>
+
+          {manual && (
+            <div class="grid-2" style="margin-bottom:10px">
+              {DEFS[selected].families.length > 1 && selected !== 'DSTAR' && (
+                <div class="field">
+                  <label>Rede / Sistema</label>
+                  <select value={family} onChange={(e: any) => setFamily(e.currentTarget.value)}>{DEFS[selected].families.map(([v, lbl]) => <option key={v} value={v}>{lbl}</option>)}</select>
+                </div>
+              )}
+              <div class="field"><label for="hand-name">{hand[0]}</label><input id="hand-name" value={serverName} maxLength={40} placeholder={hand[1]} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
+              {!(selected === 'YSF' && family === 'FCS') && <div class="field"><label for="hand-host">Endereço (nome ou IP)</label><input id="hand-host" value={address} maxLength={60} autocapitalize="none" spellcheck={false} placeholder="servidor.exemplo.com" onInput={(e: any) => setAddress(e.currentTarget.value.trim())} /></div>}
+              {!autoPort && <div class="field"><label for="hand-port">Porta</label><input id="hand-port" type="number" min={1} max={65535} value={port} placeholder={hand[2]} onInput={(e: any) => setPort(e.currentTarget.value)} /></div>}
+              {autoPort && <p class="dim" style="margin:0;align-self:end">{selected === 'DSTAR' ? 'No D-Star a porta é definida pelo tipo do refletor: REF 20001, XRF 30001, DCS e XLX 30051.' : 'Nas salas FCS o endereço e a porta são encontrados pelo nome.'}</p>}
+            </div>
+          )}
+
+          {!manual && <><div class="grid-2" style="margin-bottom:10px">
             <div class="field">
               <label>Rede / Sistema</label>
               <select value={family} onChange={(e: any) => setFamily(e.currentTarget.value)}>
@@ -372,14 +429,14 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               value={filtered.findIndex((x) => x.name === serverName && x.address === address)}
               onChange={(e: any) => applyServerItem(filtered[Number(e.currentTarget.value)])}
             >
-              <option value={-1}>Selecione na lista ou edite em Avançado...</option>
+              <option value={-1}>Selecione na lista...</option>
               {filtered.map((x, idx) => (
                 <option key={`${x.kind}-${x.name}-${idx}`} value={idx}>
                   {x.priority <= 1 ? '★ ' : ''}{x.name}{x.description && x.description !== x.name ? ` · ${x.description}` : ''} [{x.kind}]
                 </option>
               ))}
             </select>
-          </div>
+          </div></>}
 
           {/* Protocol-specific controls */}
           {selected === 'DMR' && (
@@ -557,7 +614,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
           {selected === 'YSF' && family === 'DG-ID' && (
             <div class="field" style="margin-bottom:10px">
-              <label>DG-ID (0–99)</label>
+              <label>DG-ID (0 a 99)</label>
               <input type="number" min={0} max={99} value={dgid} onInput={(e: any) => setDgid(Number(e.currentTarget.value))} />
             </div>
           )}
@@ -584,7 +641,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                   type={showPass ? 'text' : 'password'}
                   value={password}
                   onInput={(e: any) => setPassword(e.currentTarget.value)}
-                  placeholder={profiles[selected]?.password_set ? 'Senha já salva (deixe vazio para manter)' : 'Digite a senha do servidor'}
+                  placeholder={!slotN && profiles[selected]?.password_set ? 'Senha já salva (deixe vazio para manter)' : slotN ? 'Vazio mantém a senha já salva deste servidor' : 'Digite a senha do servidor'}
                 />
                 <button type="button" class="btn sm" onClick={() => setShowPass(!showPass)}>{showPass ? 'Ocultar' : 'Mostrar'}</button>
               </div>
@@ -666,9 +723,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                   </select>
                 </div>
               )}
-              <div class="field"><label>Nome</label><input value={serverName} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
+              {!manual && <><div class="field"><label>Nome</label><input value={serverName} onInput={(e: any) => setServerName(e.currentTarget.value)} /></div>
               <div class="field"><label>Host / IP</label><input value={address} onInput={(e: any) => setAddress(e.currentTarget.value)} /></div>
-              <div class="field"><label>Porta</label><input type="number" value={port} onInput={(e: any) => setPort(e.currentTarget.value)} placeholder={selected === 'DSTAR' ? 'Auto' : '62031'} /></div>
+              <div class="field"><label>Porta</label><input type="number" value={port} onInput={(e: any) => setPort(e.currentTarget.value)} placeholder={selected === 'DSTAR' ? 'Auto' : '62031'} /></div></>}
               <div class="field"><label>Ajuste RX (Hz)</label><input type="number" value={rxOffset} onInput={(e: any) => setRxOffset(Number(e.currentTarget.value))} /></div>
               <div class="field"><label>Ajuste TX (Hz)</label><input type="number" value={txOffset} onInput={(e: any) => setTxOffset(Number(e.currentTarget.value))} /></div>
               <div class="field"><label>Potência RF (%)</label><input type="number" min={1} max={100} value={rfLevel} onInput={(e: any) => setRfLevel(Number(e.currentTarget.value))} /></div>
@@ -676,8 +733,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           </details>
 
           <div class="btn-row">
-            <button type="button" class="btn" onClick={() => saveProtocol(false)}>Salvar perfil</button>
-            <button type="button" class="btn primary" onClick={() => saveProtocol(true)}>Salvar e Ativar {DEFS[selected].label}</button>
+            <button type="button" class="btn" onClick={() => saveProtocol(false)}>{slotN ? `Salvar no perfil ${slotN}` : 'Salvar sem ativar'}</button>
+            <button type="button" class="btn primary" onClick={() => saveProtocol(true)}>{slotN ? `Salvar e ativar o perfil ${slotN}` : `Salvar e Ativar ${DEFS[selected].label}`}</button>
           </div>
         </section>
 

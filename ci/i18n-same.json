@@ -213,5 +213,11 @@
 "{0}% ({1} dBm)",
 "© <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\" rel=\"noopener\">OpenStreetMap</a>",
 "· Mod {0}",
-"· {0} dBm"
+"· {0} dBm",
+"NFD",
+"XLX026",
+"DCS018",
+"FCS00112",
+"USRP",
+"BrandMeister Brasil"
 ]

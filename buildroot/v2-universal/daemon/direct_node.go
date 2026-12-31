@@ -46,6 +46,7 @@ type directPeer struct {
 	searched time.Time
 	misses   int
 	busy     bool
+	call     string // private or group
 	proto    string
 	lastSeen time.Time
 	rtt      time.Duration
@@ -58,11 +59,14 @@ type directMember struct {
 	heard bool   // it confirmed that it is in this call, with its radio ready
 	live  bool   // both sides are ready: only then the panel says "connected"
 	weak  bool   // stopped answering a few seconds ago
+	ours  bool   // this hotspot is the one ringing it
+	at    time.Time
 }
 
 type directSession struct {
 	ID      string
 	Group   string
+	GID     string // id of the group, the same in all its members
 	Proto   string
 	Caller  bool
 	Began   time.Time
@@ -78,6 +82,8 @@ type directInvite struct {
 	SID     string                 `json:"sid"`
 	Type    string                 `json:"type"` // invite, accept, refuse, join, ka, bye
 	Group   string                 `json:"group,omitempty"`
+	GID     string                 `json:"gid,omitempty"`
+	Call    string                 `json:"call,omitempty"` // in a status: private or group
 	Proto   string                 `json:"proto,omitempty"`
 	Members []string               `json:"members,omitempty"`
 	Why     string                 `json:"why,omitempty"`
@@ -313,7 +319,7 @@ func (n *directNode) fromServer(m directCtrl) {
 		n.mu.Lock()
 		name := n.name
 		n.mu.Unlock()
-		n.toServer(directCtrl{T: "lookup-result", From: name, To: m.From, Nonce: m.Nonce, Ed: n.keys.edPub(), X: n.keys.xPub(), Protocol: n.host.Proto(), LAN: n.lan(), Busy: n.busyFor(m.From)})
+		n.toServer(directCtrl{T: "lookup-result", From: name, To: m.From, Nonce: m.Nonce, Ed: n.keys.edPub(), X: n.keys.xPub(), Protocol: n.host.Proto(), LAN: n.lan(), Busy: n.busyFor(m.From), Call: n.callFor(m.From)})
 		if a := udpAddr(m.Endpoint); a != nil && !n.noDirect {
 			go func() {
 				for i := 0; i < 5 && !n.stopped(); i++ {
@@ -543,16 +549,49 @@ func (n *directNode) busyFor(who string) bool {
 	return policy == "busy" || (in && policy != "refuse")
 }
 
-// status asks the hotspot of a contact whether it is there, and whether it is in a call.
+// callKind says whether this hotspot is really talking in a Direct call, and of which kind.
+func (n *directNode) callKind() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case n.session == nil || !n.session.live:
+		return ""
+	case n.session.Group != "":
+		return "group"
+	}
+	return "private"
+}
+
+// callFor is callKind for who asks, but not for who is blocked.
+func (n *directNode) callFor(who string) string {
+	if n.host.Policy(who, directInvite{}) == "refuse" {
+		return ""
+	}
+	return n.callKind()
+}
+
+func knownCall(s string) string {
+	if s == "private" || s == "group" {
+		return s
+	}
+	return ""
+}
+
 func (n *directNode) status(name string) (online, busy bool, proto string) {
+	online, busy, proto, _ = n.fullStatus(name)
+	return
+}
+
+// fullStatus asks the hotspot of a contact whether it is there, and whether it is in a call.
+func (n *directNode) fullStatus(name string) (online, busy bool, proto, call string) {
 	if n.useServer {
 		if m, err := n.lookup(name); err == nil {
-			return true, m.Busy, knownMode(m.Protocol)
+			return true, m.Busy, knownMode(m.Protocol), knownCall(m.Call)
 		}
 	}
 	p := n.linked(name)
 	if p == nil {
-		return false, false, ""
+		return false, false, "", ""
 	}
 	asked := time.Now()
 	n.control(p, directInvite{Type: "status?"})
@@ -565,10 +604,10 @@ func (n *directNode) status(name string) (online, busy bool, proto string) {
 			time.Sleep(20 * time.Millisecond)
 			n.mu.Lock()
 			defer n.mu.Unlock()
-			return true, p.busy, p.proto
+			return true, p.busy, p.proto, p.call
 		}
 	}
-	return false, false, ""
+	return false, false, "", ""
 }
 
 // knownMode does not let any text from the other side reach the panel.
@@ -809,11 +848,13 @@ func (n *directNode) linkLoop() {
 
 // ---- Calls ------------------------------------------------------------------
 
-func (n *directNode) Call(names []string, group string) error {
+// Call rings one person, or everybody in a group. gid is the id of the group.
+func (n *directNode) Call(names []string, group string, gid ...string) error {
 	proto := n.host.Proto()
 	if _, ok := directModes[proto]; !ok {
 		return errors.New("a chamada direta funciona em DMR, D-Star e C4FM; ative um deles em Protocolos")
 	}
+	groupID := strings.Join(gid, "")
 	n.mu.Lock()
 	if n.session != nil {
 		n.mu.Unlock()
@@ -825,10 +866,10 @@ func (n *directNode) Call(names []string, group string) error {
 	}
 	var id [8]byte
 	_, _ = rand.Read(id[:])
-	s := &directSession{ID: hex.EncodeToString(id[:]), Group: group, Proto: proto, Caller: true, Began: time.Now(), Members: map[string]*directMember{}}
+	s := &directSession{ID: hex.EncodeToString(id[:]), Group: group, GID: groupID, Proto: proto, Caller: true, Began: time.Now(), Members: map[string]*directMember{}}
 	for _, x := range names {
 		if x = strings.ToUpper(strings.TrimSpace(x)); directNameRx.MatchString(x) && x != n.name {
-			s.Members[x] = &directMember{Name: x, State: "searching"}
+			s.Members[x] = &directMember{Name: x, State: "searching", ours: true}
 		}
 	}
 	switch {
@@ -846,10 +887,82 @@ func (n *directNode) Call(names []string, group string) error {
 	n.session, n.incoming, n.last = s, nil, ""
 	n.mu.Unlock()
 	for _, x := range all[1:] {
-		go n.ring(s, x, directInvite{SID: s.ID, Type: "invite", Group: group, Proto: proto, Members: all})
+		go n.ring(s, x, directInvite{SID: s.ID, Type: "invite", Group: group, GID: groupID, Proto: proto, Members: all}, false)
 	}
 	n.host.Changed("calling", "")
 	return nil
+}
+
+// gone says that this person is no longer in the call nor being called.
+func (m *directMember) gone() bool {
+	return m.State != "connected" && m.State != "ringing" && m.State != "searching"
+}
+
+// Invite brings one more person into the group call that is going on. Any participant can.
+func (n *directNode) Invite(name string) error {
+	name = strings.ToUpper(strings.TrimSpace(name))
+	n.mu.Lock()
+	s := n.session
+	if s == nil || s.Group == "" || !s.live {
+		n.mu.Unlock()
+		return errors.New("só dá para adicionar alguém durante uma chamada em grupo")
+	}
+	if !directNameRx.MatchString(name) || name == n.name {
+		n.mu.Unlock()
+		return errors.New("indicativo inválido")
+	}
+	if m := s.Members[name]; m != nil && !m.gone() {
+		n.mu.Unlock()
+		return errors.New("esta estação já está na chamada")
+	}
+	all := []string{n.name}
+	for x, m := range s.Members {
+		if !m.gone() {
+			all = append(all, x)
+		}
+	}
+	if len(all) >= directMaxPeople {
+		n.mu.Unlock()
+		return fmt.Errorf("são no máximo %d pessoas por chamada, contando você", directMaxPeople)
+	}
+	s.roomLocked()
+	s.Members[name] = &directMember{Name: name, State: "searching", ours: true}
+	inv := directInvite{SID: s.ID, Type: "invite", Group: s.Group, GID: s.GID, Proto: s.Proto, Members: append(all, name)}
+	n.mu.Unlock()
+	go n.ring(s, name, inv, true)
+	n.host.Changed("member", name)
+	return nil
+}
+
+// roomLocked forgets who has already left when the list of the call is full.
+func (s *directSession) roomLocked() {
+	for x, m := range s.Members {
+		if len(s.Members) >= directMaxPeople-1 && m.gone() {
+			delete(s.Members, x)
+		}
+	}
+}
+
+// expect shows who is being called by another participant.
+func (n *directNode) expect(s *directSession, from string, names []string) {
+	var news []string
+	n.mu.Lock()
+	if f := s.Members[from]; n.session == s && s.Group != "" && f != nil && f.State == "connected" {
+		for _, x := range names {
+			if x == n.name || !directNameRx.MatchString(x) || (s.Members[x] != nil && !s.Members[x].gone()) {
+				continue
+			}
+			delete(s.Members, x)
+			if s.roomLocked(); len(s.Members) < directMaxPeople-1 {
+				s.Members[x] = &directMember{Name: x, State: "ringing", at: time.Now()}
+				news = append(news, x)
+			}
+		}
+	}
+	n.mu.Unlock()
+	for _, x := range news {
+		n.host.Changed("member", x)
+	}
 }
 
 func (n *directNode) setMember(s *directSession, name, state, note string) {
@@ -861,7 +974,7 @@ func (n *directNode) setMember(s *directSession, name, state, note string) {
 		live = live && m.State != "connected"
 	}
 	if live {
-		m.State, m.Note = state, note
+		m.State, m.Note, m.at = state, note, time.Now()
 		m.heard, m.live, m.weak = false, false, false
 	}
 	n.mu.Unlock()
@@ -925,7 +1038,8 @@ func (n *directNode) memberState(s *directSession, name string) string {
 }
 
 // ring insists on the invitation until there is an answer.
-func (n *directNode) ring(s *directSession, name string, inv directInvite) {
+// When the call is already going on (more), the others are told how to meet the new one.
+func (n *directNode) ring(s *directSession, name string, inv directInvite, more bool) {
 	p, err := n.reach(name)
 	if err != nil {
 		if err == errDirectOffline {
@@ -945,12 +1059,44 @@ func (n *directNode) ring(s *directSession, name string, inv directInvite) {
 		}
 		inv.Intro = n.introduce(s)
 		n.control(p, inv)
+		if more { // the others see who is being called, without who has left meanwhile
+			inv.Members = n.present(s)
+			for _, q := range n.connected(s) {
+				n.control(q, inv)
+			}
+		}
 		time.Sleep(n.times.tick * 2)
 	}
 	if n.memberState(s, name) == "ringing" {
 		n.setMember(s, name, "no_answer", "")
 		n.control(p, directInvite{SID: s.ID, Type: "bye"})
 	}
+}
+
+// connected are the peers who are in the call now.
+func (n *directNode) connected(s *directSession) []*directPeer {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []*directPeer
+	for x, m := range s.Members {
+		if p := n.peers[x]; p != nil && m.State == "connected" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// present are the names of who is in the call or being called, this hotspot included.
+func (n *directNode) present(s *directSession) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := []string{n.name}
+	for x, m := range s.Members {
+		if !m.gone() {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // introduce gives each one invited the keys and addresses of the others.
@@ -1001,10 +1147,10 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		if n.busyFor(p.name) {
 			why = "busy"
 		}
-		n.control(p, directInvite{Type: "status", Why: why, Proto: n.host.Proto()})
+		n.control(p, directInvite{Type: "status", Why: why, Proto: n.host.Proto(), Call: n.callFor(p.name)})
 	case "status":
 		n.mu.Lock()
-		p.busy, p.proto = m.Why == "busy", knownMode(m.Proto)
+		p.busy, p.proto, p.call = m.Why == "busy", knownMode(m.Proto), knownCall(m.Call)
 		n.mu.Unlock()
 	case "invite":
 		if len(m.Members) > directMaxPeople || directModes[m.Proto].host == 0 {
@@ -1013,6 +1159,7 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		switch {
 		case mine:
 			n.meetOthers(m)
+			n.expect(s, p.name, m.Members)
 			n.presence(s, p, "accept")
 		case s != nil || (inc != nil && inc.SID != m.SID):
 			n.control(p, directInvite{SID: m.SID, Type: "refuse", Why: "busy"})
@@ -1063,6 +1210,9 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 		known := mem != nil && mem.State == "connected"
 		first := !s.Joined
 		s.Joined = true
+		if mem == nil {
+			s.roomLocked()
+		}
 		if mem == nil && len(s.Members) < directMaxPeople-1 {
 			s.Members[p.name] = &directMember{Name: p.name}
 		}
@@ -1108,6 +1258,13 @@ func (n *directNode) onControl(p *directPeer, m directInvite) {
 	}
 }
 
+func knownGID(id string) string {
+	if fileIDRx.MatchString(id) {
+		return id
+	}
+	return ""
+}
+
 // Answer accepts or refuses the call that is ringing here.
 func (n *directNode) Answer(yes bool) error {
 	n.mu.Lock()
@@ -1126,7 +1283,7 @@ func (n *directNode) Answer(yes bool) error {
 		n.host.Changed("refused", inv.from)
 		return nil
 	}
-	s := &directSession{ID: inv.SID, Group: inv.Group, Proto: inv.Proto, Began: time.Now(), Joined: true, Members: map[string]*directMember{}}
+	s := &directSession{ID: inv.SID, Group: inv.Group, GID: knownGID(inv.GID), Proto: inv.Proto, Began: time.Now(), Joined: true, Members: map[string]*directMember{}}
 	for _, x := range append([]string{inv.from}, inv.Members...) {
 		if directNameRx.MatchString(x) && x != n.name {
 			s.Members[x] = &directMember{Name: x, State: "searching"}
@@ -1153,7 +1310,10 @@ func (n *directNode) Answer(yes bool) error {
 					return
 				}
 				n.setMember(s, x, "ringing", "")
-				n.control(q, directInvite{SID: s.ID, Type: "join"})
+				// One packet may get lost, and without it these two would never hear each other.
+				for t := time.Now(); time.Since(t) < n.times.ring && n.memberState(s, x) == "ringing"; time.Sleep(n.times.tick * 2) {
+					n.control(q, directInvite{SID: s.ID, Type: "join"})
+				}
 			}(x)
 		}
 	}
@@ -1206,7 +1366,7 @@ func (n *directNode) end(s *directSession, why string, goodbye bool) {
 		return
 	}
 	n.session, n.last = nil, why
-	joined, live, group := s.Joined, s.live, s.Group
+	joined, live, group, gid := s.Joined, s.live, s.Group, s.GID
 	var with []string
 	for x := range s.Members {
 		with = append(with, x)
@@ -1227,7 +1387,7 @@ func (n *directNode) end(s *directSession, why string, goodbye bool) {
 	}
 	if live { // what was exchanged in private ends with the call
 		if group != "" {
-			n.host.Changed("erase-group", group)
+			n.host.Changed("erase-group", nonEmpty(gid, group))
 		} else {
 			for _, x := range with {
 				n.host.Changed("erase", x)
@@ -1271,7 +1431,7 @@ func (n *directNode) tick() {
 				case "searching":
 					pending++
 				case "ringing":
-					if s.Caller || now.Sub(s.Began) < n.times.ring {
+					if m.ours || now.Sub(s.Began) < n.times.ring || now.Sub(m.at) < n.times.ring {
 						pending++
 					} else {
 						m.State = "no_answer"
@@ -1440,6 +1600,12 @@ func (n *directNode) Snapshot() map[string]any {
 		out["state"] = "calling"
 		if on > 0 {
 			out["state"] = "active"
+		}
+		out["group_id"], out["people"] = s.GID, 1
+		for _, m := range s.Members {
+			if !m.gone() {
+				out["people"] = out["people"].(int) + 1
+			}
 		}
 		out["group"], out["protocol"], out["members"], out["since"] = s.Group, s.Proto, list, s.Began.UTC().Format(time.RFC3339)
 	}
