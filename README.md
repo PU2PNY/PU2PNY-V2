@@ -2,13 +2,13 @@
 
 # PU2PNY-V2
 
-**Sistema de hotspot digital para radioamadores · versão oficial**
+**Hotspot digital para radioamadores · Versão oficial**
 
 Grave o cartão, ligue o hotspot e configure tudo pelo celular ou computador.
 
 [**Baixar**](https://darionunes.com.br/pu2pny-v2/) ·
-[Como instalar](https://darionunes.com.br/pu2pny-v2/como-instalar/) ·
-[Placas compatíveis](https://darionunes.com.br/pu2pny-v2/placas-compativeis/) ·
+[Como instalar](#instalar) ·
+[Placas compatíveis](#baixar) ·
 [Dúvidas](https://darionunes.com.br/pu2pny-v2/duvidas/) ·
 [Suporte](#suporte)
 
@@ -18,44 +18,44 @@ Grave o cartão, ligue o hotspot e configure tudo pelo celular ou computador.
 
 ## O que ele faz
 
-- **Modos digitais:** DMR, D-Star e C4FM/YSF, além de P25, NXDN, POCSAG e FM, conforme a sua placa MMDVM e o seu rádio.
-- **Ao Vivo:** quem está falando, de onde, por qual servidor e com qual qualidade de sinal.
-- **Direct:** conversa por voz e texto entre hotspots PU2PNY-V2, em particular ou em grupo de até 5 pessoas.
-- **APRS:** mapa, posição da estação e mensagens.
-- **Telas:** Nextion e OLED.
-- **Controle de acesso:** hotspot público, semipúblico ou privado.
-- **Três idiomas:** português, inglês e espanhol.
-- **Atualização pelo painel:** sem gravar o cartão de novo.
+| | |
+|---|---|
+| **Modos digitais** | DMR, D-Star e C4FM/YSF, além de P25, NXDN, POCSAG e FM, conforme a sua placa MMDVM e o seu rádio |
+| **Ao Vivo** | Quem está falando, de onde, por qual servidor e com qual sinal |
+| **Direct** | Voz e mensagens entre hotspots PU2PNY-V2, em particular ou em grupo de até 5 pessoas |
+| **APRS** | Mapa, posição da estação e mensagens |
+| **Telas** | Nextion e OLED |
+| **Acesso** | Hotspot público, semipúblico ou privado |
+| **Idiomas** | Português, inglês e espanhol |
+| **Atualização** | Direto pelo painel, sem gravar o cartão de novo |
 
 ## Baixar
 
-Escolha a imagem **exata** da sua placa. Os botões entregam sempre a versão mais nova.
+Escolha a imagem **exata** da sua placa. O botão entrega sempre a versão mais nova.
 
 | Placa | Imagem |
 |---|---|
-| Raspberry Pi Zero, Zero W, Zero 2 W, 2, 3, 4 e 5 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2.img.zip) · [Baixar .xz](https://darionunes.com.br/baixar/pu2pny-v2.img.xz) |
-| Orange Pi Zero e Zero LTS | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero.img.zip) |
-| Orange Pi Zero 2W | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero2w.img.zip) |
-| Orange Pi Zero 3 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero3.img.zip) |
-| NanoPi NEO | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo.img.zip) |
-| NanoPi NEO Air | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-air.img.zip) |
-| NanoPi NEO2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo2.img.zip) |
-| NanoPi NEO Plus2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-plus2.img.zip) |
-
-As versões e os códigos SHA-256 para conferir o arquivo estão em [Releases](https://github.com/PU2PNY/PU2PNY-V2/releases).
+| **Raspberry Pi** Zero, Zero W, Zero 2 W, 2, 3, 4 e 5 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2.img.zip) · [Baixar .xz](https://darionunes.com.br/baixar/pu2pny-v2.img.xz) |
+| **Orange Pi** Zero e Zero LTS | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero.img.zip) |
+| **Orange Pi** Zero 2W | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero2w.img.zip) |
+| **Orange Pi** Zero 3 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-orangepi-zero3.img.zip) |
+| **NanoPi** NEO | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo.img.zip) |
+| **NanoPi** NEO Air | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-air.img.zip) |
+| **NanoPi** NEO2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo2.img.zip) |
+| **NanoPi** NEO Plus2 | [Baixar .zip](https://darionunes.com.br/baixar/pu2pny-v2-nanopi-neo-plus2.img.zip) |
 
 ## Instalar
 
-**Você precisa de:** placa compatível, placa MMDVM, cartão de memória de 4 GB ou mais e internet por Wi-Fi ou cabo.
+**Você precisa de:** uma das placas acima, placa MMDVM, cartão de memória de 4 GB ou mais e internet por Wi-Fi ou cabo.
 
 1. Baixe a imagem da sua placa.
-2. Grave o cartão com o [Rufus](https://rufus.ie/pt_BR/) (Windows) ou o [balenaEtcher](https://etcher.balena.io/) (Mac e Linux). Tudo o que estiver no cartão será apagado.
+2. Grave o cartão com o [Rufus](https://rufus.ie/pt_BR/) (Windows) ou o [balenaEtcher](https://etcher.balena.io/) (Mac e Linux). **Tudo o que estiver no cartão será apagado.**
 3. Coloque o cartão no hotspot e ligue.
 4. No celular, conecte na rede Wi-Fi **PU2PNY-V2**. Se a configuração não abrir sozinha, acesse `http://10.43.0.1`.
 5. Escolha o idioma e a sua rede Wi-Fi.
 6. Em **Protocolos**, informe indicativo, ID digital, modo, servidor e frequência. Toque em **Salvar e Ativar**.
 
-Depois disso, abra o painel em **http://pu2pny-v2.local**, na mesma rede do hotspot.
+Pronto. Daí em diante, abra o painel em **http://pu2pny-v2.local**, na mesma rede do hotspot.
 
 Prefere assistir? [Vídeo com o passo a passo](https://www.youtube.com/watch?v=pMI6yconPp8).
 
@@ -77,11 +77,9 @@ O hotspot procura versão nova quando conecta na internet e avisa no painel o qu
 
 <img src="imagens/direct.jpg" alt="Página Direct" width="900">
 
-**Display**: escolha e teste da tela do hotspot.
+**Display**: escolha e ajuste da tela do hotspot.
 
 <img src="imagens/telas.jpg" alt="Página Display" width="900">
-
-<sub>Imagens reais do painel. A aparência pode mudar um pouco entre versões.</sub>
 
 ## Suporte
 
@@ -90,7 +88,7 @@ O hotspot procura versão nova quando conecta na internet e avisa no painel o qu
 - [Dúvidas frequentes](https://darionunes.com.br/pu2pny-v2/duvidas/)
 - [Canal no YouTube](https://www.youtube.com/@pu2pny)
 
-Ao pedir ajuda, informe a **placa**, a **versão** (página Expert), o **modo** e o que aconteceu. Não publique senhas.
+Ao pedir ajuda, informe a **placa**, a **versão** (página Expert), o **modo** e o que aconteceu. Nunca publique senhas.
 
 ## Créditos e licenças
 
@@ -102,6 +100,7 @@ Use o hotspot conforme a sua licença de radioamador e as regras da sua região.
 
 <div align="center">
 
-Projeto de **Dario Nunes, PU2PNY** · [darionunes.com.br](https://darionunes.com.br) · [XLX026 Brasil](https://xlx026.net)
+Projeto de **Dario Nunes, PU2PNY** · desde 2024<br>
+[darionunes.com.br](https://darionunes.com.br) · [XLX026 Brasil](https://xlx026.net)
 
 </div>
