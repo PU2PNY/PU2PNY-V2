@@ -59,6 +59,7 @@ type directMember struct {
 	heard bool   // it confirmed that it is in this call, with its radio ready
 	live  bool   // both sides are ready: only then the panel says "connected"
 	weak  bool   // stopped answering a few seconds ago
+	apart bool   // lost on the way, not hung up: keep trying to meet again
 	ours  bool   // this hotspot is the one ringing it
 	at    time.Time
 }
@@ -976,6 +977,7 @@ func (n *directNode) setMember(s *directSession, name, state, note string) {
 	if live {
 		m.State, m.Note, m.at = state, note, time.Now()
 		m.heard, m.live, m.weak = false, false, false
+		m.apart = state == "no_answer" && !m.ours
 	}
 	n.mu.Unlock()
 	if live {
@@ -1434,7 +1436,7 @@ func (n *directNode) tick() {
 					if m.ours || now.Sub(s.Began) < n.times.ring || now.Sub(m.at) < n.times.ring {
 						pending++
 					} else {
-						m.State = "no_answer"
+						m.State, m.apart, m.at = "no_answer", true, now
 					}
 				case "connected":
 					if p == nil || now.Sub(p.lastSeen) > n.times.lost {
@@ -1464,6 +1466,11 @@ func (n *directNode) tick() {
 		}
 		for _, x := range lost {
 			n.setMember(s, x, "left", "perdeu a conexão")
+			n.mu.Lock()
+			if m := s.Members[x]; m != nil && m.State == "left" {
+				m.apart = true
+			}
+			n.mu.Unlock()
 		}
 		if len(alive) == 0 && pending == 0 {
 			n.end(s, n.reason(s), false)
@@ -1474,8 +1481,28 @@ func (n *directNode) tick() {
 			for _, p := range alive {
 				n.presence(s, p, "ka")
 			}
+			for _, p := range n.apart(s) {
+				n.control(p, directInvite{SID: s.ID, Type: "join"})
+			}
 		}
 	}
+}
+
+// apart are the people of a group who lost each other while the call goes on. Who really
+// left does not answer the packet that this list receives.
+func (n *directNode) apart(s *directSession) []*directPeer {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []*directPeer
+	for x, m := range s.Members {
+		if p := n.peers[x]; p != nil && s.Group != "" && m.apart && m.gone() && time.Since(m.at) < 30*n.times.ka {
+			if n.useServer {
+				p.addr = nil
+			}
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 var directReasons = map[string]string{"offline": "não está disponível para chamadas agora", "refused": "recusou a chamada", "busy": "está ocupado agora",
