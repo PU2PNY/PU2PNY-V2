@@ -86,6 +86,7 @@ type directCtrl struct {
 	Error    string `json:"error,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	Busy     bool   `json:"busy,omitempty"` // in another call
+	Call     string `json:"call,omitempty"` // private or group, while in one
 }
 
 func (m directCtrl) signed() []byte {

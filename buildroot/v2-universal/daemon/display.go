@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -787,6 +788,38 @@ func tailLines(path string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+var logClockRx = regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?`)
+
+// tailLines2 is for the report: a message repeated hundreds of times becomes one line, so
+// that what came before it is not lost.
+func tailLines2(path string, n int) string {
+	var out []string
+	last, times := "", 0
+	flush := func() {
+		if times > 1 {
+			out = append(out, fmt.Sprintf("   (repetida %d vezes)", times))
+		}
+	}
+	for _, line := range strings.Split(strings.TrimSpace(readFile(path)), "\n") {
+		if strings.Contains(line, "audio sequence no.") {
+			continue // one line for each 20 ms of voice hides everything else
+		}
+		same := logClockRx.ReplaceAllString(line, "")
+		if same == last {
+			times++
+			continue
+		}
+		flush()
+		last, times = same, 1
+		out = append(out, line)
+	}
+	flush()
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return strings.Join(out, "\n")
 }
 
 func displayTestHandler(w http.ResponseWriter, r *http.Request) {

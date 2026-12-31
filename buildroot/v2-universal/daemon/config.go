@@ -52,6 +52,7 @@ type ProtocolProfile struct {
 	NAC            int    `json:"nac,omitempty"`
 	RAN            int    `json:"ran,omitempty"`
 	TalkerAlias    bool   `json:"talker_alias"`
+	Manual         bool   `json:"manual,omitempty"` // the server was typed, not chosen in the list
 }
 
 type Config struct {
@@ -99,6 +100,7 @@ type Config struct {
 	PTTInvert      int                        `json:"ptt_invert"`
 	ModemPort      string                     `json:"modem_port,omitempty"`
 	TalkerAlias    bool                       `json:"talker_alias"`
+	Manual         bool                       `json:"manual,omitempty"`
 	Latitude       float64                    `json:"latitude,omitempty"`
 	Longitude      float64                    `json:"longitude,omitempty"`
 	Location       string                     `json:"location,omitempty"`
@@ -829,13 +831,17 @@ func writeDMRGatewayINI(c Config) error {
 
 	xlxEnabled := 0
 	xlxSlot := 2
-	xlxStartup := xlxStartupFromName(name)
+	xlxFile, xlxStartup := xlxHosts(c.Manual, name, c.ServerAddress)
 	xlxMod := strings.ToUpper(strings.TrimSpace(c.Module))
 	xlxPW := pw
 	if len(xlxMod) != 1 || xlxMod[0] < 'A' || xlxMod[0] > 'Z' {
 		xlxMod = "D"
 	}
-	xlxFile := filepath.Join(hostsDataDir(), "XLXHosts.txt")
+
+	xlxPort := 62030
+	if c.Manual && isXLX1 && c.ServerPort > 0 {
+		xlxPort = c.ServerPort
+	}
 
 	net1ID := baseID
 	net2ID := baseID
@@ -888,7 +894,7 @@ func writeDMRGatewayINI(c Config) error {
 			}
 		} else if isXLX2 && !isXLX1 {
 			xlxEnabled = 1
-			xlxStartup = xlxStartupFromName(net2Name)
+			xlxFile, xlxStartup = xlxHosts(false, net2Name, "")
 			xlxMod = net2Mod
 			xlxPW = net2PW
 			if isDuplex {
@@ -1023,7 +1029,7 @@ URL=https://pu2pny-v2.local
 Enabled=%d
 Id=%s
 File=%s
-Port=62030
+Port=%d
 Password=%s
 ReloadTime=60
 Slot=%d
@@ -1042,7 +1048,7 @@ Enable=1
 Enable=0
 `, baseID, voiceLangCode("dmr"), cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
 		c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		xlxEnabled, baseID, xlxFile, xlxPW, xlxSlot, xlxStartup, xlxMod,
+		xlxEnabled, baseID, xlxFile, xlxPort, xlxPW, xlxSlot, xlxStartup, xlxMod,
 		netSections.String())
 	return writeFileAtomicSync(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
 }
@@ -1148,6 +1154,8 @@ func writeDGIdGatewayINI(c Config) error {
 			dgid = p.DGID
 		}
 	}
+	// DGIdGateway finds the server by its name, in the same list of YSFGateway.
+	_ = writeYSFHostsJSON(&c)
 	ini := fmt.Sprintf(`[General]
 Callsign=%s
 Id=%s
@@ -1169,18 +1177,24 @@ Port=1883
 Keepalive=60
 Name=dgid-gateway
 
+[YSF Network]
+Hosts=%s
+RFHangTime=10
+NetHangTime=10
+Debug=0
+
 [DGId=%d]
 Type=YSF
 Static=1
 Local=42020
-Address=%s
-Port=%d
-`, c.Callsign, c.DMRID, dgid, c.ServerAddress, nonZeroInt(c.ServerPort, 42000))
+Name=%s
+`, c.Callsign, c.DMRID, filepath.Join(hostsDataDir(), "YSFHosts.json"), dgid, canonicalYSFStartup(c.ServerName))
 	return os.WriteFile(filepath.Join(mmdvmDir, "DGIdGateway.ini"), []byte(ini), 0o644)
 }
 
 func writeDStarGatewayCFG(c Config) error {
 	syncDStarAudioIntoHosts()
+	applyDStarManual(c)
 	localMod := nonEmpty(c.DStarLocalMod, "B")
 	remoteMod := nonEmpty(c.Module, "D")
 	freqMHz := float64(c.RXHz) / 1e6
@@ -1243,7 +1257,7 @@ log=/var/log/dstargateway/
 }
 
 func writeP25GatewayINI(c Config) error {
-	hostsFile := filepath.Join(hostsDataDir(), "P25Hosts.txt")
+	hostsJSON, hostsFile := digitalHosts("P25Hosts.json", c), filepath.Join(hostsDataDir(), "P25Hosts.txt")
 	startup := nonEmpty(c.ServerName, "10200")
 	if m := digitsRx.FindString(startup); m != "" {
 		startup = m
@@ -1274,17 +1288,18 @@ Name=p25-gateway
 [Network]
 Port=42010
 HostsFile1=%s
+HostsFile2=%s
 ReloadTime=60
-Startup=%s
-InactivityTimeout=0
-Revert=0
+Static=%s
+RFHangTime=120
+NetHangTime=60
 Debug=0
-`, c.Callsign, voiceLangCode("p25"), hostsFile, startup)
+`, c.Callsign, voiceLangCode("p25"), hostsJSON, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "P25Gateway.ini"), []byte(ini), 0o644)
 }
 
 func writeNXDNGatewayINI(c Config) error {
-	hostsFile := filepath.Join(hostsDataDir(), "NXDNHosts.txt")
+	hostsJSON, hostsFile := digitalHosts("NXDNHosts.json", c), filepath.Join(hostsDataDir(), "NXDNHosts.txt")
 	startup := nonEmpty(c.ServerName, "65000")
 	if m := digitsRx.FindString(startup); m != "" {
 		startup = m
@@ -1316,12 +1331,13 @@ Name=nxdn-gateway
 [Network]
 Port=14050
 HostsFile1=%s
+HostsFile2=%s
 ReloadTime=60
-Startup=%s
-InactivityTimeout=0
-Revert=0
+Static=%s
+RFHangTime=120
+NetHangTime=60
 Debug=0
-`, c.Callsign, voiceLangCode("nxdn"), hostsFile, startup)
+`, c.Callsign, voiceLangCode("nxdn"), hostsJSON, hostsFile, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "NXDNGateway.ini"), []byte(ini), 0o644)
 }
 
@@ -1355,7 +1371,7 @@ Debug=0
 }
 
 func writeM17GatewayINI(c Config) error {
-	hostsFile := filepath.Join(hostsDataDir(), "M17Hosts.txt")
+	hosts1, hosts2 := m17Hosts(c)
 	baseRef := nonEmpty(c.ServerName, "M17-M17")
 	mod := nonEmpty(c.Module, "C")
 	startup := baseRef
@@ -1379,11 +1395,12 @@ Directory=/etc/pu2pny/audio/m17
 [Network]
 Port=17000
 HostsFile1=%s
+HostsFile2=%s
 ReloadTime=60
 Startup=%s
 Revert=0
 Debug=0
-`, c.Callsign, voiceLangCode("m17"), hostsFile, startup)
+`, c.Callsign, voiceLangCode("m17"), hosts1, hosts2, startup)
 	return os.WriteFile(filepath.Join(mmdvmDir, "M17Gateway.ini"), []byte(ini), 0o644)
 }
 
@@ -1609,6 +1626,7 @@ func sanitizeProfile(p ProtocolProfile) map[string]any {
 		"nac":                nonZeroInt(p.NAC, 293),
 		"ran":                nonZeroInt(p.RAN, 1),
 		"talker_alias":       p.TalkerAlias,
+		"manual":             p.Manual,
 	}
 }
 
@@ -1630,7 +1648,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 					DMRNet2Enabled: c.DMRNet2Enabled, DMRNet2Name: c.DMRNet2Name, DMRNet2Address: c.DMRNet2Address,
 					DMRNet2Port: c.DMRNet2Port, DMRNet2Pass: c.DMRNet2Pass, DMRNet2Kind: c.DMRNet2Kind,
 					DMRNet2Module: c.DMRNet2Module, DMRNet2ESSID: c.DMRNet2ESSID,
-					ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias,
+					ESSID: c.ESSID, DGID: c.DGID, NAC: c.NAC, RAN: c.RAN, TalkerAlias: c.TalkerAlias, Manual: c.Manual,
 				})
 			}
 		}
@@ -1689,6 +1707,9 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		Public         *bool  `json:"public"`
 		TalkerAlias    *bool  `json:"talker_alias"`
 		Activate       *bool  `json:"activate"`
+		Manual         bool   `json:"manual"`
+		Slot           int    `json:"slot"` // action "slot": keeps it as profile 1 to 9
+		SlotName       string `json:"slot_name"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&in) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
@@ -1717,7 +1738,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if in.Action != "" && in.Action != "save" && in.Action != "apply" {
+	if in.Action != "" && in.Action != "save" && in.Action != "apply" && in.Action != "slot" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação inválida"})
 		return
 	}
@@ -1789,6 +1810,18 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
+	if in.Manual {
+		p := ProtocolProfile{ServerName: in.ServerName, ServerAddress: in.ServerAddress, ServerPort: in.ServerPort, NetworkKind: in.NetworkKind}
+		if err := checkManual(proto, &p); err != nil {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		in.ServerName, in.ServerAddress, in.ServerPort, in.NetworkKind = p.ServerName, p.ServerAddress, p.ServerPort, p.NetworkKind
+		if in.DGID < 0 || in.DGID > 99 {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "o DG-ID vai de 0 a 99"})
+			return
+		}
+	}
 	if in.ServerAddress == "" && proto != "FM" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "informe o servidor ou refletor"})
 		return
@@ -1842,8 +1875,10 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if pass == "" {
 		if prev, ok := c.Profiles[proto]; ok {
-			pass = prev.ServerPassword
-		} else if c.Protocol == proto {
+			if !in.Manual || prev.ServerAddress == in.ServerAddress { // a password never goes to another typed server
+				pass = prev.ServerPassword
+			}
+		} else if c.Protocol == proto && (!in.Manual || c.ServerAddress == in.ServerAddress) {
 			pass = c.ServerPassword
 		}
 	}
@@ -1891,7 +1926,11 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		DMRNet2Pass: net2Pass, DMRNet2Kind: strings.TrimSpace(in.DMRNet2Kind),
 		DMRNet2Module: net2Mod, DMRNet2ESSID: strings.TrimSpace(in.DMRNet2ESSID),
 		ESSID: strings.TrimSpace(in.ESSID), DGID: in.DGID,
-		NAC: nonZeroInt(in.NAC, 293), RAN: nonZeroInt(in.RAN, 1), TalkerAlias: ta,
+		NAC: nonZeroInt(in.NAC, 293), RAN: nonZeroInt(in.RAN, 1), TalkerAlias: ta, Manual: in.Manual,
+	}
+	if in.Action == "slot" {
+		storeSlot(w, c, in.Slot, in.SlotName, prof, in.ServerPassword, in.DMRNet2Pass, in.Activate != nil && *in.Activate)
+		return
 	}
 	c.Profiles[proto] = prof
 
@@ -1969,6 +2008,7 @@ func applyProfileToConfig(c *Config, p ProtocolProfile) {
 		c.RAN = p.RAN
 	}
 	c.TalkerAlias = p.TalkerAlias
+	c.Manual = p.Manual
 }
 
 func protocolApplyHandler(w http.ResponseWriter, r *http.Request) {

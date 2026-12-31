@@ -547,12 +547,35 @@ var upstreamHostSources = []hostSource{
 }
 
 func refreshHostfiles() (okCount, failCount int) {
+	okCount, failCount, newIDs := downloadHostfiles()
+	// catalogMu is free here: saving the configuration takes cfgMu and then catalogMu, so
+	// reading it with catalogMu in hand could stop both forever.
+	c := loadConfig()
+	var own *Config
+	if c.Manual || strings.EqualFold(c.NetworkKind, "DG-ID") { // not in the public list
+		own = &c
+	}
+	_ = writeYSFHostsJSON(own)
+	applyDStarManual(c)
+	if okCount > 0 {
+		// MMDVM-Host reloads the list by itself every 24h; only the very first usable
+		// list needs a reload, and only while nobody is talking.
+		if changed, usable := buildDisplayIDs(c); changed && !usable {
+			go reloadRadioWhenIdle()
+		}
+	}
+	if newIDs {
+		go refreshAccessList()
+	}
+	return okCount, failCount
+}
+
+func downloadHostfiles() (okCount, failCount int, newIDs bool) {
 	catalogMu.Lock()
 	defer catalogMu.Unlock()
 	dst := hostsDataDir()
 	_ = os.MkdirAll(dst, 0o755)
 	client := &http.Client{Timeout: 25 * time.Second}
-	newIDs := false
 	for i, src := range upstreamHostSources {
 		setHostsSync(func(s *hostsSyncState) { s.Done = i })
 		// RadioID serves this file with a one-day cache: do not download it more often.
@@ -612,20 +635,8 @@ func refreshHostfiles() (okCount, failCount int) {
 	if okCount > 0 {
 		_ = os.WriteFile(filepath.Join(dst, ".updated"), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o644)
 	}
-	// Always regenerate upstream-compliant YSFHosts.json and sync D-Star audio files
-	_ = writeYSFHostsJSONLocked(nil)
 	syncDStarAudioIntoHosts()
-	if okCount > 0 {
-		// MMDVM-Host reloads the list by itself every 24h; only the very first usable
-		// list needs a reload, and only while nobody is talking.
-		if changed, usable := buildDisplayIDs(loadConfig()); changed && !usable {
-			go reloadRadioWhenIdle()
-		}
-	}
-	if newIDs {
-		go refreshAccessList()
-	}
-	return okCount, failCount
+	return okCount, failCount, newIDs
 }
 
 type ysfJSONReflector struct {

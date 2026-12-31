@@ -195,7 +195,7 @@ func TestChatNeverOnCard(t *testing.T) {
 	chat = chatBox{}
 	defer func() { chat = chatBox{} }()
 	_ = writeSetupState("direct-chat.json", []byte(`[{"id":"PU2BBB","messages":[{"id":"1","text":"antiga"}]}]`))
-	if chatUnread() != 0 || len(chat.convs) != 0 || readFile(setupStatePath("direct-chat.json")) != "" {
+	if chatUnread("") != 0 || len(chat.convs) != 0 || readFile(setupStatePath("direct-chat.json")) != "" {
 		t.Fatal("a conversa antiga ficou no cartão")
 	}
 }

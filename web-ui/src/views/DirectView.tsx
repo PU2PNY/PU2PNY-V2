@@ -11,6 +11,25 @@ const STATE: Record<string, string> = {
 };
 const EMOJI = '😀 😂 🤣 😊 😍 😎 🤔 😮 😢 😡 👍 👎 👏 🙏 🤝 💪 👋 ✌️ 👌 ❤️ 🔥 🎉 ✅ ❌ ⚠️ ⭐ 📻 📡 🎙️ 🔊 🔇 🔋 ⚡ 🛰️ 🌎 🏠 🚗 ☕ 🍻 🕐'.split(' ');
 const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+/** Conversa em andamento: é outra informação, separada de on-line, ocupado e off-line. */
+const TALK: Record<string, string> = { private: 'Em conversa', group: 'Em grupo' };
+const Talk = ({ kind }: { kind?: string }) => (kind && TALK[kind] ? <span class="dx-talk" title={kind === 'group' ? 'Em uma chamada em grupo agora' : 'Em uma chamada privada agora'}><PhoneIcon />{TALK[kind]}</span> : null);
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const RELAY_MAX = 1048576;
+
+/** Foto grande demais para o caminho pelo servidor: diminui aqui, para chegar a todos. */
+async function shrink(f: File): Promise<File> {
+  const img = await createImageBitmap(f);
+  for (const [side, q] of [[2048, 0.82], [1600, 0.75], [1280, 0.65]]) {
+    const k = Math.min(1, side / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    const b = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', q));
+    if (b && b.size <= RELAY_MAX) return new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+  }
+  return f;
+}
 const PRESENCE: Record<string, string> = { on: 'On-line', busy: 'Ocupado', off: 'Off-line' };
 const Presence = ({ s }: { s: string }) => <span class={`dx-pres ${s}`}><i aria-hidden="true" />{PRESENCE[s]}</span>;
 const day = (iso?: string) => {
@@ -23,7 +42,9 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const { d, load, apply } = useDirect(6000);
   const [box, setBox] = useState<any>({ conversations: [], messages: [] });
   const [open, setOpen] = useState('');
-  const [sheet, setSheet] = useState<'' | 'add' | 'group' | 'settings'>('');
+  const [sheet, setSheet] = useState<'' | 'add' | 'group' | 'settings' | 'invite'>('');
+  const [tab, setTab] = useState<'people' | 'groups'>('people');
+  const [find, setFind] = useState('');
   const [warn, setWarn] = useState<{ who: string[]; go: () => void } | null>(null);
   const [note, setNote] = useState<[string, string]>(['', '']);
   const [busy, setBusy] = useState(false);
@@ -58,12 +79,15 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   }, [starting]);
 
   // Ao entrar em uma chamada, abre a conversa dela.
-  const callWith = d && ['calling', 'active'].includes(d.state) ? (d.group ? `#${(d.groups || []).find((g: any) => g.name === d.group)?.id || ''}` : d.members?.[0]?.callsign || '') : '';
-  useEffect(() => { if (callWith.length > 1) setOpen(callWith); }, [callWith]);
+  const callWith = d && ['calling', 'active'].includes(d.state) ? (d.group ? `#${d.group_id || (d.groups || []).find((g: any) => g.name === d.group)?.id || ''}` : d.members?.[0]?.callsign || '') : '';
+  useEffect(() => { if (callWith.length > 1) { setOpen(callWith); setTab(callWith[0] === '#' ? 'groups' : 'people'); } }, [callWith]);
 
   async function attach(list: File[]) {
     setNote(['', '']);
-    for (const f of list) {
+    const relayed = (d?.members || []).some((m: any) => m.path === 'server');
+    for (const one of list) {
+      let f = one;
+      if (f.size > RELAY_MAX && /^image\/(jpeg|png|webp)$/.test(f.type) && (relayed || f.size > (d?.max_file || 8388608))) f = await shrink(f).catch(() => one);
       if (f.size > (d?.max_file || 8388608)) { setNote(['err', `${f.name}: o arquivo pode ter até ${size(d?.max_file || 8388608)}`]); continue; }
       try {
         await api(`/api/direct/file?c=${encodeURIComponent(openRef.current)}&name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, timeoutMs: 90000 });
@@ -97,16 +121,21 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
   const contacts: any[] = d.contacts || [];
   const groups: any[] = d.groups || [];
   const info = (id: string) => {
-    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? (g.members || []).join(', ') : '', photo: '', online: false, pres: '' }; }
+    if (id.startsWith('#')) { const g = groups.find((x) => `#${x.id}` === id); return { id, group: g, title: g?.name || 'Grupo apagado', sub: g ? (g.members || []).join(', ') : '', photo: '', online: false, pres: '', call: '' }; }
     const c = contacts.find((x) => x.callsign === id);
-    return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online), pres: c ? (c.busy ? 'busy' : c.online ? 'on' : 'off') : '' };
+    return { id, group: null, contact: c, title: id, sub: c?.name || '', photo: c?.photo_url || '', online: Boolean(c?.online), pres: c && d.presence !== 'off' ? (c.busy ? 'busy' : c.online ? 'on' : 'off') : '', call: c?.call || '' };
   };
-  const ids = [...new Set<string>([...(box.conversations || []).map((c: any) => c.id), ...groups.map((g) => `#${g.id}`), ...contacts.map((c) => c.callsign)])];
+  const all = [...new Set<string>([...(box.conversations || []).map((c: any) => c.id), ...groups.map((g) => `#${g.id}`), ...contacts.map((c) => c.callsign)])];
+  const inTab = (id: string) => id.startsWith('#') === (tab === 'groups');
+  const wanted = plain(find.trim());
+  const ids = all.filter((id) => inTab(id) && (!wanted || plain(`${id.startsWith('#') ? '' : id} ${info(id).title} ${info(id).sub}`).includes(wanted)));
+  const news = (groupsTab: boolean) => (box.conversations || []).filter((c: any) => c.id.startsWith('#') === groupsTab).reduce((n: number, c: any) => n + (c.unread || 0), 0);
+  const talking = (g: any) => d.group && (d.group_id ? g.id === d.group_id : g.name === d.group);
   const calling = d.state === 'calling' || d.state === 'active';
   const cur = open ? info(open) : null;
   // Mensagens e anexos desta conversa fazem parte da chamada privada em andamento?
   const inCall = (d.members || []).map((m: any) => m.callsign);
-  const priv = d.state === 'active' && Boolean(cur) && (cur!.group ? cur!.group.name === d.group : !d.group && inCall.includes(open));
+  const priv = d.state === 'active' && Boolean(cur) && (cur!.group ? talking(cur!.group) : !d.group && inCall.includes(open));
   const canCall = d.enabled && d.available && d.can_call && !calling;
 
   // A voz só passa entre rádios no mesmo protocolo: avisa antes de chamar.
@@ -135,7 +164,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
 
   return (
     <div class={`dx ${open ? 'has-open' : ''}`}>
-      {calling && <Stage d={d} live={live} me={d.name} photoOf={(c) => info(c).photo} onHang={() => run('hangup')} />}
+      {calling && <Stage d={d} live={live} me={d.name} photoOf={(c) => info(c).photo} onHang={() => run('hangup')} onAdd={d.group && d.state === 'active' && d.people < d.max_people ? () => { setNote(['', '']); setSheet('invite'); } : undefined} />}
       {starting && d.error && <div class="banner warn" role="status">Ainda não conectou: {d.error}. Tentando de novo.</div>}
       {!calling && d.last && <Notice kind="info" onClose={() => run('clear-last')}>Última chamada: <span>{d.last}</span>.</Notice>}
       {note[1] && <Notice kind={note[0] === 'err' ? 'warn' : 'info'} onClose={() => setNote(['', ''])}>{note[1]}</Notice>}
@@ -158,13 +187,18 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
             </div>
             <button type="button" class="dx-icon" aria-label="Ajustes" title="Ajustes" onClick={() => setSheet('settings')}><Icon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zm8.4 3.5c0-.5 0-.9-.1-1.3l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2.3-1.3L15.200 2.800h-4l-.4 2.600a8 8 0 0 0-2.300 1.300l-2.400-1-2 3.400 2 1.600a8 8 0 0 0 0 2.600l-2 1.600 2 3.400 2.400-1a8 8 0 0 0 2.300 1.300l.4 2.600h4l.4-2.600a8 8 0 0 0 2.300-1.300l2.400 1 2-3.400-2-1.600c.1-.4.1-.8.1-1.300z" /></button>
           </header>
-          <SoundSwitches />
-          <div class="dx-new">
-            <button type="button" onClick={() => setSheet('add')}>Novo contato</button>
-            <button type="button" onClick={() => setSheet('group')}>Novo grupo</button>
+          <div class="dx-tabs" role="tablist" aria-label="Conversas">
+            {([['people', 'Contatos', contacts.length], ['groups', 'Grupos', groups.length]] as const).map(([id, name, n]) => (
+              <button type="button" role="tab" key={id} aria-selected={tab === id} onClick={() => { setTab(id); setFind(''); }}><span>{name}</span> <small>{n}</small>{news(id === 'groups') > 0 && <mark>{news(id === 'groups')}</mark>}</button>
+            ))}
+          </div>
+          <div class="dx-find">
+            <label><Icon d="M10.500 4a6.500 6.500 0 1 0 4 11.600l4.200 4.200 1.400-1.400-4.200-4.200A6.500 6.500 0 0 0 10.500 4zm0 2a4.500 4.500 0 1 1 0 9 4.500 4.500 0 0 1 0-9z" />
+              <input type="search" value={find} placeholder={tab === 'people' ? 'Buscar indicativo ou nome' : 'Buscar grupo ou participante'} aria-label={tab === 'people' ? 'Buscar indicativo ou nome' : 'Buscar grupo ou participante'} onInput={(e: any) => setFind(e.currentTarget.value)} /></label>
+            <button type="button" class="dx-plus" aria-label={tab === 'people' ? 'Novo contato' : 'Novo grupo'} title={tab === 'people' ? 'Novo contato' : 'Novo grupo'} onClick={() => { setNote(['', '']); setSheet(tab === 'people' ? 'add' : 'group'); }}><Icon d={PLUS} /></button>
           </div>
           <ul>
-            {ids.length === 0 && <li class="dx-empty">Adicione o indicativo de um amigo que usa PU2PNY-V2 para conversar.</li>}
+            {ids.length === 0 && <li class="dx-empty">{wanted ? 'Nada encontrado.' : tab === 'people' ? 'Adicione o indicativo de um amigo que usa PU2PNY-V2 para conversar.' : 'Crie um grupo com os seus contatos para falar com todos ao mesmo tempo.'}</li>}
             {ids.map((id) => {
               const i = info(id);
               const c = (box.conversations || []).find((x: any) => x.id === id);
@@ -177,7 +211,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                       <b data-raw>{i.title}{i.sub && !i.group && <em data-raw> {i.sub}</em>}</b>
                       <small class={missed ? 'err' : ''}>{missed ? 'Chamada perdida' : c?.text ? <>{c.mine ? <span>Você: </span> : i.group ? `${c.from}: ` : ''}<span data-raw>{c.text}</span></> : i.group ? `${(i.group.members || []).length} pessoas` : 'Sem mensagens'}</small>
                     </span>
-                    <span class="dx-row-end">{i.pres ? <Presence s={i.pres} /> : <small>{day(c?.at)}</small>}{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
+                    <span class="dx-row-end">{i.pres ? <Presence s={i.pres} /> : <small>{day(c?.at)}</small>}{i.group ? talking(i.group) && calling && <Talk kind="group" /> : <Talk kind={i.call} />}{c?.unread > 0 && <mark>{c.unread}</mark>}</span>
                   </button>
                 </li>
               );
@@ -200,7 +234,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
               <header>
                 <button type="button" class="dx-icon dx-back" aria-label="Voltar às conversas" onClick={() => setOpen('')}><Icon d="M15.500 4.500 8 12l7.500 7.500 1.500-1.500-6-6 6-6z" /></button>
                 <Orbit call={cur.title} photo={cur.photo} size={40} tone={cur.pres === 'busy' ? 'busy' : cur.online ? 'on' : ''} group={Boolean(cur.group)} />
-                <div class="dx-title"><b data-raw>{cur.title}</b><small data-raw>{cur.sub}</small></div>{cur.pres && <Presence s={cur.pres} />}
+                <div class="dx-title"><b data-raw>{cur.title}</b><small data-raw>{cur.sub}</small></div><Talk kind={cur.call} />{cur.pres && <Presence s={cur.pres} />}
                 <button type="button" class="dx-call" disabled={!canCall || (open.startsWith('#') && !cur.group)} title={!d.can_call ? 'Ative DMR, D-Star ou C4FM em Protocolos' : ''}
                   onClick={startCall}><PhoneIcon /><span>Chamar{MODE[d.current_protocol] ? ` em ${MODE[d.current_protocol]}` : ''}</span></button>
                 <details class="dx-menu" onClick={(e: any) => { if (e.target.closest('button')) e.currentTarget.open = false; }} onFocusOut={(e: any) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
@@ -208,7 +242,7 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
                   <div>
                 <button type="button" onClick={() => { if (confirm('Apagar as mensagens desta conversa neste hotspot?')) run('delete-chat', { id: open }); }}>Apagar mensagens</button>
                 {cur.contact && <button type="button" onClick={() => { if (confirm(`Tirar ${open} dos contatos?`)) run('remove', { callsign: open }); }}>Tirar dos contatos</button>}
-                {cur.group && <button type="button" onClick={() => { if (confirm(`Apagar o grupo ${cur.title} deste hotspot?`)) run('group-delete', { id: cur.group.id }).then(() => setOpen('')); }}>Apagar grupo</button>}
+                {cur.group && !(d.guest && cur.group.id === d.group_id) && <button type="button" onClick={() => { if (confirm(`Apagar o grupo ${cur.title} deste hotspot?`)) run('group-delete', { id: cur.group.id }).then(() => setOpen('')); }}>Apagar grupo</button>}
                   </div>
                 </details>
               </header>
@@ -239,9 +273,10 @@ export function DirectView({ live, dash }: { live: any; dash: any }) {
         </Sheet>
       )}
       {sheet && (
-        <Sheet title={{ add: 'Novo contato', group: 'Novo grupo', settings: 'Ajustes da chamada direta' }[sheet]} onClose={() => setSheet('')}>
+        <Sheet title={{ add: 'Novo contato', group: 'Novo grupo', settings: 'Configurações', invite: 'Adicionar à chamada' }[sheet]} onClose={() => setSheet('')}>
           {sheet === 'add' && <AddContact d={d} run={run} done={(c: string) => { setSheet(''); if (c) setOpen(c); }} err={note[0] === 'err' ? note[1] : ''} />}
           {sheet === 'group' && <NewGroup d={d} contacts={contacts} run={run} done={() => setSheet('')} err={note[0] === 'err' ? note[1] : ''} />}
+          {sheet === 'invite' && <Invite d={d} contacts={contacts} run={run} done={() => setSheet('')} err={note[0] === 'err' ? note[1] : ''} />}
           {sheet === 'settings' && <Settings d={d} run={run} />}
         </Sheet>
       )}
@@ -259,12 +294,13 @@ function Notice({ kind, onClose, children }: { kind: string; onClose: () => void
   );
 }
 
+const PLUS = 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z';
 function Icon({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d={d} /></svg>;
 }
 
 /** A roda: você no centro, os outros em volta. Quem fala acende os anéis. */
-function Stage({ d, live, me, photoOf, onHang }: { d: any; live: any; me: string; photoOf: (c: string) => string; onHang: () => void }) {
+function Stage({ d, live, me, photoOf, onHang, onAdd }: { d: any; live: any; me: string; photoOf: (c: string) => string; onHang: () => void; onAdd?: () => void }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { const iv = window.setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(iv); }, []);
   const s = Math.max(0, Math.floor((now - new Date(d.since).getTime()) / 1000));
@@ -282,12 +318,14 @@ function Stage({ d, live, me, photoOf, onHang }: { d: any; live: any; me: string
             <b>{m.callsign}</b><small>{m.weak && m.state === 'connected' ? 'Sem resposta' : STATE[m.state] || m.state}</small>
           </div>
         ))}
+        {onAdd && <button type="button" class="dx-seat dx-add" onClick={onAdd} title="Adicionar outra pessoa a esta chamada"><span><Icon d={PLUS} /></span><b>Adicionar</b><small>{d.people} de {d.max_people}</small></button>}
       </div>
       <div class="dx-stage-foot">
         <div>
           <strong role="status">{said}</strong>
           <small>{[d.group, MODE[d.protocol], `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, d.state === 'active' && (relay ? 'pelo servidor, criptografada' : 'direto entre os hotspots')].filter(Boolean).join(' · ')}</small>
         </div>
+        {onAdd && <button type="button" class="dx-round dx-add-sm" onClick={onAdd}><Icon d={PLUS} /><span>Adicionar</span></button>}
         <button type="button" class="dx-round no" onClick={onHang}><PhoneIcon down /><span>{d.state === 'active' ? 'Encerrar' : 'Cancelar'}</span></button>
       </div>
     </section>
@@ -330,7 +368,8 @@ function Messages({ list, files, group }: { list: any[]; files: any; group: bool
         const st = Object.values(m.state || {}) as string[];
         const got = st.filter((x) => x === 'ok' || x === 'read').length;
         const seen = st.filter((x) => x === 'read').length;
-        const label = st.includes('fail') ? 'não chegou: veja se o outro hotspot está atualizado' : st.includes('late') ? 'não entregue' : seen && seen === st.length ? 'visualizada' : seen ? `visualizada por ${seen} de ${st.length}` : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
+        const names = (x: string) => Object.keys(m.state || {}).filter((k) => m.state[k] === x).join(', ');
+        const label = st.includes('big') ? `não chegou a ${names('big')}: pelo servidor, o arquivo pode ter até 1 MB` : st.includes('fail') && st.length > 1 ? `não chegou a ${names('fail')}` : st.includes('fail') ? 'não chegou: veja se o outro hotspot está atualizado' : st.includes('late') ? 'não entregue' : seen && seen === st.length ? 'visualizada' : seen ? `visualizada por ${seen} de ${st.length}` : got === st.length ? 'entregue' : got ? `entregue a ${got} de ${st.length}` : 'esperando a outra estação';
         return (
           <div key={m.id + m.from} class={`dx-msg ${m.mine ? 'mine' : ''}`}>
             {group && !m.mine && list[i - 1]?.from !== m.from && <b>{m.from}</b>}
@@ -471,6 +510,40 @@ function NewGroup({ d, contacts, run, done, err }: any) {
   );
 }
 
+/** Chama mais uma pessoa para o grupo que já está conversando. */
+function Invite({ d, contacts, run, done, err }: any) {
+  const [call, setCall] = useState('');
+  const [find, setFind] = useState('');
+  const here = (d.members || []).filter((m: any) => ['connected', 'joining', 'ringing', 'searching'].includes(m.state)).map((m: any) => m.callsign);
+  const q = plain(find.trim());
+  const list = contacts.filter((c: any) => !here.includes(c.callsign) && (!q || plain(`${c.callsign} ${c.name || ''}`).includes(q)))
+    .sort((a: any, b: any) => Number(Boolean(b.online)) - Number(Boolean(a.online)));
+  const go = async (c: string) => { if (await run('invite', { callsign: c })) done(); };
+  return (
+    <div class="dx-form">
+      <p class="dim">A conversa continua enquanto a pessoa é chamada. Ao atender, ela fala com todos e recebe as mensagens e os arquivos enviados a partir daí.</p>
+      <div class="dx-count">Pessoas: {d.people} de {d.max_people}, contando você</div>
+      {contacts.length > 6 && <div class="field"><input type="search" value={find} placeholder="Buscar indicativo ou nome" aria-label="Buscar indicativo ou nome" onInput={(e: any) => setFind(e.currentTarget.value)} /></div>}
+      <div class="dx-people">
+        {list.map((c: any) => (
+          <button type="button" key={c.callsign} disabled={!c.online} onClick={() => go(c.callsign)}>
+            <Orbit call={c.callsign} photo={c.photo_url} size={36} tone={c.online ? 'on' : ''} />
+            <span><b data-raw>{c.callsign}</b><small data-raw>{c.name}</small></span>
+            <Talk kind={c.call} /><Presence s={c.busy ? 'busy' : c.online ? 'on' : 'off'} />
+          </button>
+        ))}
+      </div>
+      {!d.no_server && (
+        <form class="dx-inline" onSubmit={(e) => { e.preventDefault(); if (call.trim()) go(call.trim().toUpperCase()); }}>
+          <div class="field"><input value={call} maxLength={11} placeholder="Outro indicativo" aria-label="Outro indicativo" autocapitalize="characters" onInput={(e: any) => setCall(e.currentTarget.value.toUpperCase())} /></div>
+          <button type="submit" class="btn primary" disabled={!call.trim()}>Chamar</button>
+        </form>
+      )}
+      {err && <p class="err" role="alert">{err}</p>}
+    </div>
+  );
+}
+
 function Settings({ d, run }: any) {
   const zero = /Zero/i.test(d.board || '');
   const suffix = /-(\d)$/.exec(d.name || '')?.[1] || '';
@@ -478,10 +551,14 @@ function Settings({ d, run }: any) {
     <label class="dx-check"><input type="checkbox" checked={on} onChange={(e: any) => run(action, { on: e.currentTarget.checked })} /><span><b>{label}</b><small>{help}</small></span></label>
   );
   return (
-    <div class="dx-form">
-      <ServerChoice d={d} run={run} />
+    <div class="dx-form dx-set">
+      <h2>Sons neste aparelho</h2>
+      <SoundSwitches />
+      <h2>Quem pode chamar</h2>
       {check('Só contatos podem me chamar e escrever', d.only, 'only', 'Quem não está na sua lista não toca nem manda mensagem.')}
       {check('Atender contatos sem perguntar', d.auto, 'auto', 'Seu hotspot sai do servidor atual assim que um contato chamar.')}
+      <h2>Como conectar</h2>
+      <ServerChoice d={d} run={run} />
       {d.no_server && (
         <div class="field"><label for="dx-suf">Mais de um hotspot com o seu indicativo?</label>
           <select id="dx-suf" value={suffix} onChange={(e: any) => run('suffix', { text: e.currentTarget.value })}>
@@ -489,6 +566,7 @@ function Settings({ d, run }: any) {
             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((x) => <option key={x} value={String(x)}>Este é o {x}</option>)}
           </select></div>
       )}
+      <h2>Ajuda</h2>
       <details><summary>Usar pelo rádio</summary>
         <table class="dx-cmd"><thead><tr><th /><th>D-Star (UR)</th><th>DMR (privada)</th><th>C4FM (DG-ID)</th></tr></thead><tbody>
           <tr><th>Chamar contato 1 a 9</th><td>DIR1 a DIR9</td><td>9021 a 9029</td><td>71 a 79</td></tr>
@@ -507,7 +585,7 @@ function Settings({ d, run }: any) {
         </ul>
       </details>
       {(d.blocked || []).length > 0 && <div class="field"><label>Bloqueados</label>{d.blocked.map((b: string) => <div class="dx-blocked" key={b}><span class="mono">{b}</span><button type="button" class="btn sm" onClick={() => run('unblock', { callsign: b })}>Desbloquear</button></div>)}</div>}
-      <button type="button" class="btn danger" onClick={() => run('enable', { on: false })}>Desligar a chamada direta</button>
+      {d.enabled && <button type="button" class="btn danger" onClick={() => run('enable', { on: false })}>Desligar a chamada direta</button>}
     </div>
   );
 }

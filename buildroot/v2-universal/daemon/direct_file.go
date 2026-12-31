@@ -175,14 +175,13 @@ func (n *directNode) recipients(conv string) (string, []string) {
 		}
 		return "", nil
 	}
-	d := loadDirectStore()
-	g := d.group(conv[1:])
-	if g == nil {
+	g := callGroup(n)
+	if g == nil || g.ID != conv[1:] {
 		return "", nil
 	}
 	sid, to := "", []string{}
 	for _, x := range g.Members {
-		if s := n.inCall(x); s != nil && s.Group == g.Name {
+		if s := n.inCall(x); s != nil {
 			sid, to = s.ID, append(to, x)
 		}
 	}
@@ -236,7 +235,7 @@ func sendFile(n *directNode, conv, name, kind string, data []byte) error {
 	if len(data) > fileMax {
 		return fmt.Errorf("o arquivo pode ter até %d MB", fileMax>>20)
 	}
-	peers := map[string]*directPeer{}
+	peers, big := map[string]*directPeer{}, []string{}
 	for _, x := range to {
 		n.mu.Lock()
 		p := n.peers[x]
@@ -244,10 +243,14 @@ func sendFile(n *directNode, conv, name, kind string, data []byte) error {
 		if p == nil {
 			continue
 		}
-		peers[x] = p
 		if len(data) > fileMaxRelay && n.relayed(p) {
-			return fmt.Errorf("a operadora bloqueou o caminho direto até %s; assim o arquivo pode ter até %d MB", x, fileMaxRelay>>20)
+			big = append(big, x) // the others still receive it
+			continue
 		}
+		peers[x] = p
+	}
+	if len(peers) == 0 && len(big) > 0 {
+		return fmt.Errorf("a operadora bloqueou o caminho direto até %s; assim o arquivo pode ter até %d MB", strings.Join(big, ", "), fileMaxRelay>>20)
 	}
 	n.mu.Lock()
 	me := n.name
@@ -261,6 +264,9 @@ func sendFile(n *directNode, conv, name, kind string, data []byte) error {
 	m := chatMessage{ID: o.ID, From: me, At: time.Now().UTC().Format(time.RFC3339), Mine: true, State: map[string]string{}, File: &chatFile{o.Name, o.Type, o.Size}}
 	for x := range peers {
 		f.sent[x], m.State[x] = 0, "wait"
+	}
+	for _, x := range big {
+		m.State[x] = "big"
 	}
 	filesMu.Lock()
 	ok := roomLocked(len(data))
@@ -278,7 +284,16 @@ func sendFile(n *directNode, conv, name, kind string, data []byte) error {
 		dropFiles(conv)
 		return errors.New("há conversas demais; apague uma")
 	}
+	var group []byte // who never received the group would refuse the file
+	d := loadDirectStore()
+	g := d.group(o.Group)
+	if g != nil {
+		group, _ = json.Marshal(g)
+	}
 	for x, p := range peers {
+		if g != nil && g.has(x) {
+			n.send(p, dkGroup, group)
+		}
 		go func(x string, p *directPeer) {
 			state := "fail"
 			if n.push(p, x, f) {
@@ -433,9 +448,9 @@ func onFileOffer(n *directNode, from string, body []byte) {
 	filesMu.Unlock()
 	conv := from
 	if s.Group != "" {
-		d := loadDirectStore()
-		g := d.group(o.Group)
-		if g == nil || g.Name != s.Group || !g.has(from) {
+		adoptGroup(n, from, o.Group)
+		g := callGroup(n)
+		if g == nil || g.ID != o.Group || !g.has(from) {
 			return
 		}
 		conv = "#" + g.ID

@@ -176,6 +176,31 @@ func renderWPAConf(p WifiProfile, country string) string {
 	return b.String()
 }
 
+// wifiFailure turns the answer of pu2pny-net into something the person can act on.
+// last has the states seen by wpa_supplicant and the networks it heard.
+func wifiFailure(out, ssid, last string) string {
+	switch {
+	case strings.Contains(out, "dhcp_timeout"):
+		return "o roteador não deu endereço ao hotspot"
+	case strings.Contains(out, "iface_missing"), strings.Contains(out, "link_up"):
+		return "o Wi-Fi desta placa não ligou"
+	case !strings.Contains(out, "auth_timeout"):
+		return out
+	case strings.Contains(last, "4WAY_HANDSHAKE"):
+		return "a senha não foi aceita"
+	}
+	nets := parseWPAScan(last)
+	if len(nets) == 0 {
+		return "nenhuma rede Wi-Fi foi encontrada"
+	}
+	for _, n := range nets {
+		if n.SSID == ssid || strings.Contains(n.SSID, `\x`) { // wpa_cli writes accents as \xNN
+			return "o roteador não respondeu"
+		}
+	}
+	return "essa rede não apareceu na busca: confira o nome e se ela é de 2,4 GHz"
+}
+
 func connectProfile(p WifiProfile, country string, timeoutSec int) (string, error) {
 	if strings.TrimSpace(p.SSID) == "" {
 		return "", fmt.Errorf("SSID vazio")
@@ -191,7 +216,7 @@ func connectProfile(p WifiProfile, country string, timeoutSec int) (string, erro
 		if out == "" && err != nil {
 			out = err.Error()
 		}
-		return "", fmt.Errorf("%s", out)
+		return "", fmt.Errorf("%s", wifiFailure(out, p.SSID, readFile("/run/pu2pny/wifi-last.txt")))
 	}
 	ip := strings.TrimSpace(strings.TrimPrefix(out, "OK:"))
 	if ip == "" {

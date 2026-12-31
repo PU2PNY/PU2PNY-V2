@@ -282,6 +282,7 @@ export function App() {
         <div class="nav-foot">
           <div>{cfg.callsign || ''}</div>
           <div>{(conn.ipv4 || [])[0] || '10.43.0.1'}</div>
+          <div class="since">Projeto PU2PNY · desde 2024</div>
         </div>
       </aside>
 
