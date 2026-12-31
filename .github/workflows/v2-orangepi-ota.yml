@@ -93,7 +93,7 @@ jobs:
 
             chan="v2-orangepi-${arch}-ota"
             gh release view "$chan" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-              || gh release create "$chan" -R "$GITHUB_REPOSITORY" --prerelease \
+              || gh release create "$chan" -R "$GITHUB_REPOSITORY" --latest=false \
                    --target "$GITHUB_SHA" \
                    --title "PU2PNY-V2 Orange Pi ($arch) — Atualizações OTA" \
                    --notes "Canal rolante de atualizações OTA para Orange Pi ($arch)."
