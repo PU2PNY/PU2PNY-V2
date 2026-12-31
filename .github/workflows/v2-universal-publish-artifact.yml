@@ -44,7 +44,7 @@ jobs:
           cat > NOTES.md <<'EOF'
           # PU2PNY-V2 Universal — Imagem Única 32 + 64 bits (117 MB)
 
-          **Imagem de TESTE (SW/CI validado; validação física em hardware pendente).**
+          **Versão oficial.**
           Grave em um cartão SD com **Raspberry Pi Imager**, **Rufus** ou **Balena Etcher**.
 
           ### Um único arquivo `.img.xz` para todas as placas
@@ -61,9 +61,9 @@ jobs:
           - **OTA seguro**: canal `v2-universal-ota` já ativo com atualização rápida de Display OLED/LED/Nextion (verificação SHA-256 + rollback preservando `+x`).
           EOF
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
+            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest \
                  --target "$GITHUB_SHA" \
-                 --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos) — TESTE" \
+                 --title "PU2PNY-V2 Universal (117 MB · 32+64-bit / Pi Zero + Pi 4 / Todos os Protocolos)" \
                  --notes-file NOTES.md
           gh release upload "$tag" \
             pu2pny-v2-universal.img.xz pu2pny-v2-universal.img.xz.sha256 BUILD-INFO.txt \

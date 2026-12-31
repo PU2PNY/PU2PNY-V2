@@ -241,7 +241,7 @@ jobs:
           EOF
           )
           gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --prerelease \
+            || gh release create "$tag" -R "$GITHUB_REPOSITORY" --latest \
                  --target "$GITHUB_SHA" \
                  --title "PU2PNY-V2 ${IMG_REV^^}" \
                  --notes "$notes"
