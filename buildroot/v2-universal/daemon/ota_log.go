@@ -31,6 +31,7 @@ func otaLog(format string, a ...any) {
 	updateLogMu.Lock()
 	defer updateLogMu.Unlock()
 	line := time.Now().Format("2006-01-02 15:04:05") + "  " + strings.TrimRight(fmt.Sprintf(format, a...), "\n") + "\n"
+	note("OK", "atualização: %s", line[21:])
 	old := readFile(updateLogPath())
 	if len(old)+len(line) > updateLogMax {
 		old = old[len(old)-updateLogMax/2:]

@@ -39,6 +39,7 @@ type DisplayConfig struct {
 	ShowCPUInfo    bool   `json:"show_cpu_info"`             // Show CPU %, Temp °C, IPv4 alongside MMDVM
 	OLEDType       int    `json:"oled_type"`                 // 3=SSD1306 128x64 I2C, 6=SH1106 128x64 I2C
 	Scroll         bool   `json:"scroll"`
+	Motion         bool   `json:"motion,omitempty"`          // OLED with movement, chosen in the panel (R39)
 	LogoSaver      bool   `json:"logo_saver"`
 	ScreenOnMin    int    `json:"screen_on_min"`             // minutes lit without calls; 0 = always
 	ScreenOnSec    int    `json:"screen_on_sec,omitempty"`   // same, when it is not a whole number of minutes
@@ -82,8 +83,9 @@ func defaultDisplayConfig() DisplayConfig {
 func normalizeDisplayConfig(d *DisplayConfig) {
 	// Always use standard MMDVM renderer (pu2pny-modern-v2 removed per operator decision)
 	d.Renderer = "mmdvmhost-native"
-	// The OLED must stay still: hardware scroll is off for new and already saved configs.
-	d.Scroll = false
+	// The OLED stays still unless the owner chose movement. "scroll" alone may come from an
+	// old version, when nobody had chosen it.
+	d.Scroll = d.Motion && d.Type != "nextion"
 	t := strings.ToLower(strings.TrimSpace(d.Type))
 	st := strings.ToLower(strings.TrimSpace(d.ScreenType))
 	if t == "" && st != "" {
@@ -535,7 +537,7 @@ func displayDetectionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := loadDisplayConfig()
-	det := detectDisplays()
+	det := displaysNow(r.Method == http.MethodPost)
 	det["ok"] = true
 	if r.Method == http.MethodPost {
 		nx := probeModemNextion()
@@ -652,7 +654,7 @@ func confirmNextion(cfg DisplayConfig) {
 	}
 	c := loadConfig()
 	nxSend(nextionFrame(fmt.Sprintf(`t0.txt="%s/%s"`, nonEmpty(c.Callsign, "PU2PNY"), nonEmpty(c.DMRID, "0"))))
-	nxSend(nextionFrame(`t1.txt="MMDVM IDLE"`))
+	nxSend(nextionFrame(nxIdleNew))
 	redrawIdle()
 }
 
@@ -781,7 +783,7 @@ func tailLines2(path string, n int) string {
 		}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(readFile(path)), "\n") {
-		if strings.Contains(line, "audio sequence no.") {
+		if strings.Contains(line, "audio sequence no.") || strings.Contains(line, "raw RSSI:") {
 			continue // one line for each 20 ms of voice hides everything else
 		}
 		same := logClockRx.ReplaceAllString(line, "")
@@ -814,7 +816,7 @@ func displayTestHandler(w http.ResponseWriter, r *http.Request) {
 	dispAlive := procAlive("MMDVM-Display")
 	nxAlive := procAlive("NextionDriver-pu2pny")
 
-	publishDisplayInfoMQTTWithConfig(c)
+	feedScreen(c, true)
 	sent := false
 	msg := ""
 	if d.Type == "nextion" && d.Connection == "modem" {

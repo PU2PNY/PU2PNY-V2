@@ -13,11 +13,18 @@ export const LINK_REASON: Record<string, string> = {
   restarting: 'reiniciando o rádio',
   not_configured: 'nenhum modo configurado',
   auth: 'senha ou ID recusado',
+  login: 'o servidor recusou este ID',
+  config: 'o servidor recusou este ID',
+  session: 'o servidor encerrou a conexão',
+  closed: 'o servidor encerrou a conexão',
   timeout: 'servidor não responde',
   timer: 'servidor não responde',
   lookup: 'endereço não encontrado',
   user: 'desligado pelo rádio',
 };
+/** O que fazer quando o servidor recusa a entrada. */
+export const REFUSED_HELP = 'Se você usa dois hotspots, cada um precisa de um ESSID diferente em Protocolos. Confira também se o ID está cadastrado na rede.';
+export const refused = (link: any) => ['login', 'config'].includes(link?.reason) && link?.state === 'disconnected';
 const KIND: Record<string, string> = { module: 'Módulo', tg: 'TG', dgid: 'DG-ID' };
 
 export function LinkBar({ link }: { link: any }) {
@@ -39,7 +46,7 @@ export function LinkBar({ link }: { link: any }) {
           <small>{/^(XLX|XRF|REF|DCS)/i.test(link.server || '') ? 'Refletor' : 'Servidor'}</small>
           <strong>{link.server || '—'}</strong>
         </div>
-        <div class={`link-state ${cls}`}>{label}{why && <small>{why}</small>}</div>
+        <div class={`link-state ${cls}`}>{label}{why && <small>{why}</small>}{link.retry_in > 0 && <small>{`nova tentativa em ${Math.ceil(link.retry_in / 60)} min`}</small>}</div>
       </div>
       {link.dest_kind && (
         <div class="link-cell">

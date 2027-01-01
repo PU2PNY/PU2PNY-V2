@@ -123,6 +123,7 @@ func restartRadio() {
 	broadcastEvent(map[string]any{"reason": "radio", "run_id": runID})
 	resetGatewayLinks()
 	forgetRFDestinations() // the new server was not asked for the old TG
+	refusals.clear()
 	endActiveCall("restart")
 	screenWake()
 	if bringRadioUp() {
@@ -227,7 +228,7 @@ func hardwareScan(force bool) map[string]any {
 	port := detectModemPortPath()
 	detected, fw, note := probeModemVersion(port)
 	cleanModel, variant, duplexCapable, boardLabel := classifyModemFirmware(fw)
-	disp := detectDisplays()
+	disp := displaysNow(false)
 	res := map[string]any{
 		"raspberry_model": raspberryModel(),
 		"model":           raspberryModel(),

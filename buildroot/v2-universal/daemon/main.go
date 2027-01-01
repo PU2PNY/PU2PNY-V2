@@ -264,6 +264,7 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 		"telemetry":            telemetry(),
 		"connectivity":         conn,
 		"hardware":             hardware(),
+		"board":                boardName(raspberryModel()),
 		"config":               cfg,
 		"link":                 link,
 		"direct":               directSummary(),
@@ -411,6 +412,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			announceRestart(reason)
 			saveOperatorStore()
 			_ = hist.flush()
+			flushActivity()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "reboot")
 		}()
@@ -421,6 +423,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			time.Sleep(600 * time.Millisecond)
 			saveOperatorStore()
 			_ = hist.flush()
+			flushActivity()
 			_, _ = run(4*time.Second, "sync")
 			_, _ = run(5*time.Second, "poweroff")
 		}()
@@ -431,7 +434,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func factoryResetFallback() error {
-	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "panel-devices.json", "setup-complete", "language", "voice.json", "memories.json"} {
+	for _, f := range []string{"config.json", "profiles.json", "wifi-profiles.json", "display.json", "aprs-settings.json", "direct.json", "direct-identity.json", "direct-name", "direct-chat.json", "auth.json", "panel-mode", "panel-devices.json", "activity.log", "setup-complete", "language", "voice.json", "memories.json"} {
 		_ = os.Remove(setupStatePath(f))
 	}
 	return nil
@@ -580,6 +583,7 @@ func main() {
 	go direct.supervise()
 	go superviseLive()
 	go superviseRadio()
+	go watchActivity()
 	go startOperatorSaver()
 	go startHourlyVoiceAnnouncer()
 	go startNetQualitySampler()
@@ -590,6 +594,7 @@ func main() {
 		// Probe modem hardware FIRST (before MMDVM-Host holds UART) so Simplex vs Dual is known.
 		time.Sleep(3 * time.Second)
 		hardwareScan(true)
+		brandScreen()
 		c := loadConfig()
 		if c.Callsign != "" {
 			_ = writeAllRadioConfigs(c)

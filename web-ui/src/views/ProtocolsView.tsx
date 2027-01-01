@@ -242,7 +242,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       activate ? `Conectando ao ${DEFS[selected].label}` : `Salvando ${label}`,
       activate
         ? `Conectando ao protocolo ${DEFS[selected].label} (${targetSrv}${modLabel})... Aguardando conexão e áudio no rádio.`
-        : 'Salvando perfil sem reiniciar o rádio ativo...'
+        : 'Salvando...'
     );
     try {
       const r = await postJSON('/api/protocol/profiles', {
@@ -289,7 +289,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       setPassword('');
       setNet2Pass('');
       if (slotN) window.dispatchEvent(new Event(PROFILES_EVENT));
-      if (activate) {
+      if (activate || (!slotN && r.active)) { // salvar o protocolo em uso também liga o rádio nele
         op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
         await confirmLink(op, `${DEFS[selected].label} · ${targetSrv}${modLabel}`);
         await loadAll(false);

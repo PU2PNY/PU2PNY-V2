@@ -67,8 +67,10 @@ func stampedReport() string {
 	fmt.Fprintf(&b, "data (UTC): %s\n", time.Now().UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "versão: %s %s\nhostname: %s\n", currentRevision(), currentVersion(), hostname())
 	fmt.Fprintf(&b, "================================================\n\n")
+	b.WriteString(reportSummary(c))
 	fmt.Fprintf(&b, "[registro das atualizações: antes e depois]\n%s\n\n", nonEmpty(tailLines(updateLogPath(), 120), "nenhuma atualização registrada"))
 	b.WriteString(radioReport(c))
+	b.WriteString(activityReport())
 	b.WriteString(buildReport())
 	b.WriteString("\n")
 	for _, s := range []struct {
@@ -97,7 +99,14 @@ func stampedReport() string {
 		"/var/log/ysfgateway.log",
 		"/var/log/dgidgateway.log",
 		"/var/log/dstargateway.log",
+		"/var/log/p25gateway.log",
+		"/var/log/nxdngateway.log",
+		"/var/log/dapnetgateway.log",
+		"/var/log/mmdvm-m17gateway.log",
+		"/var/log/fmgateway.log",
+		"/var/log/2pny-aprs.log",
 		"/var/log/mmdvm-display.log",
+		"/var/log/mmdvm-display-oled.log",
 		"/var/log/nextiondriver.log",
 		"/var/log/pu2pnyd.log",
 		"/var/log/wpa_supplicant.log",
@@ -106,7 +115,7 @@ func stampedReport() string {
 		"/run/pu2pny/wifi-last.txt",
 		netLogPath(),
 	} {
-		if t := tailLines2(lf, 40); t != "" {
+		if t := tailLines2(lf, 120); t != "" {
 			fmt.Fprintf(&b, "[%s]\n%s\n\n", lf, t)
 		}
 	}
@@ -524,6 +533,7 @@ func scheduleReboot(reason string) {
 	go func() {
 		announceRestart(reason)
 		_ = hist.flush()
+		flushActivity()
 		_, _ = run(4*time.Second, "sync")
 		_, _ = run(5*time.Second, "reboot")
 	}()

@@ -52,7 +52,7 @@ export function startOp(title: string, message: string) {
 }
 
 /** Senha do painel. Várias ações ao mesmo tempo esperam a mesma janela. */
-export interface AuthState { logged: boolean; first: boolean; min: number; setup: boolean; factory?: string }
+export interface AuthState { logged: boolean; first: boolean; min: number; setup: boolean; factory?: string; mode?: 'first' | 'own' | 'factory' | 'off' }
 let askAuth: ((s: AuthState) => void) | null = null;
 let authWait: Promise<boolean> | null = null;
 let authEnd: ((ok: boolean) => void) | null = null;

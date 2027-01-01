@@ -1,5 +1,28 @@
 [
   {
+    "revisao": "R38",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "TGIF e BrandMeister: o painel agora pede a sua chave e não usa mais a senha de outro servidor.",
+        "en": "TGIF and BrandMeister: the panel now asks for your key and no longer uses the password of another server.",
+        "es": "TGIF y BrandMeister: el panel ahora pide tu clave y ya no usa la contraseña de otro servidor."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Ao trocar a rede (por exemplo, de XLX para TGIF), o servidor já muda junto. Antes, o anterior continuava valendo.",
+        "en": "When you change the network (for example, from XLX to TGIF), the server changes too. Before, the old one stayed in use.",
+        "es": "Al cambiar la red (por ejemplo, de XLX a TGIF), el servidor también cambia. Antes, el anterior seguía en uso."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "No TGIF, a tela explica onde pegar a chave de segurança: no site tgif.network, na parte Security.",
+        "en": "For TGIF, the screen explains where to get the security key: on the tgif.network site, under Security.",
+        "es": "En TGIF, la pantalla explica dónde obtener la clave de seguridad: en el sitio tgif.network, en la parte Security."
+      }
+    ]
+  },
+  {
     "revisao": "R37",
     "mudancas": [
       {

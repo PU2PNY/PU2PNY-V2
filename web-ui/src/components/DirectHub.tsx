@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { act, MODE, useDirect } from '../direct';
 import { play } from '../sound';
-import { tabNotice } from '../tab';
+import { tabBase, tabNotice } from '../tab';
+import { useFloating } from '../floating';
 import { Orbit } from './Orbit';
 import { PhoneIcon, RingDialog } from './DirectRing';
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 /** Chamada privada em qualquer página: toque, balão, destaque ao conectar, sons e aba do navegador. */
-export function DirectHub({ live, page, onOpen }: { live: any; page: string; onOpen: () => void }) {
+const TAB_MODE: Record<string, string> = { ...MODE, YSF: 'YSF/C4FM' };
+
+export function DirectHub({ live, page, protocol, onOpen }: { live: any; page: string; protocol: string; onOpen: () => void }) {
   const { d, load } = useDirect(20000);
   const [flash, setFlash] = useState<any>(null);
   const [over, setOver] = useState<any>(null);
@@ -64,13 +67,15 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
   const talker = members.find((m) => m.talking)?.callsign || '';
   const voice = mine ? `${live.active.callsign || 'Você'}` : talker || live?.active?.callsign || '';
   const unread = Number(d?.unread || 0);
+  const mode = TAB_MODE[protocol] || protocol;
   useEffect(() => {
+    tabBase(mode, unread);
     if (ringing) tabNotice(`📞 ${d.incoming?.from} está chamando`, '#c23b33', true);
-    else if (voice) tabNotice(`🔊 ${voice} falando`, mine ? '#1f8a4c' : '#c23b33');
+    else if (voice) tabNotice(`🗣️ ${voice}${mode ? ` · ${mode}` : ''}`, mine ? '#1f8a4c' : '#c23b33');
     else if (inCall) tabNotice(state === 'active' ? `📞 Em chamada: ${title}` : `📞 Chamando ${title}`, state === 'active' ? '#1f8a4c' : '#d0a03f');
-    else if (unread > 0) tabNotice(`💬 ${unread} ${unread === 1 ? 'mensagem nova' : 'mensagens novas'}`, '#2f6690', true);
+    else if (unread > 0) tabNotice(unread === 1 ? '💬 mensagem nova' : '💬 mensagens novas', '#2f6690', true);
     else tabNotice('');
-  }, [ringing, d?.incoming?.from, voice, mine, inCall, state, title, unread]);
+  }, [ringing, d?.incoming?.from, voice, mine, inCall, state, title, unread, mode]);
 
   async function run(action: string, body: any = {}) {
     setBusy(true); setErr('');
@@ -89,6 +94,7 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
   const said = mine ? 'Você está falando' : talker ? `${talker} está falando` : weak ? 'Sem resposta do outro hotspot' : state === 'active' ? 'Conectado' : joining ? 'Conectando os hotspots...' : 'Chamando...';
   const face = talker || names[0] || '';
   const away = page !== 'direct';
+  const float = useFloating();
 
   return (
     <>
@@ -108,8 +114,8 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
         </div>
       )}
       {away && inCall && (
-        <div class={`dx-bubble ${state === 'active' ? 'live' : ''} ${weak ? 'weak' : ''}`} role="region" aria-label="Chamada privada">
-          <button type="button" class="dx-bubble-main" onClick={onOpen} title="Abrir a chamada">
+        <div ref={float.ref} style={float.style} {...float.on} class={`dx-bubble ${state === 'active' ? 'live' : ''} ${weak ? 'weak' : ''}`} role="region" aria-label="Chamada privada">
+          <button type="button" class="dx-bubble-main" onClick={onOpen} title="Toque para abrir a chamada ou arraste para outro lugar">
             <Orbit call={mine ? d.name : face} photo={mine ? '' : photo(face)} size={46} tone={mine || talker ? 'talk' : state === 'active' ? 'on' : 'ring'} />
             <span><b>{title}</b><small role="status">{said}</small><small>{[MODE[d.protocol], clock(secs)].filter(Boolean).join(' · ')}</small></span>
             {unread > 0 && <mark>{unread}</mark>}
@@ -118,7 +124,7 @@ export function DirectHub({ live, page, onOpen }: { live: any; page: string; onO
         </div>
       )}
       {away && !inCall && !ringing && over && (
-        <div class="dx-bubble over" role="region" aria-label="Chamada encerrada">
+        <div ref={float.ref} style={float.style} {...float.on} class="dx-bubble over" role="region" aria-label="Chamada encerrada">
           <button type="button" class="dx-bubble-main" onClick={onOpen}>
             <Orbit call={over.names[0] || ''} photo={photo(over.names[0])} size={46} />
             <span><b>{over.title}</b><small role="status">{err || over.why || 'Chamada encerrada'}</small></span>

@@ -24,7 +24,7 @@ func (u *panelUser) do(method, path, body string) (int, string) {
 	w := httptest.NewRecorder()
 	u.h.ServeHTTP(w, r)
 	for _, c := range w.Result().Cookies() {
-		if c.Name == panelCookie {
+		if c.Name == panelCookieName() {
 			if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
 				panic("cookie without protection")
 			}

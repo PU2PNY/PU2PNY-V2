@@ -208,7 +208,7 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
         )}
 
         {cfg.type === 'oled' && (
-          <div class="grid-3" style="margin-bottom:12px">
+          <div class="grid-2" style="margin-bottom:12px">
             <div class="field">
               <label>Modelo OLED</label>
               <select value={cfg.oled_type} onChange={(e: any) => setCfg({ ...cfg, oled_type: Number(e.currentTarget.value) })}>
@@ -226,6 +226,13 @@ export function DisplayView({ dash, onRefreshDash }: { dash: any; onRefreshDash:
             <div class="field">
               <label>Brilho (%)</label>
               <input type="number" min={10} max={100} value={cfg.brightness} onInput={(e: any) => setCfg({ ...cfg, brightness: Number(e.currentTarget.value) })} />
+            </div>
+            <div class="field">
+              <label>Imagem em espera</label>
+              <select value={cfg.motion ? 1 : 0} onChange={(e: any) => setCfg({ ...cfg, motion: e.currentTarget.value === '1' })}>
+                <option value={0}>Parada</option>
+                <option value={1}>Com movimento</option>
+              </select>
             </div>
           </div>
         )}

@@ -152,6 +152,9 @@ func recordGatewayMQTT(topic string, payload []byte) {
 	default:
 		return
 	}
+	if gw == "dmr-gateway" {
+		refusals.record(l)
+	}
 	defer linkChanged()
 	gwLinkMu.Lock()
 	defer gwLinkMu.Unlock()
@@ -353,6 +356,8 @@ func linkSnapshot(c Config, online bool) map[string]any {
 			out["state"] = linkConnected
 		}
 		out["server"], out["dest_kind"], out["dest"] = "Direta: "+nonEmpty(directLabel(), "chamando"), "", ""
+	case refusals.waiting(): // stopped on purpose, see server_refused.go
+		out["state"], out["reason"], out["retry_in"] = linkDisconnected, refusals.why(), refusals.left()
 	case gwProc != "" && !procAlive(gwProc):
 		out["reason"] = "gateway_off"
 	default:
@@ -402,6 +407,9 @@ func superviseGateways() {
 		c := loadConfig()
 		gw := gatewayProcessForProtocol(c.Protocol, c.NetworkKind)
 		if gw == "" || directHeld.Load() || radioBusy.Load() > 0 || !procAlive("MMDVM-Host") || time.Now().Before(next) {
+			continue
+		}
+		if refusals.pause(c, gw) {
 			continue
 		}
 		alive := procAlive(gw)
