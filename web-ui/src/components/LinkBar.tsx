@@ -22,6 +22,7 @@ export const LINK_REASON: Record<string, string> = {
   lookup: 'endereço não encontrado',
   user: 'desligado pelo rádio',
 };
+export const BAD_FREQ = 'O rádio parou porque a placa não aceita esta frequência: é faixa de satélite. Troque em Protocolos, por exemplo para 438.800.';
 /** O que fazer quando o servidor recusa a entrada. */
 export const REFUSED_HELP = 'Se você usa dois hotspots, cada um precisa de um ESSID diferente em Protocolos. Confira também se o ID está cadastrado na rede.';
 export const refused = (link: any) => ['login', 'config'].includes(link?.reason) && link?.state === 'disconnected';

@@ -6,6 +6,7 @@ import { cleanMHz } from '../freq';
 import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
+import { FreqNotice } from '../components/FreqNotice';
 import { Info } from '../components/Info';
 import { BrandMeister } from '../components/BrandMeister';
 import { ProfileBar, PROFILES_EVENT, SLOT_MODES } from '../components/ProfileBar';
@@ -747,6 +748,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               </div>
             )}
           </div>
+          {cfg.satellite_refused && <FreqNotice rx={rxMHz} tx={useMode === 'repeater' ? txMHz : rxMHz} duplex={useMode === 'repeater'} rxOffset={Number(rxOffset)} txOffset={Number(txOffset)} onPick={(r, t) => { setRxMHz(r); setTxMHz(t); }} />}
 
           {selected === 'DMR' && (
             <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">

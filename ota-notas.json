@@ -1,12 +1,12 @@
 {
   "revisao": "R43",
-  "titulo": "Aviso quando a placa não aceita a frequência",
+  "titulo": "Aviso e sugestões quando a placa não aceita a frequência",
   "mudancas": [
     {
-      "tipo": "Corrigido",
-      "texto": "Protocolos: frequência de satélite, que a placa MMDVM não aceita, agora é recusada com aviso e não para mais o rádio.",
-      "en": "Protocols: a satellite frequency, which the MMDVM board does not accept, is now refused with a notice and no longer stops the radio.",
-      "es": "Protocolos: una frecuencia de satélite, que la placa MMDVM no acepta, ahora se rechaza con un aviso y ya no detiene la radio."
+      "tipo": "Novo",
+      "texto": "Protocolos: aviso quando a placa não aceita a frequência, com sugestões para escolher com um toque. Você decide qual usar.",
+      "en": "Protocols: a notice when the board does not accept the frequency, with suggestions to pick with one tap. You decide which one to use.",
+      "es": "Protocolos: aviso cuando la placa no acepta la frecuencia, con sugerencias para elegir con un toque. Tú decides cuál usar."
     },
     {
       "tipo": "Melhorado",

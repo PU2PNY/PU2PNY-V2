@@ -1024,6 +1024,8 @@
   }
   .banner.info { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
   .banner.warn { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); }
+  .freq-notice { display: grid; gap: 6px; margin-block-end: 12px; }
+  .freq-notice p { margin: 0; }
   .banner.err { border-color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
 
   details.fold { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; background: var(--surface-2); }

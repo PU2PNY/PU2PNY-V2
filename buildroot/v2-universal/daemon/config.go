@@ -233,6 +233,7 @@ func configAsMap() map[string]any {
 		"use_mode":            c.UseMode,
 		"public":              c.Public,
 		"access":              accessMode(c),
+		"satellite_refused":   boardRefusesSatellite(c),
 		"allowed_calls":       strings.Join(c.AllowedCalls, " "),
 		"rx_offset":           c.RXOffset,
 		"tx_offset":           c.TXOffset,
@@ -1813,17 +1814,6 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "Modo Duplex exige frequências RX e TX diferentes (ex.: RX 434.000 e TX 439.000 MHz). Para usar frequência única na placa Dual, escolha Hotspot (Simplex)."})
 			return
 		}
-	}
-	now := c // the board receives the frequency plus the fine adjustment of this request
-	if in.RXOffset != nil {
-		now.RXOffset = *in.RXOffset
-	}
-	if in.TXOffset != nil {
-		now.TXOffset = *in.TXOffset
-	}
-	if msg := refusedFreq(now, rxHz, txHz); msg != "" {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": msg})
-		return
 	}
 	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
 	if in.Manual {

@@ -30,36 +30,28 @@ func TestR43SatelliteFrequency(t *testing.T) {
 		code, b := home.do("POST", "/api/protocol/profiles", fmt.Sprintf(`{"action":"save","activate":true,"protocol":%q,"rx":%q,"server_name":"XLX026","server_address":"xlx026.net","server_port":62030,"network_kind":"XLX","module":"C","color_code":1,"dmr_slot":"2"}`, proto, mhz))
 		return code, fmt.Sprint(b)
 	}
+	// The choice is free in every protocol: the panel only warns.
 	for _, p := range []string{"DSTAR", "DMR", "YSF"} {
-		for _, f := range []string{"435.200", "435.000", "438.000", "145.900"} {
-			if code, b := save(p, f); code != 400 || !strings.Contains(b, freqRefusedMsg) {
-				t.Errorf("%s %s: %d %s", p, f, code, b)
-			}
-		}
-		if got := loadConfig().RXHz; satelliteFreq(got) {
-			t.Fatalf("%s: refused frequency was saved: %d", p, got)
-		}
-		for _, f := range []string{"434.900", "438.800", "439.125", "145.500"} {
+		for _, f := range []string{"435.200", "438.000", "145.900", "434.900", "438.800"} {
 			if code, b := save(p, f); code != 200 {
 				t.Errorf("%s %s: %d %s", p, f, code, b)
 			}
 		}
 	}
-	// A firmware without the limit, already on the air there, keeps working.
+	warns := func() any { _, m := home.do("GET", "/api/config", ""); return m["satellite_refused"] }
+	if warns() != true {
+		t.Error("the panel is not told about the limit")
+	}
+	// A firmware without the limit, already on the air there, gets no warning.
 	c = loadConfig()
 	c.RXHz, c.TXHz = 435200000, 435200000
-	if refusedFreq(c, 436000000, 436000000) == "" {
-		t.Error("accepted with the radio stopped")
+	if up = true; boardRefusesSatellite(c) {
+		t.Error("warns a hotspot that works there")
 	}
-	up = true
-	if m := refusedFreq(c, 436000000, 436000000); m != "" {
-		t.Error("working hotspot refused:", m)
-	}
-	// Another kind of board is not limited.
 	up = false
 	_ = os.WriteFile(modemFWCacheFile, []byte("MMDVM 20240101 (D-Star/DMR) STM32F446"), 0o644)
-	if m := refusedFreq(c, 436000000, 436000000); m != "" {
-		t.Error("other board refused:", m)
+	if boardRefusesSatellite(c) {
+		t.Error("warns another kind of board")
 	}
 	// The reason is the frequency only when it really is.
 	_ = os.WriteFile(radioHostLog, []byte("E: 2027-01-01 18:18:16.046 Received a NAK to the SET_FREQ command from the modem\n"), 0o644)
