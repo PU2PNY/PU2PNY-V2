@@ -1,36 +1,24 @@
 {
-  "revisao": "R42",
-  "titulo": "APRS com 6 formatos de localização e endereço .local mais firme",
+  "revisao": "R43",
+  "titulo": "Canais oficiais de hotspot e aviso de frequência",
   "mudancas": [
     {
       "tipo": "Novo",
-      "texto": "APRS: informe a localização em Plus Code, UTM, Grid Square, DMS, DMM ou graus com letra. Escolha o formato na caixa.",
-      "en": "APRS: enter the location as Plus Code, UTM, Grid Square, DMS, DMM or degrees with letter. Pick the format in the box.",
-      "es": "APRS: indica la ubicación en Plus Code, UTM, Grid Square, DMS, DMM o grados con letra. Elige el formato en la caja."
+      "texto": "Protocolos: canais de hotspot da tabela da Anatel para escolher com um toque. Outra frequência continua liberada.",
+      "en": "Protocols: hotspot channels from the Anatel (Brazil) table, one tap to pick. Any other frequency is still allowed.",
+      "es": "Protocolos: canales de hotspot de la tabla de Anatel (Brasil), se eligen con un toque. Otra frecuencia sigue permitida."
     },
     {
       "tipo": "Novo",
-      "texto": "APRS: toque no indicativo de quem mandou a mensagem e ele já aparece em Destinatário.",
-      "en": "APRS: tap the callsign of whoever sent the message and it is filled in as the recipient.",
-      "es": "APRS: toca el indicativo de quien envió el mensaje y ya aparece en Destinatario."
-    },
-    {
-      "tipo": "Novo",
-      "texto": "APRS: um contador mostra quantos caracteres ainda cabem na mensagem, de 60 até 0.",
-      "en": "APRS: a counter shows how many characters still fit in the message, from 60 down to 0.",
-      "es": "APRS: un contador muestra cuántos caracteres caben todavía en el mensaje, de 60 a 0."
-    },
-    {
-      "tipo": "Corrigido",
-      "texto": "O endereço pu2pny-v2.local volta a abrir sozinho, em segundos, quando o IP muda ou o cabo de rede é retirado.",
-      "en": "The pu2pny-v2.local address opens again by itself, in seconds, when the IP changes or the network cable is removed.",
-      "es": "La dirección pu2pny-v2.local vuelve a abrir sola, en segundos, cuando cambia la IP o se retira el cable de red."
+      "texto": "Protocolos: aviso quando a placa não aceita a frequência. Antes, o rádio parava sem dizer o motivo.",
+      "en": "Protocols: a notice when the board does not accept the frequency. Before, the radio stopped without saying why.",
+      "es": "Protocolos: aviso cuando la placa no acepta la frecuencia. Antes, la radio se detenía sin decir el motivo."
     },
     {
       "tipo": "Melhorado",
-      "texto": "Frequência: digite do seu jeito. 146. vira 146.000, 146,25 vira 146.250 e 146250 também é entendido.",
-      "en": "Frequency: type it your way. 146. becomes 146.000, 146,25 becomes 146.250 and 146250 is understood too.",
-      "es": "Frecuencia: escríbela a tu manera. 146. pasa a 146.000, 146,25 pasa a 146.250 y 146250 también se entiende."
+      "texto": "Se o rádio parar por causa da frequência, o painel e o relatório dizem o motivo e o que fazer.",
+      "en": "If the radio stops because of the frequency, the panel and the report say why and what to do.",
+      "es": "Si la radio se detiene por la frecuencia, el panel y el informe dicen el motivo y qué hacer."
     }
   ]
 }

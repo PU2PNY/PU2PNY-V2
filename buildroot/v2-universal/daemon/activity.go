@@ -291,6 +291,9 @@ func reportSummary(c Config) string {
 		add("O rádio foi desligado pelo painel.")
 	} else if c.Callsign != "" && !procAlive("MMDVM-Host") {
 		add("O rádio está PARADO. Último erro: %s", radioLastError())
+		if radioRefusedFreq(c) {
+			add(freqRefusedMsg)
+		}
 	}
 	l := linkSnapshot(c, online)
 	if s := fmt.Sprint(l["state"]); c.Protocol != "" && s != linkConnected && s != linkRunning {

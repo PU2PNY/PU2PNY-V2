@@ -6,6 +6,7 @@ import { cleanMHz } from '../freq';
 import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
+import { FreqNotice } from '../components/FreqNotice';
 import { Info } from '../components/Info';
 import { BrandMeister } from '../components/BrandMeister';
 import { ProfileBar, PROFILES_EVENT, SLOT_MODES } from '../components/ProfileBar';
@@ -65,8 +66,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [useMode, setUseMode] = useState<'hotspot' | 'repeater'>('hotspot');
-  const [rxMHz, setRxMHz] = useState('438.800');
-  const [txMHz, setTxMHz] = useState('438.800');
+  const [rxMHz, setRxMHz] = useState('433.125');
+  const [txMHz, setTxMHz] = useState('433.125');
   const [slot, setSlot] = useState('2');
   const [slot1TGs, setSlot1TGs] = useState('');
   const [slot2TGs, setSlot2TGs] = useState('');
@@ -127,7 +128,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   }
 
   function fill(x: any, proto: string, baseCfg: any) {
-    const rx = x.rx_hz || baseCfg.rx_hz || 438800000;
+    const rx = x.rx_hz || baseCfg.rx_hz || 433125000;
     const tx = x.tx_hz || rx;
     setUseMode(x.use_mode === 'repeater' ? 'repeater' : 'hotspot');
     setRxMHz(cleanMHz(hzToMHz(rx)));
@@ -747,6 +748,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               </div>
             )}
           </div>
+          {selected !== 'POCSAG' && <FreqNotice refuses={Boolean(cfg.satellite_refused)} brazil={/^(P[P-Y]|Z[V-Z]|$)/.test(callsign.trim())} rx={rxMHz} tx={useMode === 'repeater' ? txMHz : rxMHz} duplex={useMode === 'repeater'} rxOffset={Number(rxOffset)} txOffset={Number(txOffset)} onPick={(r, t) => { setRxMHz(r); setTxMHz(t); }} />}
 
           {selected === 'DMR' && (
             <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">
