@@ -1,5 +1,64 @@
 [
   {
+    "revisao": "R39",
+    "mudancas": [
+      {
+        "tipo": "Corrigido",
+        "texto": "Placa MMDVM travada: o hotspot agora reinicia só a placa, sem precisar tirar da tomada (Raspberry Pi).",
+        "en": "Frozen MMDVM board: the hotspot now restarts only the board, with no need to unplug it (Raspberry Pi).",
+        "es": "Placa MMDVM bloqueada: el hotspot ahora reinicia solo la placa, sin desenchufarlo (Raspberry Pi)."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Salvar outro servidor no protocolo em uso já troca na hora. Antes, o rádio podia ficar preso no TGIF.",
+        "en": "Saving another server in the protocol in use now switches at once. Before, the radio could stay stuck on TGIF.",
+        "es": "Guardar otro servidor en el protocolo en uso ya cambia al momento. Antes, la radio podía quedar en TGIF."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "As telas OLED e Nextion não piscam mais sozinhas em espera.",
+        "en": "OLED and Nextion screens no longer blink by themselves on standby.",
+        "es": "Las pantallas OLED y Nextion ya no parpadean solas en espera."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Servidor que recusa a entrada: o painel explica o motivo e espera alguns minutos, para você não ser bloqueado.",
+        "en": "Server that refuses access: the panel explains why and waits some minutes, so that you are not blocked.",
+        "es": "Servidor que rechaza la entrada: el panel explica el motivo y espera unos minutos, para que no te bloqueen."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Senha do painel: crie a sua, use a padrão ou deixe sem senha. O aparelho já vem marcado para lembrar.",
+        "en": "Panel password: create yours, use the default one or go without. Remembering the device is already ticked.",
+        "es": "Contraseña del panel: crea la tuya, usa la predeterminada o ninguna. Recordar el aparato ya viene marcado."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "A aba do navegador mostra o protocolo em uso, quem está falando e quantas mensagens chegaram.",
+        "en": "The browser tab shows the protocol in use, who is talking and how many messages arrived.",
+        "es": "La pestaña del navegador muestra el protocolo en uso, quién habla y cuántos mensajes llegaron."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "O balão da chamada privada pode ser arrastado para qualquer lugar da tela.",
+        "en": "The private call bubble can be dragged anywhere on the screen.",
+        "es": "El globo de la llamada privada se puede arrastrar a cualquier lugar de la pantalla."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "Tela em espera com o nome PU2PNY-V2. Na OLED, escolha imagem parada ou com movimento.",
+        "en": "Standby screen with the name PU2PNY-V2. On the OLED, choose a still or moving picture.",
+        "es": "Pantalla en espera con el nombre PU2PNY-V2. En la OLED, elige imagen fija o con movimiento."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Relatório com resumo dos problemas e um diário de ações, erros e demoras. O modelo da placa aparece no menu.",
+        "en": "Report with a summary of problems and a diary of actions, errors and delays. The board model is in the menu.",
+        "es": "Informe con resumen de problemas y un diario de acciones, errores y demoras. El modelo de placa está en el menú."
+      }
+    ]
+  },
+  {
     "revisao": "R38",
     "mudancas": [
       {
