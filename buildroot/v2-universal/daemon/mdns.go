@@ -69,8 +69,17 @@ func isAPIPv4(ip net.IP) bool {
 	return ip != nil && ip.Equal(net.IPv4(10, 43, 0, 1))
 }
 
+// unpluggedCable: eth0 keeps its address after the cable is removed. Answering with that
+// address would make the panel's name point to nowhere while the Wi-Fi works.
+func unpluggedCable(name string, flags net.Flags) bool {
+	return name == "eth0" && flags&net.FlagRunning == 0
+}
+
 func activePrimaryIfaceAndIP() (*net.Interface, net.IP) {
 	for _, name := range []string{"eth0", apIface} {
+		if ifi, err := net.InterfaceByName(name); err != nil || unpluggedCable(name, ifi.Flags) {
+			continue
+		}
 		for _, s := range ipv4Of(name) {
 			if ip := net.ParseIP(s).To4(); ip != nil && !ip.IsLoopback() {
 				ifi, _ := net.InterfaceByName(name)
@@ -81,7 +90,7 @@ func activePrimaryIfaceAndIP() (*net.Interface, net.IP) {
 	ifaces, err := net.Interfaces()
 	if err == nil {
 		for _, ifc := range ifaces {
-			if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || unpluggedCable(ifc.Name, ifc.Flags) {
 				continue
 			}
 			addrs, _ := ifc.Addrs()
@@ -96,6 +105,13 @@ func activePrimaryIfaceAndIP() (*net.Interface, net.IP) {
 		}
 	}
 	return nil, nil
+}
+
+// mdnsMoved says that the network changed since the socket was opened. The name has to open
+// the panel always, so the new address is noticed within a second and never answered late.
+func mdnsMoved(ifi *net.Interface, ip net.IP) bool {
+	cur, curIP := activePrimaryIfaceAndIP()
+	return !curIP.Equal(ip) || (ifi != nil && cur != nil && ifi.Index != cur.Index)
 }
 
 func activePrimaryIPv4() net.IP {
@@ -246,6 +262,18 @@ type mdnsReply struct {
 	unicast bool
 }
 
+// mdnsAnswerFor: on its own network the hotspot is alone, so every name of the family opens it.
+func mdnsAnswerFor(ip4 net.IP) []string {
+	if !isAPIPv4(ip4) {
+		return mdnsName.names()
+	}
+	all := append([]string(nil), mdnsHosts...)
+	for n := 2; n <= mdnsLast; n++ {
+		all = append(all, mdnsNumbered(n))
+	}
+	return all
+}
+
 func handleMDNSQueryDetailed(pkt []byte, ip4 net.IP) []mdnsReply {
 	if len(pkt) < 12 || ip4 == nil || ip4.To4() == nil {
 		return nil
@@ -267,7 +295,7 @@ func handleMDNSQueryDetailed(pkt []byte, ip4 net.IP) []mdnsReply {
 		qclass := binary.BigEndian.Uint16(pkt[next+2 : next+4])
 		unicast := qclass&0x8000 != 0
 		off = next + 4
-		for _, host := range mdnsName.names() {
+		for _, host := range mdnsAnswerFor(ip4) {
 			if name != host {
 				continue
 			}
@@ -348,8 +376,8 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface
 		}
 	}
 	for i := 0; ; i++ {
-		curIfi, ip4 := activePrimaryIfaceAndIP()
-		if !ip4.Equal(first) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) || heard.idleFor() > 5*time.Minute {
+		ip4 := first
+		if mdnsMoved(firstIfi, first) || heard.idleFor() > 5*time.Minute {
 			_ = conn.Close()
 			return
 		}
@@ -364,13 +392,19 @@ func announceMDNS(conn *net.UDPConn, mcast *net.UDPAddr, firstIfi *net.Interface
 				ask(mdnsQuestion(mdnsHosts[0])) // another hotspot with this name shows up
 			}
 		}
-		select {
-		case <-done:
-			return
-		case <-mdnsKick:
-			_ = conn.Close()
-			return
-		case <-time.After(5 * time.Second):
+		for k := 0; k < 5; k++ {
+			select {
+			case <-done:
+				return
+			case <-mdnsKick:
+				_ = conn.Close()
+				return
+			case <-time.After(time.Second):
+			}
+			if mdnsMoved(firstIfi, first) {
+				_ = conn.Close()
+				return
+			}
 		}
 	}
 }
@@ -400,9 +434,8 @@ func startMDNS6() {
 				select {
 				case <-done:
 					return
-				case <-time.After(5 * time.Second):
-					curIfi, curIP := activePrimaryIfaceAndIP()
-					if !curIP.Equal(firstIP) || (firstIfi != nil && curIfi != nil && firstIfi.Index != curIfi.Index) {
+				case <-time.After(time.Second):
+					if mdnsMoved(firstIfi, firstIP) {
 						_ = conn.Close()
 						return
 					}
@@ -419,6 +452,9 @@ func startMDNS6() {
 			replies := handleMDNSQueryDetailed(buf[:n], ip4)
 			if len(replies) == 0 {
 				continue
+			}
+			if mdnsMoved(ifi, ip4) {
+				break // never teach the old address; the new one is announced at once
 			}
 			mdnsQueries.Add(1)
 			for _, reply := range replies {
@@ -502,6 +538,9 @@ func startMDNS() {
 			replies := handleMDNSQueryDetailed(buf[:n], ip4)
 			if len(replies) == 0 {
 				continue
+			}
+			if mdnsMoved(ifi, ip4) {
+				break // never teach the old address; the new one is announced at once
 			}
 			mdnsQueries.Add(1)
 			for _, reply := range replies {

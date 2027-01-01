@@ -1,5 +1,40 @@
 [
   {
+    "revisao": "R41",
+    "mudancas": [
+      {
+        "tipo": "Melhorado",
+        "texto": "Ao Vivo: quem está falando aparece no topo da página, com o servidor e os modos logo abaixo.",
+        "en": "Live: whoever is talking shows at the top of the page, with the server and the modes right below.",
+        "es": "En vivo: quien está hablando aparece arriba de la página, con el servidor y los modos justo debajo."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Textos coloridos mais fáceis de ler, nos temas claro e escuro, inclusive o aviso de tempo de transmissão.",
+        "en": "Colored texts are easier to read in the light and dark themes, including the transmission time warning.",
+        "es": "Textos de color más fáciles de leer en los temas claro y oscuro, incluido el aviso de tiempo de transmisión."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "A página Ao Vivo abre mais leve: as fotos da lista só são buscadas quando você chega até elas.",
+        "en": "The Live page opens lighter: the photos in the list are only fetched when you reach them.",
+        "es": "La página En vivo abre más ligera: las fotos de la lista solo se buscan cuando llegas a ellas."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Os botões respondem ao toque na hora.",
+        "en": "Buttons respond to your touch right away.",
+        "es": "Los botones responden al toque al instante."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "No celular, a sombra do menu fechado não aparece mais na borda da tela.",
+        "en": "On phones, the shadow of the closed menu no longer shows at the edge of the screen.",
+        "es": "En el móvil, la sombra del menú cerrado ya no aparece en el borde de la pantalla."
+      }
+    ]
+  },
+  {
     "revisao": "R40",
     "mudancas": [
       {

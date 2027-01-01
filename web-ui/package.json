@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && node ../ci/test-geo.mjs && node ../ci/test-freq.mjs && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

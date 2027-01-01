@@ -42,7 +42,7 @@ func normalizeAPRS(m map[string]any) error {
 		m[k] = f
 	}
 	if on, _ := m["position_enabled"].(bool); on && (m["latitude"] == nil || m["longitude"] == nil) {
-		return fmt.Errorf("informe latitude e longitude para enviar a posição")
+		return fmt.Errorf("informe a localização para enviar a posição")
 	}
 	intField := func(k string, def, lo, hi int) error {
 		txt := strings.TrimSpace(fmt.Sprint(m[k]))
