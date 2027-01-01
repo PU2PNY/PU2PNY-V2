@@ -1,5 +1,52 @@
 [
   {
+    "revisao": "R40",
+    "mudancas": [
+      {
+        "tipo": "Novo",
+        "texto": "DMR: servidor HotspotDPX Brasil na lista, já com a porta e a senha padrão.",
+        "en": "DMR: HotspotDPX Brasil server in the list, with the port and the default password already set.",
+        "es": "DMR: servidor HotspotDPX Brasil en la lista, ya con el puerto y la contraseña predeterminada."
+      },
+      {
+        "tipo": "Novo",
+        "texto": "BrandMeister: cadastre a chave de API e escolha no painel os TGs fixos do seu hotspot.",
+        "en": "BrandMeister: add your API key and choose the static TGs of your hotspot in the panel.",
+        "es": "BrandMeister: registra tu clave de API y elige en el panel los TG fijos de tu hotspot."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "BrandMeister: o painel explica qual senha conecta o hotspot e onde criá-la.",
+        "en": "BrandMeister: the panel explains which password connects the hotspot and where to create it.",
+        "es": "BrandMeister: el panel explica qué contraseña conecta el hotspot y dónde crearla."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "Protocolos: a lista de um protocolo não aparece mais na tela de outro, o que podia salvar o servidor errado.",
+        "en": "Protocols: the list of one protocol no longer shows up in another, which could save the wrong server.",
+        "es": "Protocolos: la lista de un protocolo ya no aparece en otro, lo que podía guardar el servidor equivocado."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Cada perfil mostra número, protocolo, nome, servidor e frequência.",
+        "en": "Each profile shows its number, protocol, name, server and frequency.",
+        "es": "Cada perfil muestra número, protocolo, nombre, servidor y frecuencia."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "Cada perfil explica o comando que o ativa pelo rádio e como enviar, em todos os protocolos com perfil.",
+        "en": "Each profile explains the command that activates it by radio and how to send it, in every protocol with profiles.",
+        "es": "Cada perfil explica el comando que lo activa por la radio y cómo enviarlo, en todos los protocolos con perfil."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "O botão Novo perfil continua na tela enquanto você edita um perfil.",
+        "en": "The New profile button stays on the screen while you edit a profile.",
+        "es": "El botón Nuevo perfil sigue en la pantalla mientras editas un perfil."
+      }
+    ]
+  },
+  {
     "revisao": "R39",
     "mudancas": [
       {

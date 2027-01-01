@@ -86,7 +86,20 @@ export function StationTable({ scope, title, note, actions, live, dash, version 
     loadEvents(key, max).then((n) => setOpen((x) => (x[key] ? { ...x, [key]: n } : x))).catch(() => {});
 
   const rows = list?.rows || [];
-  const photos = useQrzPhotoMap(rows.map((r) => r.key));
+  // A foto só é pedida quando a linha chega perto da tela.
+  const body = useRef<HTMLTableSectionElement>(null);
+  const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const keys = rows.map((r) => r.key).join(',');
+  useEffect(() => {
+    if (!body.current) return;
+    const io = new IntersectionObserver((list) => {
+      const near = list.filter((x) => x.isIntersecting).map((x) => (x.target as HTMLElement).dataset.key || '');
+      if (near.length) setSeen((old) => (near.every((k) => old.has(k)) ? old : new Set([...old, ...near])));
+    }, { rootMargin: '200px' });
+    for (const tr of Array.from(body.current.rows)) if (tr.dataset.key) io.observe(tr);
+    return () => io.disconnect();
+  }, [keys]);
+  const photos = useQrzPhotoMap(rows.map((r) => r.key).filter((k) => seen.has(k)));
   const onAir = normalizeCall(live?.active?.callsign);
   const cfg = dash?.config || {};
   const ownGateway = cfg.callsign ? `${cfg.callsign} ${cfg.dstar_local_module || 'B'}` : '—';
@@ -139,8 +152,9 @@ export function StationTable({ scope, title, note, actions, live, dash, version 
       </div>
 
       {rows.length === 0 ? (
-        <div class="dim" style="padding:14px 0">
+        <div class="dim" style="padding:14px 0" role="status">
           {!list || list.loading ? 'Lendo o histórico...' : q || mode !== 'ALL' ? 'Nenhum registro encontrado para este filtro.' : 'Nenhuma transmissão registrada ainda.'}
+          {(!list || list.loading) && <div class="skel" aria-hidden="true"><i /><i /><i /><i /><i /></div>}
         </div>
       ) : (
         <div class="table-wrap">
@@ -151,15 +165,15 @@ export function StationTable({ scope, title, note, actions, live, dash, version 
                 <th>Origem</th><th>Cidade</th><th>Protocolo</th><th>Módulo</th><th>Horário</th><th>Tempo</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={body}>
               {rows.map((r, i) => {
                 const ev = r.last;
                 const o = open[r.key];
-                const photo = photos[r.key] || ev.photo_url || '';
+                const photo = photos[r.key] || (seen.has(r.key) && ev.photo_url) || '';
                 const label = o ? 'Fechar histórico' : 'Ver histórico deste operador';
                 return (
                   <Fragment key={r.key}>
-                    <tr class={o ? 'opened' : ''}>
+                    <tr data-key={r.key} class={o ? 'opened' : ''}>
                       <td>
                         <span class="st-num">
                           <span class="row-num">{i + 1}</span>
@@ -169,7 +183,7 @@ export function StationTable({ scope, title, note, actions, live, dash, version 
                       <td>{ev.country_code ? <Flag code={ev.country_code} size={22} /> : '—'}</td>
                       <td>{status(ev, onAir !== '' && onAir === r.key)}</td>
                       <td>
-                        {photo && <img class="mini-av" src={photo} alt="" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
+                        {photo && <img class="mini-av" src={photo} alt="" width={24} height={24} decoding="async" onError={(e: any) => { e.currentTarget.style.display = 'none'; }} />}
                         <b class="mono">{[ev.callsign || r.key, ev.call_module].filter(Boolean).join(' ')}</b>
                         {ev.dmr_id ? <span class="mono dim st-id">{ev.dmr_id}</span> : null}
                         <span class="dim st-id" data-raw>({r.count})</span>

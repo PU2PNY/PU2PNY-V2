@@ -233,7 +233,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   function editSlot(n: number, s: any) {
     if (s) fill(s.profile, selected, cfg);
     setSlotN(n); setSlotName(s?.name || '');
-    document.getElementById('proto-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('proto-form')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   }
 
   async function saveProtocol(activate: boolean) {
