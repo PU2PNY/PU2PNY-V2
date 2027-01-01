@@ -17,6 +17,7 @@ import (
 func setupTestEnv(t *testing.T) (tmp string) {
 	t.Helper()
 	aside.Wait()
+	feedPause = 0
 	resetOperatorLookups()
 	t.Cleanup(resetOperatorLookups)
 	t.Cleanup(aside.Wait)

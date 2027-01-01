@@ -32,6 +32,7 @@ func netLog(format string, a ...any) {
 		return // same situation again: do not wear the card
 	}
 	netLogLast = msg
+	note("AVISO", "%s", msg)
 	old := readFile(netLogPath())
 	if len(old) > netLogMax {
 		old = old[len(old)-netLogMax/2:]

@@ -865,45 +865,6 @@ func buildCPUInfoJSON() []byte {
 	return b
 }
 
-func publishDisplayInfoMQTT() {
-	if screenIsDark() {
-		return
-	}
-	mqttPublish("info/json", buildHostConfigInfoJSON())
-	mqttPublish("info/json", buildAddressesInfoJSON())
-	mqttPublish("info/json", buildCPUInfoJSON())
-}
-
-func publishDisplayInfoMQTTWithConfig(c Config) {
-	if screenIsDark() {
-		return
-	}
-	mqttPublish("info/json", buildHostConfigInfoJSONFrom(c))
-	mqttPublish("info/json", buildAddressesInfoJSON())
-	mqttPublish("info/json", buildCPUInfoJSON())
-}
-
-func handleDisplayInfoCommand(cmd string) {
-	if screenIsDark() {
-		return
-	}
-	lc := strings.ToLower(strings.TrimSpace(cmd))
-	switch {
-	case strings.HasPrefix(lc, "config"):
-		mqttPublish("info/json", buildHostConfigInfoJSON())
-	case lc == "addresses":
-		mqttPublish("info/json", buildAddressesInfoJSON())
-	case lc == "cpu":
-		mqttPublish("info/json", buildCPUInfoJSON())
-	default:
-		if strings.Contains(lc, "mmdvm") {
-			mqttPublish("info/json", buildHostConfigInfoJSON())
-		}
-	}
-}
-
-// ---- Minimal MQTT 3.1.1 client (CONNECT + SUBSCRIBE # + PUBLISH + PINGREQ) -
-
 func mqttEncodeString(s string) []byte {
 	b := make([]byte, 2+len(s))
 	binary.BigEndian.PutUint16(b[0:2], uint16(len(s)))
@@ -1021,9 +982,7 @@ func runMQTTSession(conn net.Conn) error {
 				}
 				mqttWriteMu.Unlock()
 			case <-infoT.C:
-				mqttPublish("info/json", buildHostConfigInfoJSON())
-				mqttPublish("info/json", buildCPUInfoJSON())
-				mqttPublish("info/json", buildAddressesInfoJSON())
+				feedScreen(loadConfig(), false) // only what changed: each message redraws the screen
 			}
 		}
 	}()

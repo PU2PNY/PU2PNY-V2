@@ -675,7 +675,7 @@ func writeAllRadioConfigs(c Config) error {
 	// Always keep display configs synced regardless of protocol state
 	defer func() {
 		_ = writeDisplayConfigsWithConfig(loadDisplayConfig(), c)
-		publishDisplayInfoMQTTWithConfig(c)
+		feedScreen(c, false)
 	}()
 
 	proto := strings.ToUpper(strings.TrimSpace(c.Protocol))
@@ -1947,6 +1947,7 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 		storeSlot(w, c, in.Slot, in.SlotName, prof, in.ServerPassword, in.DMRNet2Pass, in.Activate != nil && *in.Activate)
 		return
 	}
+	before := marshalCompact(loadConfig())
 	c.Profiles[proto] = prof
 
 	shouldActivate := true
@@ -1955,6 +1956,9 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if shouldActivate || c.Protocol == "" || c.Protocol == proto {
 		applyProfileToConfig(&c, prof)
+		// Saving the protocol in use changes what the panel shows as in use, so the radio has to
+		// follow. Before R39 it stayed on the old server (TGIF) under the name of the new one.
+		shouldActivate = shouldActivate || marshalCompact(c) != before
 	}
 	if err := saveConfig(c); err != nil {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "falha ao salvar perfil"})

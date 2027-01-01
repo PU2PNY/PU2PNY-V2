@@ -282,6 +282,7 @@ export function App() {
         <div class="nav-foot">
           <div>{cfg.callsign || ''}</div>
           <div>{(conn.ipv4 || [])[0] || '10.43.0.1'}</div>
+          {dash?.board && <div>{dash.board}</div>}
           <div class="since">Projeto PU2PNY · desde 2024</div>
         </div>
       </aside>
@@ -335,7 +336,7 @@ export function App() {
       </main>
 
       <UpdateDialog />
-      <DirectHub live={live} page={route} onOpen={() => navigate('/direct')} />
+      <DirectHub live={live} page={route} protocol={cfg.protocol || ''} onOpen={() => navigate('/direct')} />
       <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={down || ['calling', 'active'].includes(dash?.direct?.state) || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
       <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} hold={radioWait} refresh={refreshDash} />

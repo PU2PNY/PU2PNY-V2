@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { findMoved, movedUrl, openMoved } from '../moved';
 import { subscribeOp } from '../api';
-import { LINK_REASON } from './LinkBar';
+import { LINK_REASON, REFUSED_HELP, refused } from './LinkBar';
 import { Working, useSlow } from './Working';
 
 // Janela de conexão: abre no momento em que o hotspot perde a internet ou o servidor. Na volta
@@ -124,6 +124,7 @@ export function ConnectionDialog({ busy: updating, hold, dash, down, refresh }: 
       <div class="working-head">{waiting && !moved && <Working icon="radio" />}<h1 id="pny-conn-title">{title}</h1></div>
       <div class="prog-track"><div class={`prog-bar ${waiting ? 'indet' : 'done'}`} /></div>
       <p role="status">{text}</p>
+      {noServer && !showNet && !moved && refused(link) && <p class="dim">{REFUSED_HELP}</p>}
       {bad && (slow || moved) && (
         <div class="btn-row" style="justify-content:flex-end">
           {moved && <button type="button" class="btn sm primary" onClick={openMoved}>Abrir o painel</button>}
