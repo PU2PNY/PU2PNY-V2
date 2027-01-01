@@ -40,6 +40,9 @@ const DEFS: Record<string, { label: string; help: string; families: [string, str
 
 const AZ = Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i));
 
+// redes que só aceitam a chave pessoal do dono do hotspot
+const ownKey = (kind?: string) => kind === 'TGIF' || kind === 'BrandMeister';
+
 export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDash: () => void }) {
   const [cfg, setCfg] = useState<any>({});
   const [profiles, setProfiles] = useState<Record<string, any>>({});
@@ -177,6 +180,15 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     if (proto === 'DMR' && x.kind === 'XLX') setEssid('');
   }
 
+  // trocar a rede já troca o servidor: antes, o anterior continuava valendo sem ninguém ver
+  function pickFamily(kind: string) {
+    setFamily(kind);
+    if (!kind || catalog.some((x) => x.kind === kind && x.name === serverName && x.address === address)) return;
+    setSearch('');
+    setPassword('');
+    applyServerItem(catalog.find((x) => x.kind === kind));
+  }
+
   useEffect(() => { loadAll(true); }, []);
   useEffect(() => { fetchCatalog(selected); }, [selected]);
   // lista nova chegou, ou o hotspot voltou: recarrega sem apagar o que foi digitado
@@ -221,7 +233,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     const id = dmrId.trim();
     const chosen = manual ? undefined : filtered.find((x) => x.name === serverName && x.address === address) || (slotN ? undefined : filtered[0]);
     let pw = password;
-    if (!pw && chosen?.default_password && (slotN || !profiles[selected]?.password_set)) pw = chosen.default_password;
+    if (!pw && chosen?.default_password && !ownKey(chosen.kind) && (slotN || !keptPass)) pw = chosen.default_password;
 
     const targetSrv = serverName || chosen?.name || address;
     const modLabel = (selected === 'DSTAR' || selected === 'M17' || (selected === 'DMR' && family === 'XLX')) && remoteMod ? ` · Mod ${remoteMod}` : '';
@@ -307,6 +319,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const hand = HAND[selected === 'DMR' && family === 'XLX' ? 'XLX' : selected === 'YSF' && family === 'FCS' ? 'FCS' : selected];
   const autoPort = selected === 'DSTAR' || (selected === 'YSF' && family === 'FCS');
   const showModule = selected === 'DSTAR' || selected === 'M17' || (selected === 'DMR' && family === 'XLX');
+  const saved = profiles[selected];
+  // a senha salva só vale para o servidor em que foi digitada
+  const keptPass = Boolean(saved?.password_set) && (selected !== 'DMR' || saved.server_address === address || (ownKey(family) && saved.network_kind === family));
   const showPassField = selected === 'DMR' || selected === 'POCSAG';
   const unconfigured = !cfg.callsign || !activeProto || !cfg.rx_hz;
 
@@ -412,7 +427,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           {!manual && <><div class="grid-2" style="margin-bottom:10px">
             <div class="field">
               <label>Rede / Sistema</label>
-              <select value={family} onChange={(e: any) => setFamily(e.currentTarget.value)}>
+              <select value={family} onChange={(e: any) => pickFamily(e.currentTarget.value)}>
                 <option value="">Todas ({catalog.length})</option>
                 {DEFS[selected].families.map(([v, lbl]) => <option key={v} value={v}>{lbl}</option>)}
               </select>
@@ -567,7 +582,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                           <div class="grid-2">
                             <div class="field">
                               <label>Senha Slot 1</label>
-                              <input type="password" value={net2Pass} onInput={(e: any) => setNet2Pass(e.currentTarget.value)} placeholder={profiles.DMR?.dmr_net2_pass_set ? 'Mantida' : 'passw0rd'} />
+                              <input type="password" value={net2Pass} onInput={(e: any) => setNet2Pass(e.currentTarget.value)} placeholder={profiles.DMR?.dmr_net2_pass_set && profiles.DMR.dmr_net2_address === net2Addr ? 'Mantida' : ownKey(net2Kind) ? 'Digite a senha do servidor' : 'passw0rd'} />
                             </div>
                             <div class="field">
                               <label>ESSID Slot 1</label>
@@ -635,16 +650,19 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
 
           {showPassField && (
             <div class="field" style="margin-bottom:10px">
-              <label>{selected === 'POCSAG' ? 'DAPNET AuthKey' : family === 'BrandMeister' ? 'Senha Hotspot Security (BrandMeister)' : 'Senha do servidor'}</label>
+              <label>{selected === 'POCSAG' ? 'DAPNET AuthKey' : family === 'BrandMeister' ? 'Senha Hotspot Security (BrandMeister)' : family === 'TGIF' ? 'Chave de segurança do TGIF' : 'Senha do servidor'}</label>
               <div class="inline-input">
                 <input
                   type={showPass ? 'text' : 'password'}
                   value={password}
                   onInput={(e: any) => setPassword(e.currentTarget.value)}
-                  placeholder={!slotN && profiles[selected]?.password_set ? 'Senha já salva (deixe vazio para manter)' : slotN ? 'Vazio mantém a senha já salva deste servidor' : 'Digite a senha do servidor'}
+                  placeholder={!slotN && keptPass ? 'Senha já salva (deixe vazio para manter)' : slotN ? 'Vazio mantém a senha já salva deste servidor' : 'Digite a senha do servidor'}
                 />
                 <button type="button" class="btn sm" onClick={() => setShowPass(!showPass)}>{showPass ? 'Ocultar' : 'Mostrar'}</button>
               </div>
+              {selected === 'DMR' && family === 'TGIF' && (
+                <div class="muted" style="margin-top:6px">Entre em tgif.network, abra Security e copie a chave. Não é a senha do site nem a do BrandMeister.</div>
+              )}
             </div>
           )}
 

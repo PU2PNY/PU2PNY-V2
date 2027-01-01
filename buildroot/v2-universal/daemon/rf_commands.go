@@ -344,11 +344,21 @@ func storeSlot(w http.ResponseWriter, c Config, n int, name string, p ProtocolPr
 		if old.Protocol != p.Protocol {
 			continue
 		}
-		if p.ServerPassword == "" && old.ServerAddress == p.ServerAddress {
+		if p.ServerPassword == "" && sameServerKey(old.NetworkKind, old.ServerAddress, p.NetworkKind, p.ServerAddress) {
 			p.ServerPassword = old.ServerPassword
 		}
-		if p.DMRNet2Pass == "" && old.DMRNet2Address == p.DMRNet2Address {
+		if p.DMRNet2Pass == "" && sameServerKey(old.DMRNet2Kind, old.DMRNet2Address, p.DMRNet2Kind, p.DMRNet2Address) {
 			p.DMRNet2Pass = old.DMRNet2Pass
+		}
+	}
+	if p.Protocol == "DMR" {
+		msg := missingServerKey(p.NetworkKind, p.ServerAddress, p.ServerPassword)
+		if msg == "" && p.DMRNet2Enabled && p.DMRSlot == "both" {
+			msg = missingServerKey(p.DMRNet2Kind, p.DMRNet2Address, p.DMRNet2Pass)
+		}
+		if msg != "" {
+			fail(400, msg)
+			return
 		}
 	}
 	s.Slots[strconv.Itoa(n)] = memorySlot{Name: slotName(name, p), Profile: p}
