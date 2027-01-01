@@ -25,11 +25,24 @@ export function satellite(mhz: string, offset = 0): boolean {
   return (hz >= 145800000 && hz <= 146000000) || (hz >= 435000000 && hz <= 438000000);
 }
 
-// RX e TX, fora das faixas de satélite. No duplex, a saída fica 5 MHz acima da entrada (600 kHz em VHF).
-const SIMPLEX = { uhf: ['433.125', '433.700', '438.200', '438.500', '438.800'], vhf: ['145.150', '145.525'] };
-const DUPLEX = { uhf: ['434.125', '434.400', '434.700'], vhf: ['144.650', '144.800'] };
+// Canais da Anatel, Ato 926/2024: item 10 (IVG, o hotspot simplex) e item 9 (repetidoras, para o duplex).
+// https://informacoes.anatel.gov.br/legislacao/atos-de-requisitos-tecnicos-de-gestao-do-espectro/2024/1919-ato-926
+const channels = (first: number, step: number, n: number, shift = 0) => Array.from({ length: n }, (_, i) => {
+  const khz = first + step * i;
+  return [cleanMHz((khz / 1000).toFixed(6)), cleanMHz(((khz + shift) / 1000).toFixed(6))] as [string, string];
+});
+const HOTSPOT = { vhf: channels(145015, 15, 13), uhf: channels(433065, 15, 6) };
+const REPEATER = { vhf: [...channels(144610, 20, 15, 600), ...channels(146010, 20, 19, 600), ...channels(147600, 30, 14, -600)], uhf: channels(434025, 25, 39, 5000) };
+const bandOf = (mhz: string) => (Number(cleanMHz(mhz)) > 0 && Number(cleanMHz(mhz)) < 200 ? 'vhf' : 'uhf');
+
+/** Canais para oferecer: todos os de hotspot, ou alguns de repetidora. RX e TX. */
 export function suggestions(mhz: string, duplex: boolean): [string, string][] {
-  const band = Number(cleanMHz(mhz)) < 200 ? 'vhf' : 'uhf';
-  if (!duplex) return SIMPLEX[band].map((f) => [f, f]);
-  return DUPLEX[band].map((f) => [f, cleanMHz((Number(f) + (band === 'uhf' ? 5 : 0.6)).toFixed(6))]);
+  const band = bandOf(mhz);
+  return duplex ? REPEATER[band].filter((_, i) => i % 5 === 4).slice(0, 5) : HOTSPOT[band];
+}
+
+/** A frequência é um canal da Anatel para este uso? */
+export function officialChannel(rx: string, tx: string, duplex: boolean): boolean {
+  const same = (a: string, b: string) => Math.abs(Number(cleanMHz(a)) - Number(b)) < 0.0000015;
+  return (duplex ? REPEATER : HOTSPOT)[bandOf(rx)].some(([r, t]) => same(rx, r) && same(tx, t));
 }

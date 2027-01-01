@@ -8,7 +8,7 @@ import "strings"
 
 // The person is free to choose: the panel warns and suggests, and nothing is blocked.
 
-const freqRefusedMsg = "A placa MMDVM não aceita de 435.000 a 438.000 MHz nem de 145.800 a 146.000 MHz: são faixas de satélite. Use outra, por exemplo 438.800."
+const freqRefusedMsg = "A placa MMDVM não aceita de 435.000 a 438.000 MHz nem de 145.800 a 146.000 MHz: são faixas de satélite. Use outra, por exemplo 433.125."
 
 func satelliteFreq(hz int64) bool {
 	return hz >= 145800000 && hz <= 146000000 || hz >= 435000000 && hz <= 438000000
