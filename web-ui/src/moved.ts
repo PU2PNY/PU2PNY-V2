@@ -29,7 +29,7 @@ export async function findMoved(): Promise<{ run: string } | null> {
   try {
     // O nome vem primeiro, porque continua valendo se o roteador trocar o endereço. O IP
     // responde mais rápido, então só entra se nenhum nome responder.
-    const names = [`http://${host}`, 'http://pu2pny-v2.local', 'http://pu2pny.local', 'http://pu2pny-v2-2.local', 'http://pu2pny-v2-3.local'];
+    const names = [`http://${host}`, 'http://pu2pny-v2.local', 'http://pu2pny.local', ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `http://pu2pny-v2-${n}.local`)];
     const m = await Promise.any(other(names).map(ask));
     found = m.url;
     return { run: m.run };

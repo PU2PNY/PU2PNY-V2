@@ -1768,6 +1768,11 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 
 	rxHz := parseFreqHz(in.RXHz, in.RXMHz)
 	txHz := parseFreqHz(in.TXHz, in.TXMHz)
+	if rxHz == 0 && strings.TrimSpace(in.RXMHz) != "" {
+		// something was typed and not understood: never keep the old frequency in silence
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "frequência RX inválida; informe em MHz (ex.: 438.800) ou Hz"})
+		return
+	}
 	if rxHz == 0 {
 		if prev, ok := c.Profiles[proto]; ok && prev.RXHz > 0 {
 			rxHz = prev.RXHz
