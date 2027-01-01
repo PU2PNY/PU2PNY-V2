@@ -440,6 +440,10 @@ func panelProtected(r *http.Request) (bool, error) {
 		}
 	case "/api/update":
 		free["check"] = true
+	case "/api/brandmeister": // the key asks for the password; choosing talkgroups does not
+		for _, a := range []string{"add", "remove", "drop-call", "drop-dynamic"} {
+			free[a] = true
+		}
 	default:
 		return false, nil
 	}

@@ -801,7 +801,7 @@ func writeDMRGatewayINI(c Config) error {
 	}
 	pw := c.ServerPassword
 	if pw == "" {
-		pw = "passw0rd"
+		pw = dmrFallbackPassword(c.NetworkKind)
 	}
 	name := nonEmpty(c.ServerName, "DMR_Network_1")
 	cs := nonEmpty(c.Callsign, "N0CALL")
@@ -863,7 +863,7 @@ func writeDMRGatewayINI(c Config) error {
 
 	dmrPort := nonZeroInt(c.ServerPort, 62031)
 	net2Port := nonZeroInt(c.DMRNet2Port, 62031)
-	net2PW := nonEmpty(c.DMRNet2Pass, "passw0rd")
+	net2PW := nonEmpty(c.DMRNet2Pass, dmrFallbackPassword(c.DMRNet2Kind))
 	net2Name := nonEmpty(c.DMRNet2Name, "DMR_Network_2")
 	net2Kind := nonEmpty(c.DMRNet2Kind, "DMR")
 	net2Mod := strings.ToUpper(strings.TrimSpace(c.DMRNet2Module))

@@ -1083,6 +1083,7 @@
   .slot .slot-cmd p { display: block; margin: 0; line-height: 1.45; }
   .slot-cmd summary { cursor: pointer; min-block-size: 26px; align-content: center; color: var(--text-dim); font-size: 12px; }
   .slot-cmd details div { display: flex; justify-content: space-between; gap: 10px; padding-block: 3px; }
+  .bm-steps { margin: 0 0 10px; padding-inline-start: 20px; font-size: 13px; line-height: 1.6; }
   .slot-rule { margin: 0 0 12px; font-size: 13px; }
   .slot-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-end: 12px; }
   .dx-tabs { display: grid; grid-template-columns: 1fr 1fr; padding-inline: 12px; border-block-end: 1px solid var(--border); }

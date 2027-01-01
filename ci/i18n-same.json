@@ -221,5 +221,12 @@
 "USRP",
 "BrandMeister Brasil",
   "YSF/C4FM",
-  "MEM{0}"
+  "MEM{0}",
+  "TG {0} · Slot {1}",
+  "TG {0}",
+  "Slot 1",
+  "Slot 2",
+  "DPX",
+  "HotspotDPX",
+  "DPXBRA"
 ]
