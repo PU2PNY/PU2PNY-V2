@@ -6,6 +6,7 @@ import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
 import { Info } from '../components/Info';
+import { BrandMeister } from '../components/BrandMeister';
 import { ProfileBar, PROFILES_EVENT, SLOT_MODES } from '../components/ProfileBar';
 
 // Como escrever o servidor à mão em cada tipo: exemplo do nome e porta de costume.
@@ -18,8 +19,8 @@ const ORDER = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN', 'POCSAG', 'M17', 'FM'];
 const DEFS: Record<string, { label: string; help: string; families: [string, string][] }> = {
   DMR: {
     label: 'DMR',
-    help: 'BrandMeister, XLX, TGIF, FreeDMR, DMR+, HBLink · Color Code, Slot, ESSID e Talker Alias.',
-    families: [['XLX', 'XLX'], ['BrandMeister', 'BrandMeister'], ['TGIF', 'TGIF'], ['FreeDMR', 'FreeDMR'], ['DMR+', 'DMR+ / IPSC2'], ['HBLink', 'HBLink'], ['DMR', 'Outros DMR']],
+    help: 'BrandMeister, XLX, TGIF, HotspotDPX, FreeDMR, DMR+, HBLink · Color Code, Slot, ESSID e Talker Alias.',
+    families: [['XLX', 'XLX'], ['BrandMeister', 'BrandMeister'], ['TGIF', 'TGIF'], ['DPX', 'HotspotDPX'], ['FreeDMR', 'FreeDMR'], ['DMR+', 'DMR+ / IPSC2'], ['HBLink', 'HBLink'], ['DMR', 'Outros DMR']],
   },
   DSTAR: {
     label: 'D-Star',
@@ -599,7 +600,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                           <div class="grid-2">
                             <div class="field">
                               <label>Senha Slot 1</label>
-                              <input type="password" value={net2Pass} onInput={(e: any) => setNet2Pass(e.currentTarget.value)} placeholder={profiles.DMR?.dmr_net2_pass_set && profiles.DMR.dmr_net2_address === net2Addr ? 'Mantida' : ownKey(net2Kind) ? 'Digite a senha do servidor' : 'passw0rd'} />
+                              <input type="password" value={net2Pass} onInput={(e: any) => setNet2Pass(e.currentTarget.value)} placeholder={profiles.DMR?.dmr_net2_pass_set && profiles.DMR.dmr_net2_address === net2Addr ? 'Mantida' : ownKey(net2Kind) ? 'Digite a senha do servidor' : net2Kind === 'DPX' ? 'DPXBRA' : 'passw0rd'} />
                             </div>
                             <div class="field">
                               <label>ESSID Slot 1</label>
@@ -673,10 +674,13 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
                   type={showPass ? 'text' : 'password'}
                   value={password}
                   onInput={(e: any) => setPassword(e.currentTarget.value)}
-                  placeholder={!slotN && keptPass ? 'Senha já salva (deixe vazio para manter)' : slotN ? 'Vazio mantém a senha já salva deste servidor' : 'Digite a senha do servidor'}
+                  placeholder={family === 'DPX' && !(keptPass && !slotN) ? 'Vazio usa a senha padrão DPXBRA' : !slotN && keptPass ? 'Senha já salva (deixe vazio para manter)' : slotN ? 'Vazio mantém a senha já salva deste servidor' : 'Digite a senha do servidor'}
                 />
                 <button type="button" class="btn sm" onClick={() => setShowPass(!showPass)}>{showPass ? 'Ocultar' : 'Mostrar'}</button>
               </div>
+              {selected === 'DMR' && family === 'BrandMeister' && (
+                <div class="muted" style="margin-top:6px">É esta senha que conecta o hotspot. Entre em brandmeister.network, abra SelfCare, ligue Hotspot Security e crie a senha. Não é a senha do site nem a chave de API.</div>
+              )}
               {selected === 'DMR' && family === 'TGIF' && (
                 <div class="muted" style="margin-top:6px">Entre em tgif.network, abra Security e copie a chave. Não é a senha do site nem a do BrandMeister.</div>
               )}
@@ -847,6 +851,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
           </section>
         </div>
       </div>
+      {selected === 'DMR' && (family === 'BrandMeister' || (slot === 'both' && net2Enabled && net2Kind === 'BrandMeister')) && <BrandMeister server={`${activeProto} ${cfg.server_address || ''}`} />}
       {!unconfigured && <RadioCommands dash={dash} />}
     </>
   );

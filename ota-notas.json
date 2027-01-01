@@ -1,7 +1,25 @@
 {
   "revisao": "R40",
-  "titulo": "Perfis mais claros e lista certa em cada protocolo",
+  "titulo": "HotspotDPX, API da BrandMeister e perfis mais claros",
   "mudancas": [
+    {
+      "tipo": "Novo",
+      "texto": "DMR: servidor HotspotDPX Brasil na lista, já com a porta e a senha padrão.",
+      "en": "DMR: HotspotDPX Brasil server in the list, with the port and the default password already set.",
+      "es": "DMR: servidor HotspotDPX Brasil en la lista, ya con el puerto y la contraseña predeterminada."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "BrandMeister: cadastre a chave de API e escolha no painel os TGs fixos do seu hotspot.",
+      "en": "BrandMeister: add your API key and choose the static TGs of your hotspot in the panel.",
+      "es": "BrandMeister: registra tu clave de API y elige en el panel los TG fijos de tu hotspot."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "BrandMeister: o painel explica qual senha conecta o hotspot e onde criá-la.",
+      "en": "BrandMeister: the panel explains which password connects the hotspot and where to create it.",
+      "es": "BrandMeister: el panel explica qué contraseña conecta el hotspot y dónde crearla."
+    },
     {
       "tipo": "Corrigido",
       "texto": "Protocolos: a lista de um protocolo não aparece mais na tela de outro, o que podia salvar o servidor errado.",
