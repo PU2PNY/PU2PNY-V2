@@ -1,6 +1,7 @@
 [
 "% · ch",
 "(max-width: 860px)",
+"(prefers-reduced-motion: reduce)",
 "*.css",
 "*.webp",
 "+5 MHz",

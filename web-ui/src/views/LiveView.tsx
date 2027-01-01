@@ -255,39 +255,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
 
   return (
     <>
-      {/* Quick Mode Switcher */}
-      <section class="panel" style="padding:10px 14px">
-        <div class="panel-head" style="margin-bottom:8px;padding-bottom:6px">
-          <h2>{tr(lang, 'profilesQuick')}</h2>
-          <span class="mono dim" style="font-size:11.5px">
-            {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz · ${cfg.use_mode === 'repeater' ? 'Repetidora (Duplex)' : 'Hotspot (Simplex)'}` : 'Nenhum modo configurado'}
-          </span>
-        </div>
-        <div class="profile-strip">
-          {ORDER.map((p) => {
-            const prof = profiles[p];
-            const configured = !!(prof && prof.rx_hz);
-            const isActive = activeProto === p;
-            return (
-              <button
-                key={p}
-                type="button"
-                class={`prof-btn ${isActive ? 'active' : configured ? '' : 'unconf'}`}
-                onClick={() => switchProfile(p)}
-                title={configured ? `Trocar para ${LABELS[p]} (${(prof.rx_hz / 1e6).toFixed(4)} MHz)` : `Configurar ${LABELS[p]}`}
-              >
-                <span class={`led ${isActive ? 'g' : configured ? 'y' : 'm'}`} />
-                <span>{LABELS[p]}</span>
-                {configured ? <small>{(prof.rx_hz / 1e6).toFixed(3)}</small> : <small>+</small>}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <LinkBar link={dash?.link} />
-
-      <div class="grid-live">
+      <div class="live-top">
         {/* Live Operator Broadcast Console Card (with circular glowing QRZ photo & TOT 180s neon) */}
         <section class={heroClass}>
           <div class="panel-head">
@@ -299,7 +267,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
               <span class="proto-pill">{active?.mode || LABELS[activeProto] || '—'}</span>
               {active?.slot ? <span class="chip mono">Slot {active.slot}</span> : null}
             </div>
-            <span class="mono" style={`font-size:13px;font-weight:800;color:${totClass === 'tot-warn' ? 'var(--neon-yellow)' : totClass ? 'var(--neon-red)' : 'var(--text)'}`}>
+            <span class="mono" style={`font-size:13px;font-weight:800;color:${totClass === 'tot-warn' ? 'var(--tot-yellow-ink)' : totClass ? 'var(--tot-red-ink)' : 'var(--text)'}`}>
               {active ? fmtDur(elapsed) : ''}
             </span>
           </div>
@@ -384,7 +352,7 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           {isOwnerTX && (
             <div class="tot-bar-wrap">
               <div class="tot-bar-head">
-                <span style={totClass === 'tot-warn' ? 'color:var(--neon-yellow)' : totClass ? 'color:var(--neon-red)' : 'color:var(--green)'}>
+                <span style={totClass === 'tot-warn' ? 'color:var(--tot-yellow-ink)' : totClass ? 'color:var(--tot-red-ink)' : 'color:var(--green-ink)'}>
                   {totBanner || `Tempo limite de transmissão (TOT 3 min) · restam ${fmtDur(totRemaining)}`}
                 </span>
                 <span class="mono">{fmtDur(elapsed)} / 03:00</span>
@@ -425,8 +393,40 @@ export function LiveView({ lang, dash, live, onNavigate, onRefreshDash }: Props)
           </div>}
         </section>
 
+        <LinkBar link={dash?.link} />
+
+        {/* Quick Mode Switcher */}
+        <section class="panel live-modes">
+          <div class="panel-head" style="margin-bottom:8px;padding-bottom:6px">
+            <h2>{tr(lang, 'profilesQuick')}</h2>
+            <span class="mono dim" style="font-size:11.5px">
+              {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz · ${cfg.use_mode === 'repeater' ? 'Repetidora (Duplex)' : 'Hotspot (Simplex)'}` : 'Nenhum modo configurado'}
+            </span>
+          </div>
+          <div class="profile-strip">
+            {ORDER.map((p) => {
+              const prof = profiles[p];
+              const configured = !!(prof && prof.rx_hz);
+              const isActive = activeProto === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  class={`prof-btn ${isActive ? 'active' : configured ? '' : 'unconf'}`}
+                  onClick={() => switchProfile(p)}
+                  title={configured ? `Trocar para ${LABELS[p]} (${(prof.rx_hz / 1e6).toFixed(4)} MHz)` : `Configurar ${LABELS[p]}`}
+                >
+                  <span class={`led ${isActive ? 'g' : configured ? 'y' : 'm'}`} />
+                  <span>{LABELS[p]}</span>
+                  {configured ? <small>{(prof.rx_hz / 1e6).toFixed(3)}</small> : <small>+</small>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Right column: Station Status + Live Internet & Wi-Fi Quality Graph */}
-        <section class="panel" style="display:flex;flex-direction:column;justify-content:space-between">
+        <section class="panel live-spot" style="display:flex;flex-direction:column;justify-content:space-between">
           <div>
             <div class="panel-head">
               <h2>Hotspot</h2>
