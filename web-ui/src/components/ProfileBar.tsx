@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
+import { t } from '../i18n/auto';
 import { confirmLink } from '../linkwait';
 import { radioBusyNow } from '../watch';
-import { memCmd } from './RadioCommands';
+import { hasCommands, memCmd, ProfileCommand } from './RadioCommands';
 
 export const PROFILES_EVENT = 'pny-profiles';
 export const SLOT_MODES = ['DMR', 'DSTAR', 'YSF', 'P25', 'NXDN'];
 
 /** Perfis do protocolo: cada um guarda o seu servidor e pode ser chamado pelo rádio. */
-export function ProfileBar({ proto, label, editing, onEdit, onLeave, onUsed }: { proto: string; label: string; editing: number; onEdit: (n: number, slot: any) => void; onLeave: () => void; onUsed: () => void }) {
+export function ProfileBar({ proto, label, active, activeLabel, editing, onEdit, onLeave, onUsed }: { proto: string; active: string; activeLabel: string; label: string; editing: number; onEdit: (n: number, slot: any) => void; onLeave: () => void; onUsed: () => void }) {
   const [d, setD] = useState<any>(null);
   const [adding, setAdding] = useState(false);
   const load = () => api('/api/rf/commands').then(setD).catch(() => {});
@@ -16,6 +17,9 @@ export function ProfileBar({ proto, label, editing, onEdit, onLeave, onUsed }: {
   if (!d) return null;
   const all: any[] = d.slots || [];
   const mine = all.filter((s) => s.protocol === proto);
+  // O rádio só é ouvido no modo que está no ar: o comando mostrado é o desse modo.
+  const mode = hasCommands(active) ? active : proto;
+  const modeLabel = mode === proto ? label : activeLabel;
   const free = Array.from({ length: d.max || 9 }, (_, i) => i + 1).filter((n) => !all.some((s) => s.n === n));
 
   async function use(s: any) {
@@ -37,12 +41,14 @@ export function ProfileBar({ proto, label, editing, onEdit, onLeave, onUsed }: {
     <section class="panel">
       <div class="panel-head">
         <h2>Perfis {label}</h2>
-        {editing > 0
-          ? <button type="button" class="btn sm" onClick={() => { setAdding(false); onLeave(); }}>Sair do perfil {editing}</button>
-          : free.length > 0 && <button type="button" class="btn sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>Novo perfil</button>}
+        <div class="btn-row">
+          {free.length > 0 && <button type="button" class="btn sm" aria-expanded={adding} onClick={() => setAdding(!adding)}>Novo perfil</button>}
+          {editing > 0 && <button type="button" class="btn sm" onClick={() => { setAdding(false); onLeave(); }}>Sair do perfil {editing}</button>}
+        </div>
       </div>
       <p class="dim" style="margin:0 0 10px;font-size:12px">Guarde um servidor em cada perfil e troque com um toque ou pelo rádio. Os números de 1 a 9 valem para todos os protocolos.{d.enabled ? '' : ' A troca pelo rádio está desligada: ligue em Comandos pelo rádio.'}</p>
-      {adding && !editing && (
+      <p class="slot-rule">{`Pelo rádio, com o hotspot em ${modeLabel}: ${t(memCmd(mode, 1))} ativa o perfil 1, e assim até ${t(memCmd(mode, 9))}, que ativa o perfil 9.`}</p>
+      {adding && (
         <div class="slot-pick" role="group" aria-label="Número do novo perfil">
           <span>Qual número?</span>
           {free.map((n) => <button type="button" class="btn sm" key={n} onClick={() => { setAdding(false); onEdit(n, null); }}>{n}</button>)}
@@ -52,8 +58,15 @@ export function ProfileBar({ proto, label, editing, onEdit, onLeave, onUsed }: {
       <div class="slots">
         {mine.map((s) => (
           <article key={s.n} class={`slot ${s.active ? 'on' : ''} ${editing === s.n ? 'edit' : ''}`}>
-            <header><span class="slot-n">{s.n}</span><div><b data-raw>{s.name}</b><small data-raw>{s.server} · {hzToMHz(s.rx_hz)} MHz</small></div>{s.active && <span class="chip live-rx">Em uso</span>}</header>
-            <p><span>Pelo rádio</span><b class="mono">{memCmd(proto, s.n)}</b></p>
+            <header><span class="slot-n">{s.n}</span><div><b>{`Perfil ${s.n} · ${label}`}</b><small data-raw>{s.name}</small></div>{s.active && <span class="chip live-rx">Em uso</span>}</header>
+            <dl>
+              <dt>Perfil</dt><dd>{s.n}</dd>
+              <dt>Protocolo</dt><dd>{label}</dd>
+              <dt>Nome do perfil</dt><dd data-raw>{s.name}</dd>
+              <dt>Servidor</dt><dd data-raw>{s.server}</dd>
+              <dt>Frequência</dt><dd class="mono">{hzToMHz(s.rx_hz)} MHz</dd>
+            </dl>
+            <ProfileCommand n={s.n} mode={mode} off={!d.enabled} />
             <div class="btn-row">
               <button type="button" class="btn sm primary" disabled={s.active} onClick={() => use(s)}>Ativar</button>
               <button type="button" class="btn sm" onClick={() => onEdit(s.n, s)}>Editar</button>

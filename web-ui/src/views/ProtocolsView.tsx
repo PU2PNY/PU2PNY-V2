@@ -1,6 +1,6 @@
 import { HowTo } from '../components/HowTo';
 import { CommandTip, hasCommands, RadioCommands } from '../components/RadioCommands';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
 import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
@@ -90,6 +90,11 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [dmrJitter, setDmrJitter] = useState(360);
   const [berOffset, setBerOffset] = useState(0);
 
+  // O que a tela mostra agora, para as respostas que chegam depois de ela mudar.
+  const now = useRef<any>({});
+  now.current = { selected, profiles, serverName, manual, slotN };
+  const [ready, setReady] = useState(false); // só pede a lista depois de saber o protocolo em uso
+
   async function loadAll(initial = false) {
     try {
       const [c, p] = await Promise.all([
@@ -156,10 +161,12 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   async function fetchCatalog(proto: string) {
     try {
       const d = await api(`/api/servers?protocol=${encodeURIComponent(proto)}`, { timeoutMs: 45000 });
+      if (now.current.selected !== proto) return; // a pessoa já está em outro protocolo
       const list = Array.isArray(d.servers) ? d.servers : [];
       setCatalog(list);
       // If form has no server filled yet, select top server cleanly
-      if (list.length > 0 && !profiles[proto]?.server_address && !serverName && !manual) applyServerItem(list[0], proto);
+      const s = now.current;
+      if (list.length > 0 && !s.profiles[proto]?.server_address && !s.serverName && !s.manual && !s.slotN) applyServerItem(list[0], proto);
     } catch {}
   }
 
@@ -189,8 +196,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     applyServerItem(catalog.find((x) => x.kind === kind));
   }
 
-  useEffect(() => { loadAll(true); }, []);
-  useEffect(() => { fetchCatalog(selected); }, [selected]);
+  useEffect(() => { loadAll(true).then(() => setReady(true)); }, []);
+  useEffect(() => { if (ready) { setCatalog([]); fetchCatalog(selected); } }, [selected, ready]);
   // lista nova chegou, ou o hotspot voltou: recarrega sem apagar o que foi digitado
   useEffect(() => {
     const again = () => { fetchCatalog(selected); if (!cfg.version && !cfg.use_mode) loadAll(true); };
@@ -288,7 +295,11 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
       }, 40000);
       setPassword('');
       setNet2Pass('');
-      if (slotN) window.dispatchEvent(new Event(PROFILES_EVENT));
+      if (slotN) {
+        window.dispatchEvent(new Event(PROFILES_EVENT));
+        // sem nome digitado, o hotspot cria um: mostra qual foi
+        if (!slotName) api('/api/rf/commands').then((x) => { if (now.current.slotN === slotN) setSlotName(x.slots?.find((s: any) => s.n === slotN)?.name || ''); }).catch(() => {});
+      }
       if (activate || (!slotN && r.active)) { // salvar o protocolo em uso também liga o rádio nele
         op.step(`Aguardando confirmação de conexão em ${targetSrv}${modLabel}...`, 65);
         await confirmLink(op, `${DEFS[selected].label} · ${targetSrv}${modLabel}`);
@@ -386,13 +397,19 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         </div>
       </section>
 
-      {SLOT_MODES.includes(selected) && <ProfileBar key={selected} proto={selected} label={DEFS[selected].label} editing={slotN} onEdit={editSlot} onLeave={() => hydrateForm(selected, profiles, cfg)} onUsed={() => { loadAll(false); onRefreshDash(); }} />}
+      {SLOT_MODES.includes(selected) && <ProfileBar key={selected} proto={selected} label={DEFS[selected].label} active={activeProto} activeLabel={DEFS[activeProto]?.label || ''} editing={slotN} onEdit={editSlot} onLeave={() => hydrateForm(selected, profiles, cfg)} onUsed={() => { loadAll(false); onRefreshDash(); }} />}
+      {!SLOT_MODES.includes(selected) && (
+        <section class="panel">
+          <div class="panel-head"><h2>Perfis {DEFS[selected].label}</h2></div>
+          <p class="dim" style="margin:0">Este protocolo não tem perfis nem comandos pelo rádio. Para entrar e sair dele, use o painel.</p>
+        </section>
+      )}
 
       <div class="grid-live">
         {/* Complete per-protocol configuration editor */}
         <section class="panel" id="proto-form">
           <div class="panel-head">
-            <h2>{slotN ? `Perfil ${slotN} · ${DEFS[selected].label}` : `Configurar ${DEFS[selected].label}`}</h2>
+            <h2><span>{slotN ? `Perfil ${slotN} · ${DEFS[selected].label}` : `Configurar ${DEFS[selected].label}`}</span>{slotN > 0 && (slotName || serverName) && <span data-raw> · {slotName || serverName}</span>}</h2>
             <button type="button" class="btn sm" onClick={updateLists}>↻ Atualizar listas</button>
           </div>
           <p class="dim" style="margin:0 0 10px;font-size:12px">{DEFS[selected].help}</p>
