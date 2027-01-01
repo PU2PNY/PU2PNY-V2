@@ -40,6 +40,30 @@ const STEPS: Record<string, [string, string]> = {
   P25: ['Selecione no rádio um canal programado com o TG do comando.', 'Volte para o TG de costume.'],
   NXDN: ['Selecione no rádio um canal programado com o TG do comando.', 'Volte para o TG de costume.'],
 };
+/** Só o que se digita no rádio, e como fazer, para ativar o perfil n com o hotspot no modo p. */
+export const memCode = (p: string, n: number) => (p === 'DSTAR' ? `MEM${n}` : p === 'YSF' ? `8${n}` : `901${n}`);
+const memHow = (p: string, c: string) =>
+  p === 'DSTAR' ? `No campo UR (YOUR) do rádio, escreva ${c}, aperte o PTT por 1 segundo e solte.`
+  : p === 'YSF' ? `No rádio, mude o DG-ID de transmissão (TX) para ${c}, aperte o PTT por 1 segundo e solte.`
+  : p === 'DMR' ? `No rádio, digite ${c}, escolha chamada privada (Private Call), aperte o PTT por 1 segundo e solte.`
+  : `No rádio, selecione um canal com o TG ${c}, aperte o PTT por 1 segundo e solte.`;
+
+/** Explica o comando que ativa um perfil. O hotspot só ouve o modo em uso, então é ele que vale. */
+export function ProfileCommand({ n, mode, off }: { n: number; mode: string; off: boolean }) {
+  return (
+    <div class="slot-cmd">
+      <span>{`Comando para ativar o perfil ${n} pelo rádio`}</span>
+      <b class="mono">{memCmd(mode, n)}</b>
+      <p>{memHow(mode, memCode(mode, n))}</p>
+      <p>{STEPS[mode][1]}</p>
+      {off && <p class="err">A troca pelo rádio está desligada: ligue em Comandos pelo rádio.</p>}
+      <details>
+        <summary>Com o hotspot em outro protocolo</summary>
+        {MODES.filter((m) => m[0] !== mode).map((m) => <div key={m[0]}><span>{m[1]}</span><b class="mono">{memCmd(m[0], n)}</b></div>)}
+      </details>
+    </div>
+  );
+}
 export const hasCommands = (p: string) => Boolean(STEPS[p]);
 
 /** Dica do "i": passo a passo e os comandos do protocolo. */
@@ -141,7 +165,7 @@ export function RadioCommands({ dash }: { dash: any }) {
       <div class="kv-list">
         {slots.map((s) => (
           <div class="kv mem" key={s.n}>
-            <span><b>{s.n}. {s.name}</b><small>{label(s.protocol)} · {s.server} · {hzToMHz(s.rx_hz)} MHz</small></span>
+            <span><b><span>{`Perfil ${s.n} · ${label(s.protocol)}`}</span> · <span data-raw>{s.name}</span></b><small> {s.server} · {hzToMHz(s.rx_hz)} MHz</small></span>
             <b class="mono">{memCmd(proto, s.n)}</b>
             <span class="btn-row">
               <button type="button" class="btn sm" disabled={busy} onClick={() => { radioBusyNow(); send({ action: 'use', n: s.n }); }}>Usar</button>
