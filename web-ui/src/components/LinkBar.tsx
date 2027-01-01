@@ -30,8 +30,8 @@ const KIND: Record<string, string> = { module: 'Módulo', tg: 'TG', dgid: 'DG-ID
 export function LinkBar({ link }: { link: any }) {
   if (!link) return null;
   const off = link.reason === 'radio_off';
-  const [label, cls] = off ? ['Placa MMDVM desligada', 'warn'] : STATE[link.state] || STATE.disconnected;
-  const why = off ? 'o hotspot continua ligado' : link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
+  const [label, cls] = off ? [link.bad_freq ? 'Rádio parado' : 'Placa MMDVM desligada', 'warn'] : STATE[link.state] || STATE.disconnected;
+  const why = link.bad_freq ? 'a placa não aceita esta frequência: troque em Protocolos' : off ? 'o hotspot continua ligado' : link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
   // YSF em refletor XLX: DG-ID 10 a 35 escolhe o módulo A a Z
   const n = Number(link.dest);
   const xlxMod = link.dest_kind === 'dgid' && /XLX/i.test(link.server || '') && n >= 10 && n <= 35

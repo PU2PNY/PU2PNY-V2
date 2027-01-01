@@ -1814,6 +1814,17 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	now := c // the board receives the frequency plus the fine adjustment of this request
+	if in.RXOffset != nil {
+		now.RXOffset = *in.RXOffset
+	}
+	if in.TXOffset != nil {
+		now.TXOffset = *in.TXOffset
+	}
+	if msg := refusedFreq(now, rxHz, txHz); msg != "" {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": msg})
+		return
+	}
 	in.ServerAddress = strings.TrimSpace(in.ServerAddress)
 	if in.Manual {
 		p := ProtocolProfile{ServerName: in.ServerName, ServerAddress: in.ServerAddress, ServerPort: in.ServerPort, NetworkKind: in.NetworkKind}

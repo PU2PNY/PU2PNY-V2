@@ -53,7 +53,7 @@ export function RadioDialog({ dash, hold, refresh, onOpen }: { dash: any; hold: 
 
   const server = [link.server, link.dest_kind === 'module' && link.dest].filter(Boolean).join(' ');
   const text = phase === 'ok' ? (link.reason === 'not_configured' ? 'Pronto.' : link.state === 'running' ? 'Rádio ligado. Este modo não informa se o servidor aceitou a conexão.' : `Conectado${server ? ` em ${server}` : ''}.`)
-    : phase === 'late' ? (link.reason === 'radio_off' ? 'O rádio não ligou. Confira a placa MMDVM e veja o Gerar relatório em Expert.' : link.reason === 'restarting' ? 'O rádio ainda está reiniciando. Se não voltar, veja o Gerar relatório em Expert.' : 'O rádio ligou, mas o servidor ainda não respondeu. O hotspot continua tentando sozinho.')
+    : phase === 'late' ? (link.bad_freq ? 'O rádio parou porque a placa não aceita esta frequência: é faixa de satélite. Troque em Protocolos, por exemplo para 438.800.' : link.reason === 'radio_off' ? 'O rádio não ligou. Confira a placa MMDVM e veja o Gerar relatório em Expert.' : link.reason === 'restarting' ? 'O rádio ainda está reiniciando. Se não voltar, veja o Gerar relatório em Expert.' : 'O rádio ligou, mas o servidor ainda não respondeu. O hotspot continua tentando sozinho.')
       : server ? `Só a parte de rádio reinicia, o hotspot continua ligado. Conectando em ${server}. Este aviso fecha sozinho.`
         : 'Só a parte de rádio reinicia, o hotspot continua ligado. Conectando ao servidor. Este aviso fecha sozinho.';
   return (
