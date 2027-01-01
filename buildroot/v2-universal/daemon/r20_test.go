@@ -110,7 +110,7 @@ func TestR20NextionShowsWhatWasApplied(t *testing.T) {
 	confirmNextion(DisplayConfig{Type: "nextion", Connection: "modem", Layout: 2})
 	all := strings.Join(sent, "\n")
 	i, j := strings.Index(all, `t0.txt="ON7LDS L2"`), strings.Index(all, `t1.txt="NX4024T032_011R"`)
-	if i < 0 || j < i || !strings.HasSuffix(all, `t1.txt="MMDVM IDLE"`) {
+	if i < 0 || j < i || !strings.HasSuffix(all, `t1.txt="PU2PNY-V2 "`) {
 		t.Fatal(all)
 	}
 }

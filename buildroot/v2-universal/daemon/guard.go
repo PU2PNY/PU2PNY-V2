@@ -56,7 +56,7 @@ func isLocalHost(hostport string) bool {
 }
 
 func securePanel(next http.Handler) http.Handler {
-	inner := guardPassword(next)
+	inner := recordPanel(guardPassword(next))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 10.43.0.x is the hotspot's own setup network, where phones open the wizard
 		// under the name of the site they were testing.

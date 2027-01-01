@@ -37,6 +37,7 @@ func bringRadioUp() bool {
 	}
 	radioOff.Store(false)
 	radioAsked.Store(true)
+	began := time.Now()
 	_, _ = run(35*time.Second, radioScript, "restart")
 	for try := 1; ; try++ {
 		if radioStays() {
@@ -44,12 +45,18 @@ func bringRadioUp() bool {
 				netLog("rádio ligado na tentativa %d", try)
 				_, _ = run(20*time.Second, radioScript, "display") // it had started without the board
 			}
+			kind := "OK"
+			if time.Since(began) > 25*time.Second {
+				kind = "LENTO"
+			}
+			note(kind, "rádio ligado em %.0fs", time.Since(began).Seconds())
 			return true
 		}
 		netLog("a placa MMDVM não aceitou ligar (tentativa %d): %s", try, radioLastError())
 		if try == radioTries {
 			return false
 		}
+		reviveModem()
 		time.Sleep(2 * radioTick)
 		_, _ = run(10*time.Second, radioScript, "host")
 	}
@@ -106,6 +113,7 @@ func superviseRadio() {
 			continue
 		}
 		why := radioLastError()
+		reviveModem()
 		_, _ = run(10*time.Second, radioScript, "host")
 		up := radioStays()
 		if up {

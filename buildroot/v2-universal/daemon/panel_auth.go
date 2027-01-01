@@ -112,6 +112,55 @@ func savePanelPassword(password string) error {
 	return writeSetupState("auth.json", b)
 }
 
+// The operator may also keep the factory password, or leave the panel without any. Both are
+// the operator's own responsibility, and the panel says so before accepting.
+const (
+	panelFirst   = "first"   // nothing chosen yet
+	panelOwn     = "own"     // password created by the operator
+	panelFactory = "factory" // the factory one stays valid
+	panelOff     = "off"     // no password
+)
+
+func panelMode() string {
+	if s, err := loadPanelSecret(); s != nil || err != nil {
+		return panelOwn // also when the card cannot be read: never opens by itself
+	}
+	switch m := readTrim(setupStatePath("panel-mode")); m {
+	case panelFactory, panelOff:
+		return m
+	}
+	return panelFirst
+}
+
+func setPanelMode(mode string) error {
+	// The own password, if any, rules until its file is gone.
+	if err := writeSetupState("panel-mode", []byte(mode+"\n")); err != nil {
+		return err
+	}
+	if err := os.Remove(setupStatePath("auth.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// Two hotspots of the same house may exchange names (pu2pny-v2.local, pu2pny-v2-2.local).
+// With a name of its own, the saved access of one does not erase the one of the other.
+func panelCookieName() string {
+	if id := deviceID(); len(id) >= 6 {
+		return panelCookie + "_" + id[:6]
+	}
+	return panelCookie
+}
+
+func panelToken(r *http.Request) string {
+	for _, n := range []string{panelCookieName(), panelCookie} {
+		if c, err := r.Cookie(n); err == nil {
+			return c.Value
+		}
+	}
+	return ""
+}
+
 func (g *panelGate) check(s *panelSecret, password string) bool {
 	if len(password) > 128 {
 		return false
@@ -161,6 +210,9 @@ type panelDevices struct {
 
 func panelSecretMark() string {
 	s, err := loadPanelSecret()
+	if s == nil && err == nil && panelMode() == panelFactory {
+		return panelFactory
+	}
 	if s == nil || err != nil {
 		return ""
 	}
@@ -234,17 +286,17 @@ func (g *panelGate) open(w http.ResponseWriter, client string, dropOthers, keep 
 		g.sessions[sha256.Sum256([]byte(token))] = time.Now().Add(life)
 	}
 	g.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: panelCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: panelCookieName(), Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(life.Seconds())})
 }
 
 func (g *panelGate) logged(r *http.Request) bool {
-	c, err := r.Cookie(panelCookie)
-	if err != nil {
+	token := panelToken(r)
+	if token == "" {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	key := sha256.Sum256([]byte(c.Value))
+	key := sha256.Sum256([]byte(token))
 	until, ok := g.sessions[key]
 	if !ok {
 		g.loadKeptLocked()
@@ -254,9 +306,9 @@ func (g *panelGate) logged(r *http.Request) bool {
 }
 
 func (g *panelGate) close(r *http.Request) {
-	if c, err := r.Cookie(panelCookie); err == nil {
+	if token := panelToken(r); token != "" {
 		g.mu.Lock()
-		key := sha256.Sum256([]byte(c.Value))
+		key := sha256.Sum256([]byte(token))
 		delete(g.sessions, key)
 		if g.loadKeptLocked(); !g.kept[key].IsZero() {
 			delete(g.kept, key)
@@ -267,9 +319,9 @@ func (g *panelGate) close(r *http.Request) {
 }
 
 func panelAuthState(r *http.Request) map[string]any {
-	s, err := loadPanelSecret()
-	m := map[string]any{"logged": panel.logged(r), "first": s == nil && err == nil, "min": panelMinLen, "setup": !setupIsComplete()}
-	if s == nil && err == nil {
+	mode := panelMode()
+	m := map[string]any{"logged": mode == panelOff || panel.logged(r), "first": mode == panelFirst, "mode": mode, "min": panelMinLen, "setup": !setupIsComplete()}
+	if mode == panelFirst {
 		m["factory"] = factoryPassword
 	}
 	return m
@@ -293,6 +345,8 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		New      string `json:"new"`
 		Keep     bool   `json:"keep"` // save on this device
+		Mode     string `json:"mode"` // action "mode": factory or off
+		Accept   bool   `json:"accept"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "pedido inválido"})
@@ -303,7 +357,7 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		return
 	}
-	if in.Action != "login" && in.Action != "change" {
+	if in.Action != "login" && in.Action != "change" && in.Action != "mode" {
 		writeJSON(w, 400, map[string]any{"ok": false, "error": "ação desconhecida"})
 		return
 	}
@@ -317,12 +371,31 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"ok": false, "error": "Não consegui ler a senha guardada no cartão."})
 		return
 	}
-	if !panel.check(s, in.Password) {
+	mode := panelMode()
+	if mode != panelOff && !panel.check(s, in.Password) {
 		panel.failed(client)
 		writeJSON(w, 403, map[string]any{"ok": false, "error": "Senha incorreta."})
 		return
 	}
-	if s == nil || in.Action == "change" {
+	if in.Action == "mode" {
+		if in.Mode != panelFactory && in.Mode != panelOff {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "escolha inválida"})
+			return
+		}
+		if !in.Accept {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "Marque que você assume a responsabilidade."})
+			return
+		}
+		if setPanelMode(in.Mode) != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": "Não foi possível guardar a escolha no cartão."})
+			return
+		}
+		netLog("senha do painel: escolha do operador: %s", map[string]string{panelFactory: "manter a senha padrão", panelOff: "sem senha"}[in.Mode])
+		panel.open(w, client, true, in.Keep)
+		writeJSON(w, 200, map[string]any{"ok": true, "message": map[string]string{panelFactory: "A senha padrão continua valendo.", panelOff: "Painel sem senha."}[in.Mode]})
+		return
+	}
+	if s == nil && !(mode == panelFactory && in.Action == "login") || in.Action == "change" {
 		switch {
 		case utf8.RuneCountInString(in.New) < panelMinLen:
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "A nova senha precisa de pelo menos " + strconv.Itoa(panelMinLen) + " caracteres."})
@@ -338,6 +411,7 @@ func panelAuthHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"ok": false, "error": "Não foi possível guardar a senha no cartão."})
 			return
 		}
+		_ = os.Remove(setupStatePath("panel-mode"))
 		panel.open(w, client, true, in.Keep)
 		writeJSON(w, 200, map[string]any{"ok": true, "message": "Senha do painel salva."})
 		return
@@ -394,7 +468,7 @@ func guardPassword(next http.Handler) http.Handler {
 		if need && !requireOrigin(w, r) {
 			return
 		}
-		if need && !panel.logged(r) {
+		if need && panelMode() != panelOff && !panel.logged(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Esta área pede a senha do painel.", "auth": panelAuthState(r)})
 			return
 		}
@@ -415,10 +489,11 @@ func countPowerOn(bootID string) bool {
 	n++
 	if n >= recoverBoots {
 		clearPowerCount()
-		if s, err := loadPanelSecret(); s == nil && err == nil {
+		if panelMode() == panelFirst {
 			return false
 		}
-		if os.Remove(setupStatePath("auth.json")) != nil {
+		_ = os.Remove(setupStatePath("panel-mode"))
+		if err := os.Remove(setupStatePath("auth.json")); err != nil && !os.IsNotExist(err) {
 			return false
 		}
 		netLog("senha do painel voltou ao padrão: energia desligada %d vezes seguidas", recoverBoots-1)

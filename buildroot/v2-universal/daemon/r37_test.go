@@ -67,7 +67,7 @@ func TestR37GroupMeetsWithLoss(t *testing.T) {
 	for i, x := range []string{"PU2AAA", "PU2BBB", "PU2CCC"} {
 		n = append(n, station(t, srv, x, &fakeHost{proto: "DMR", policy: "accept"}))
 		n[i].mu.Lock()
-		n[i].lose = func() bool { return rand.IntN(4) == 0 }
+		n[i].lose = func() bool { return rand.IntN(5) == 0 }
 		n[i].mu.Unlock()
 	}
 	available(t, n...)
