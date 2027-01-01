@@ -22,6 +22,7 @@ export const LINK_REASON: Record<string, string> = {
   lookup: 'endereço não encontrado',
   user: 'desligado pelo rádio',
 };
+export const BAD_FREQ = 'O rádio parou porque a placa não aceita esta frequência: é faixa de satélite. Troque em Protocolos, por exemplo para 433.125.';
 /** O que fazer quando o servidor recusa a entrada. */
 export const REFUSED_HELP = 'Se você usa dois hotspots, cada um precisa de um ESSID diferente em Protocolos. Confira também se o ID está cadastrado na rede.';
 export const refused = (link: any) => ['login', 'config'].includes(link?.reason) && link?.state === 'disconnected';
@@ -30,8 +31,8 @@ const KIND: Record<string, string> = { module: 'Módulo', tg: 'TG', dgid: 'DG-ID
 export function LinkBar({ link }: { link: any }) {
   if (!link) return null;
   const off = link.reason === 'radio_off';
-  const [label, cls] = off ? ['Placa MMDVM desligada', 'warn'] : STATE[link.state] || STATE.disconnected;
-  const why = off ? 'o hotspot continua ligado' : link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
+  const [label, cls] = off ? [link.bad_freq ? 'Rádio parado' : 'Placa MMDVM desligada', 'warn'] : STATE[link.state] || STATE.disconnected;
+  const why = link.bad_freq ? 'a placa não aceita esta frequência: troque em Protocolos' : off ? 'o hotspot continua ligado' : link.state === 'connected' ? '' : LINK_REASON[link.reason] || '';
   // YSF em refletor XLX: DG-ID 10 a 35 escolhe o módulo A a Z
   const n = Number(link.dest);
   const xlxMod = link.dest_kind === 'dgid' && /XLX/i.test(link.server || '') && n >= 10 && n <= 35

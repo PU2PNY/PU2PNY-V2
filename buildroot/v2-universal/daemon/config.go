@@ -233,6 +233,7 @@ func configAsMap() map[string]any {
 		"use_mode":            c.UseMode,
 		"public":              c.Public,
 		"access":              accessMode(c),
+		"satellite_refused":   boardRefusesSatellite(c),
 		"allowed_calls":       strings.Join(c.AllowedCalls, " "),
 		"rx_offset":           c.RXOffset,
 		"tx_offset":           c.TXOffset,

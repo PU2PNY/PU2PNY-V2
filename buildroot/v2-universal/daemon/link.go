@@ -348,6 +348,7 @@ func linkSnapshot(c Config, online bool) map[string]any {
 		out["state"], out["reason"] = linkConnecting, "restarting"
 	case !procAlive("MMDVM-Host"):
 		out["reason"] = "radio_off"
+		out["bad_freq"] = radioRefusedFreq(c)
 	case !online:
 		out["reason"] = "no_internet"
 	case directHeld.Load():
