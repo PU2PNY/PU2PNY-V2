@@ -25,9 +25,15 @@ func sameServerKey(oldKind, oldAddr, kind, addr string) bool {
 	return n != "" && n == ownKeyNetwork(oldKind, oldAddr)
 }
 
+// dpxPassword is the public one of the HotspotDPX network, the same for everybody.
+const dpxPassword = "DPXBRA"
+
 func defaultDMRPassword(kind string) string {
 	if strings.EqualFold(kind, "DMR+") {
 		return "PASSWORD"
+	}
+	if strings.EqualFold(kind, "DPX") {
+		return dpxPassword
 	}
 	return "passw0rd"
 }
@@ -44,4 +50,13 @@ func missingServerKey(kind, addr, pass string) string {
 		return "O BrandMeister exige a sua senha de hotspot. Entre em brandmeister.network, abra SelfCare, crie a senha em Hotspot Security e digite aqui."
 	}
 	return ""
+}
+
+// dmrFallbackPassword is used when nothing was saved. Only HotspotDPX differs here: the
+// other networks keep the configuration they always had.
+func dmrFallbackPassword(kind string) string {
+	if strings.EqualFold(kind, "DPX") {
+		return dpxPassword
+	}
+	return "passw0rd"
 }

@@ -71,6 +71,7 @@ func seedCatalog(proto string) []ServerEntry {
 			{Name: "BM_2681_Portugal", ID: "2681", Address: "2681.master.brandmeister.network", Port: 62031, Kind: "BrandMeister", Priority: 7, Description: "BrandMeister Portugal (2681)", PasswordLabel: "BrandMeister Hotspot Security", PasswordReq: true, ESSIDSupported: true},
 			{Name: "BM_2141_Spain", ID: "2141", Address: "2141.master.brandmeister.network", Port: 62031, Kind: "BrandMeister", Priority: 8, Description: "BrandMeister Espanha (2141)", PasswordLabel: "BrandMeister Hotspot Security", PasswordReq: true, ESSIDSupported: true},
 			{Name: "TGIF_Network", ID: "31665", Address: "tgif.network", Port: 62031, Kind: "TGIF", Priority: 10, Description: "TGIF Network", DefaultPassword: "passw0rd", PasswordLabel: "TGIF Security Key", ESSIDSupported: true},
+			{Name: "HotspotDPX_Brasil", Address: "bra.hotspotdpx.com.br", Port: 62031, Kind: "DPX", Priority: 11, Description: "HotspotDPX Brasil", DefaultPassword: dpxPassword, ESSIDSupported: true},
 			{Name: "FreeDMR_Brasil", ID: "724", Address: "br.freedmr.uk", Port: 62031, Kind: "FreeDMR", Priority: 12, Description: "FreeDMR Brasil", DefaultPassword: "passw0rd", ESSIDSupported: true},
 			{Name: "DMR+_IPSC2_Brazil", ID: "7240", Address: "ipsc2.dmrbrasil.net", Port: 55555, Kind: "DMR+", Priority: 15, Description: "DMR+ IPSC2 Brasil", DefaultPassword: "PASSWORD", ESSIDSupported: true},
 		}
@@ -160,7 +161,7 @@ func decorateServer(x ServerEntry) ServerEntry {
 		if x.PasswordLabel == "" {
 			x.PasswordLabel = "TGIF Security Key"
 		}
-	case "FreeDMR", "DMR+", "HBLink", "DMR":
+	case "FreeDMR", "DMR+", "HBLink", "DMR", "DPX":
 		x.ESSIDSupported = true
 	case "DPlus", "DExtra", "DCS", "M17":
 		if len(x.Modules) == 0 {

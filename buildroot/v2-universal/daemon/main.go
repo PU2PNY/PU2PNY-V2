@@ -509,6 +509,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("/api/auth", panelAuthHandler)
 	mux.HandleFunc("/api/voice", voiceHandler)
 	mux.HandleFunc("/api/rf/commands", rfCommandsHandler)
+	mux.HandleFunc("/api/brandmeister", brandmeisterHandler)
 	mux.HandleFunc("/api/setup/complete", setupCompleteHandler)
 	mux.HandleFunc("/wizard", wizardHandler)
 	mux.HandleFunc("/api/system", systemHandler)
