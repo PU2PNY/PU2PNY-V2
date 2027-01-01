@@ -229,5 +229,14 @@
   "Slot 2",
   "DPX",
   "HotspotDPX",
-  "DPXBRA"
+  "DPXBRA",
+"Plus Code (Google)",
+"UTM (WGS 84)",
+"Grid Square (Maidenhead)",
+"23456789CFGHJMPQRVWX",
+"CDEFGHJKLMNPQRSTUVWX",
+"{0}L{1}L",
+"L{0}L{1}",
+"NS",
+"EW"
 ]

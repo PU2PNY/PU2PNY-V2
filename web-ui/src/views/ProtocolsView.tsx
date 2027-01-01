@@ -2,6 +2,7 @@ import { HowTo } from '../components/HowTo';
 import { CommandTip, hasCommands, RadioCommands } from '../components/RadioCommands';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, hzToMHz, postJSON, startOp } from '../api';
+import { cleanMHz } from '../freq';
 import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
@@ -64,8 +65,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [useMode, setUseMode] = useState<'hotspot' | 'repeater'>('hotspot');
-  const [rxMHz, setRxMHz] = useState('438.800000');
-  const [txMHz, setTxMHz] = useState('438.800000');
+  const [rxMHz, setRxMHz] = useState('438.800');
+  const [txMHz, setTxMHz] = useState('438.800');
   const [slot, setSlot] = useState('2');
   const [slot1TGs, setSlot1TGs] = useState('');
   const [slot2TGs, setSlot2TGs] = useState('');
@@ -129,8 +130,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
     const rx = x.rx_hz || baseCfg.rx_hz || 438800000;
     const tx = x.tx_hz || rx;
     setUseMode(x.use_mode === 'repeater' ? 'repeater' : 'hotspot');
-    setRxMHz(hzToMHz(rx));
-    setTxMHz(hzToMHz(tx));
+    setRxMHz(cleanMHz(hzToMHz(rx)));
+    setTxMHz(cleanMHz(hzToMHz(tx)));
     setFamily(x.network_kind || '');
     setServerName(x.server_name || '');
     setAddress(x.server_address || '');
@@ -252,6 +253,9 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         ? `Conectando ao protocolo ${DEFS[selected].label} (${targetSrv}${modLabel})... Aguardando conexão e áudio no rádio.`
         : 'Salvando...'
     );
+    const rx = cleanMHz(rxMHz);
+    const tx = useMode === 'repeater' ? cleanMHz(txMHz) : rx;
+    if (!rx || !tx) { op.error('Confira a frequência. Exemplo: 146.250'); return; }
     try {
       const r = await postJSON('/api/protocol/profiles', {
         action: slotN ? 'slot' : activate ? 'apply' : 'save',
@@ -262,8 +266,8 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
         protocol: selected,
         callsign: cs,
         dmr_id: id,
-        rx: rxMHz,
-        tx: useMode === 'repeater' ? txMHz : rxMHz,
+        rx,
+        tx,
         use_mode: useMode,
         network_kind: family || chosen?.kind || selected,
         server_name: targetSrv,
@@ -703,21 +707,21 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
             </div>
             <div class="field">
               <label>Frequência RX (MHz)</label>
-              <input value={rxMHz} onInput={(e: any) => { setRxMHz(e.currentTarget.value); if (useMode === 'hotspot') setTxMHz(e.currentTarget.value); }} inputMode="decimal" />
+              <input value={rxMHz} onInput={(e: any) => { setRxMHz(e.currentTarget.value); if (useMode === 'hotspot') setTxMHz(e.currentTarget.value); }} onBlur={() => { const v = cleanMHz(rxMHz); if (v) { setRxMHz(v); if (useMode === 'hotspot') setTxMHz(v); } }} inputMode="decimal" />
             </div>
             {useMode === 'repeater' && dash?.hardware?.mmdvm?.variant !== 'simplex' ? (
               <div class="field">
                 <label>Frequência TX (MHz)</label>
                 <div class="inline-input">
-                  <input value={txMHz} onInput={(e: any) => setTxMHz(e.currentTarget.value)} inputMode="decimal" />
+                  <input value={txMHz} onInput={(e: any) => setTxMHz(e.currentTarget.value)} onBlur={() => setTxMHz(cleanMHz(txMHz) || txMHz)} inputMode="decimal" />
                   {txMHz === rxMHz && (
                     <button
                       type="button"
                       class="btn sm"
                       title="Aplicar desvio +5.000 MHz (UHF repetidora)"
                       onClick={() => {
-                        const v = parseFloat(String(rxMHz).replace(',', '.'));
-                        if (!isNaN(v) && v > 0) setTxMHz((v + 5).toFixed(6));
+                        const v = parseFloat(cleanMHz(rxMHz));
+                        if (!isNaN(v) && v > 0) setTxMHz(cleanMHz((v + 5).toFixed(6)));
                       }}
                     >
                       +5 MHz
