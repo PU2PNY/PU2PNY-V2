@@ -88,7 +88,7 @@ export default {
         let novo = ld; try { novo = jsonld(ld, v[0]); } catch (e) { console.error("ld", e.message); }
         ld = ""; t.replace(novo, { html: true });
       } })
-      .on("[data-versao]", { element(e) { if (v[0]) e.setInnerContent(`Versão de teste ${v[0]}`); } })
+      .on("[data-versao]", { element(e) { if (v[0]) e.setInnerContent(`Versão oficial ${v[0]}`); } })
       .on("#raspberry-pi small[data-v]", { element(e) { if (v[0]) e.setInnerContent(`Última versão: ${v[0]}`); } })
       .on("section#demo", { element(e) { if (!secaoPosta) { secaoPosta = true; e.before(secao(v), { html: true }); } } })
       .on("div.faq", { element(e) { e.append(FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join(""), { html: true }); } })
