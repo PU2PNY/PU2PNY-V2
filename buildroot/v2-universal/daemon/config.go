@@ -1875,19 +1875,34 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if pass == "" {
 		if prev, ok := c.Profiles[proto]; ok {
-			if !in.Manual || prev.ServerAddress == in.ServerAddress { // a password never goes to another typed server
+			if prev.ServerAddress == in.ServerAddress || !in.Manual && (proto != "DMR" || sameServerKey(prev.NetworkKind, prev.ServerAddress, in.NetworkKind, in.ServerAddress)) { // a password never goes to another server
 				pass = prev.ServerPassword
 			}
-		} else if c.Protocol == proto && (!in.Manual || c.ServerAddress == in.ServerAddress) {
+		} else if c.Protocol == proto && (c.ServerAddress == in.ServerAddress || !in.Manual && (proto != "DMR" || sameServerKey(c.NetworkKind, c.ServerAddress, in.NetworkKind, in.ServerAddress))) {
 			pass = c.ServerPassword
+		}
+		if pass == "" && proto == "DMR" && !in.Manual && in.Action != "slot" {
+			pass = defaultDMRPassword(in.NetworkKind) // else the key of the previous server would stay in use
 		}
 	}
 	net2Pass := in.DMRNet2Pass
 	if net2Pass == "" {
 		if prev, ok := c.Profiles[proto]; ok {
-			net2Pass = prev.DMRNet2Pass
-		} else if c.Protocol == proto {
+			if sameServerKey(prev.DMRNet2Kind, prev.DMRNet2Address, in.DMRNet2Kind, in.DMRNet2Address) {
+				net2Pass = prev.DMRNet2Pass
+			}
+		} else if c.Protocol == proto && sameServerKey(c.DMRNet2Kind, c.DMRNet2Address, in.DMRNet2Kind, in.DMRNet2Address) {
 			net2Pass = c.DMRNet2Pass
+		}
+	}
+	if proto == "DMR" && in.Action != "slot" {
+		msg := missingServerKey(in.NetworkKind, in.ServerAddress, pass)
+		if msg == "" && in.DMRNet2Enabled && in.DMRSlot == "both" {
+			msg = missingServerKey(in.DMRNet2Kind, in.DMRNet2Address, net2Pass)
+		}
+		if msg != "" {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": msg})
+			return
 		}
 	}
 	net2Mod := strings.ToUpper(strings.TrimSpace(in.DMRNet2Module))
