@@ -19,6 +19,17 @@ const maxAllowedCalls = 60
 
 var allowedCallRx = regexp.MustCompile(`^([A-Z0-9]{3,8}|[0-9]{7})$`)
 
+const maxNXDNID = 65519
+
+// nxdnIDLine tells MMDVM-Host who the owner is in NXDN. Without it the program uses 0, and with
+// SelfOnly=1 nobody is accepted, not even the owner.
+func nxdnIDLine(c Config) string {
+	if c.NXDNID < 1 || c.NXDNID > maxNXDNID {
+		return ""
+	}
+	return "Id=" + strconv.Itoa(c.NXDNID) + "\n"
+}
+
 func accessMode(c Config) string {
 	switch {
 	case c.Public:
