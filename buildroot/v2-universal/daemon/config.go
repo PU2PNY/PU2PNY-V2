@@ -83,6 +83,7 @@ type Config struct {
 	DGID           int                        `json:"dgid,omitempty"`
 	NAC            int                        `json:"nac,omitempty"`
 	RAN            int                        `json:"ran,omitempty"`
+	NXDNID         int                        `json:"nxdn_id,omitempty"` // owner, for private access in NXDN
 	RXHz           int64                      `json:"rx_hz"`
 	TXHz           int64                      `json:"tx_hz"`
 	UseMode        string                     `json:"use_mode"`
@@ -228,6 +229,7 @@ func configAsMap() map[string]any {
 		"dgid":                c.DGID,
 		"nac":                 nonZeroInt(c.NAC, 293),
 		"ran":                 nonZeroInt(c.RAN, 1),
+		"nxdn_id":             c.NXDNID,
 		"rx_hz":               c.RXHz,
 		"tx_hz":               c.TXHz,
 		"use_mode":            c.UseMode,
@@ -518,7 +520,7 @@ TXHang=5
 
 [NXDN]
 Enable=%d
-RAN=%d
+%sRAN=%d
 SelfOnly=%d
 RemoteGateway=0
 TXHang=5
@@ -632,7 +634,7 @@ Port=7642
 		dmrTGWhitelist,
 		protoOn(c.Protocol, "YSF"), selfOnly,
 		protoOn(c.Protocol, "P25"), nacVal, selfOnly,
-		protoOn(c.Protocol, "NXDN"), ranVal, selfOnly,
+		protoOn(c.Protocol, "NXDN"), nxdnIDLine(c), ranVal, selfOnly,
 		protoOn(c.Protocol, "POCSAG"), txHz,
 		protoOn(c.Protocol, "FM"), cs,
 		protoOn(c.Protocol, "M17"), selfOnly,
@@ -1467,6 +1469,7 @@ func configHandler(w http.ResponseWriter, r *http.Request) {
 		Public      *bool  `json:"public"`
 		Access      string  `json:"access"`
 		Allowed     *string `json:"allowed_calls"`
+		NXDNID      *int   `json:"nxdn_id"`
 		RXOffset    *int   `json:"rx_offset"`
 		TXOffset    *int   `json:"tx_offset"`
 		RFLevel     *int   `json:"rf_level"`
@@ -1491,6 +1494,13 @@ func configHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.AllowedCalls = calls
+	}
+	if in.NXDNID != nil {
+		if *in.NXDNID < 1 || *in.NXDNID > maxNXDNID {
+			writeJSON(w, 400, map[string]any{"ok": false, "error": "O ID NXDN vai de 1 a 65519."})
+			return
+		}
+		c.NXDNID = *in.NXDNID
 	}
 	switch in.Access {
 	case "":
