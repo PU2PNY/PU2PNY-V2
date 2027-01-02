@@ -59,7 +59,21 @@ jobs:
           file "$RUNNER_TEMP/pu2pnyd" | grep -Eq 'ELF 32-bit.*ARM.*statically linked'
           python3 ci/stage-v2-universal.py "$RUNNER_TEMP/v2-overlay" "$RUNNER_TEMP/pu2pnyd" --version "$VER"
 
+      # O artefato do run vence em 07/01/2027. A cópia permanente fica na release pu2pny-v2-base.
+      - name: Download permanent Buildroot base image
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p base-artifact/out
+          if gh release download pu2pny-v2-base -R "$GITHUB_REPOSITORY" -p 'pu2pny-v2-universal.img.xz*' -D base-artifact/out; then
+            (cd base-artifact/out && sha256sum -c pu2pny-v2-universal.img.xz.sha256)
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download verified Buildroot base image (run 51603652032)
+        if: steps.base.outputs.ok != '1'
         uses: actions/download-artifact@v4
         with:
           name: pu2pny-v2-universal
@@ -228,7 +242,7 @@ jobs:
           notes=$(cat <<EOF
           ## PU2PNY-V2 ${IMG_REV^^} (\`${IMG_BASE}\`)
 
-          Imagem única Buildroot 32+64 bits (Raspberry Pi Zero / Zero W / Zero 2 / Pi 3 / Pi 4) com alinhamento exato de 1 MiB (513 MiB) para máxima compatibilidade com **Rufus**, **Raspberry Pi Imager** e **Balena Etcher**.
+          Imagem única Buildroot 32+64 bits (Raspberry Pi Zero / Zero W / Zero 2 W / Pi 2 / Pi 3 / Pi 4 / Pi 5) com alinhamento exato de 1 MiB (513 MiB) para máxima compatibilidade com **Rufus**, **Raspberry Pi Imager** e **Balena Etcher**.
 
           ### Como gravar no Rufus (Windows)
           1. **Recomendado para Rufus:** baixe \`${IMG_BASE}.img.zip\`, clique com o botão direito → **Extrair tudo** para obter \`${IMG_BASE}.img\` e selecione o arquivo \`.img\` no Rufus (ativa gravação assíncrona com retentativas automáticas do Rufus). Você também pode selecionar o \`.img.zip\` direto no Rufus.
