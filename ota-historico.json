@@ -1,12 +1,35 @@
 [
   {
+    "revisao": "R44",
+    "mudancas": [
+      {
+        "tipo": "Melhorado",
+        "texto": "No celular, o topo mostra quem fala, a internet e a frequência. Idioma e tema foram para o menu.",
+        "en": "On the phone, the top shows who is talking, the internet and the frequency. Language and theme moved to the menu.",
+        "es": "En el celular, la parte superior muestra quién habla, internet y la frecuencia. Idioma y tema pasaron al menú."
+      },
+      {
+        "tipo": "Corrigido",
+        "texto": "NXDN em Privado e Semipúblico recusava até o dono. Agora há um campo para o seu ID NXDN.",
+        "en": "NXDN in Private and Semi-public refused even the owner. Now there is a field for your NXDN ID.",
+        "es": "NXDN en Privado y Semipúblico rechazaba hasta al dueño. Ahora hay un campo para tu ID NXDN."
+      },
+      {
+        "tipo": "Melhorado",
+        "texto": "O aviso de frequência em Protocolos agora tem um X para fechar.",
+        "en": "The frequency notice in Protocols now has an X to close it.",
+        "es": "El aviso de frecuencia en Protocolos ahora tiene una X para cerrarlo."
+      }
+    ]
+  },
+  {
     "revisao": "R43",
     "mudancas": [
       {
         "tipo": "Novo",
-        "texto": "Protocolos: canais de hotspot da tabela da Anatel para escolher com um toque. Outra frequência continua liberada.",
-        "en": "Protocols: hotspot channels from the Anatel (Brazil) table, one tap to pick. Any other frequency is still allowed.",
-        "es": "Protocolos: canales de hotspot de la tabla de Anatel (Brasil), se eligen con un toque. Otra frecuencia sigue permitida."
+        "texto": "Protocolos: frequências de hotspot para escolher com um toque. Outra frequência continua liberada.",
+        "en": "Protocols: hotspot frequencies, one tap to pick. Any other frequency is still allowed.",
+        "es": "Protocolos: frecuencias de hotspot para elegir con un toque. Otra frecuencia sigue permitida."
       },
       {
         "tipo": "Novo",

@@ -295,6 +295,9 @@ func (a *directApp) TakeRadio(id, proto string, out func([]byte)) error {
 		a.mu.Unlock()
 		c = loadConfig()
 	}
+	if tuneActive() {
+		restartRadio() // ends the guided tuning and puts the saved offset back
+	}
 	directHeld.Store(true)
 	gw := gatewayProcessForProtocol(proto, c.NetworkKind)
 	_, _ = run(5*time.Second, "killall", gw)

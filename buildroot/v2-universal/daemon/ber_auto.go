@@ -119,7 +119,7 @@ func pickNextOffsetLocked(st *AutoBERState, current int) (next int, found bool) 
 // recordRFBERSample ingests an RF transmission's BER and automatically tunes RXOffset/TXOffset
 // when high BER persists across >=3 transmissions on the current offset.
 func recordRFBERSample(call string, ber float64) {
-	if ber <= 0 || ber > 50 {
+	if ber < 0 || ber > 50 { // 0.0% is the best reading, not a missing one
 		return
 	}
 	cfg := loadConfig()
@@ -182,7 +182,7 @@ func recordRFBERSample(call string, ber float64) {
 
 	if sameCnt >= 2 && avgCur <= st.Threshold {
 		st.Status = "optimal"
-		st.Message = fmt.Sprintf("BER excelente (%.1f%%) com offset %d Hz.", avgCur, curOff)
+		st.Message = fmt.Sprintf("Sintonia boa: BER %.1f%%.", avgCur)
 		saveAutoBERLocked(st)
 		autoBERMu.Unlock()
 		return
@@ -191,13 +191,8 @@ func recordRFBERSample(call string, ber float64) {
 	// Never interrupt or restart the radio automatically (Rule: system always stays active).
 	// Record the recommended offset so the operator can apply it manually in Protocolos -> Auto-BER.
 	if sameCnt >= 3 && avgCur > st.Threshold {
-		nextOff, ok := pickNextOffsetLocked(st, curOff)
 		st.Status = "tuning"
-		if ok && nextOff != curOff {
-			st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz). Sugestão: testar %d Hz em Protocolos → Auto-BER (o rádio não é reiniciado sozinho).", avgCur, curOff, nextOff)
-		} else {
-			st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz). Ajuste o offset manualmente em Protocolos → Auto-BER (o rádio não é reiniciado sozinho).", avgCur, curOff)
-		}
+		st.Message = fmt.Sprintf("Seu rádio está chegando com erros (BER %.1f%%). Toque em Ajustar automaticamente.", avgCur)
 		saveAutoBERLocked(st)
 		autoBERMu.Unlock()
 		return
@@ -205,10 +200,10 @@ func recordRFBERSample(call string, ber float64) {
 
 	if avgCur > st.Threshold {
 		st.Status = "tuning"
-		st.Message = fmt.Sprintf("BER elevado (%.1f%% em %d Hz, %d/3 amostras). Aguardando próximas transmissões RF para sugerir ajuste.", avgCur, curOff, sameCnt)
+		st.Message = fmt.Sprintf("BER alto (%.1f%%). Esperando mais transmissões suas para confirmar.", avgCur)
 	} else {
 		st.Status = "monitoring"
-		st.Message = fmt.Sprintf("Monitorando BER RF (média %.1f%% em %d Hz).", avgCur, curOff)
+		st.Message = fmt.Sprintf("Acompanhando a qualidade do seu rádio: BER %.1f%%.", avgCur)
 	}
 	saveAutoBERLocked(st)
 	autoBERMu.Unlock()
@@ -259,6 +254,7 @@ func autoBERSnapshot() map[string]any {
 		"last_adjust_at":   st.LastAdjustAt,
 		"samples":          st.Samples,
 		"tested":           testedList,
+		"tune":             tuneSnapshot(),
 	}
 	autoBERMu.Unlock()
 	return out
@@ -301,40 +297,19 @@ func berAutoHandler(w http.ResponseWriter, r *http.Request) {
 			saveAutoBERLocked(st)
 			autoBERMu.Unlock()
 		}
-	case "step_now":
-		c := loadConfig()
-		autoBERMu.Lock()
-		st := loadAutoBERLocked()
-		nextOff, ok := pickNextOffsetLocked(st, c.RXOffset)
-		if !ok {
-			nextOff = c.RXOffset - 100
-			if nextOff < -1000 {
-				nextOff = 100
-			}
+	case "tune_start", "tune_undo":
+		msg := ""
+		if in.Action == "tune_start" {
+			msg = startTune()
+		} else {
+			msg = undoTune()
 		}
-		st.Status = "tuning"
-		st.LastAdjustAt = time.Now().UTC().Format(time.RFC3339)
-		st.Message = fmt.Sprintf("Testando próximo ajuste automático de offset: %d Hz. Faça 2–3 transmissões RF curtas para medir o BER.", nextOff)
-		saveAutoBERLocked(st)
-		autoBERMu.Unlock()
-		c.RXOffset = nextOff
-		c.TXOffset = nextOff
-		_ = saveConfig(c)
-		go restartRadio()
-	case "apply_best":
-		autoBERMu.Lock()
-		st := loadAutoBERLocked()
-		best := st.BestOffsetHz
-		bestBER := st.BestBER
-		st.Status = "optimal"
-		st.Message = fmt.Sprintf("Melhor offset aplicado: %d Hz (BER %.1f%%).", best, bestBER)
-		saveAutoBERLocked(st)
-		autoBERMu.Unlock()
-		c := loadConfig()
-		c.RXOffset = best
-		c.TXOffset = best
-		_ = saveConfig(c)
-		go restartRadio()
+		if msg != "" {
+			writeJSON(w, 409, map[string]any{"ok": false, "error": msg})
+			return
+		}
+	case "tune_cancel":
+		cancelTune()
 	case "reset":
 		autoBERMu.Lock()
 		autoBERCache = &AutoBERState{
@@ -349,4 +324,21 @@ func berAutoHandler(w http.ResponseWriter, r *http.Request) {
 		autoBERMu.Unlock()
 	}
 	writeJSON(w, 200, autoBERSnapshot())
+}
+
+// resetBERWatch starts the watch again after the offset changed. A negative ber is unknown.
+func resetBERWatch(off int, ber float64) {
+	autoBERMu.Lock()
+	on := loadAutoBERLocked().Enabled
+	autoBERCache = &AutoBERState{Enabled: on, Status: "monitoring", Threshold: 1.2, BestBER: 99.9,
+		Message: "Acompanhando a qualidade do seu rádio.", Tested: map[int]*BEROffsetStat{}}
+	if !on {
+		autoBERCache.Status, autoBERCache.Message = "disabled", "Auto-BER desativado pelo operador."
+	}
+	saveAutoBERLocked(autoBERCache)
+	autoBERMu.Unlock()
+	if ber >= 0 && ber < tuneBad {
+		recordRFBERSample("", ber)
+		recordRFBERSample("", ber)
+	}
 }

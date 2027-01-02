@@ -60,18 +60,18 @@ export function ProfileBar({ proto, label, active, activeLabel, editing, onEdit,
           <article key={s.n} class={`slot ${s.active ? 'on' : ''} ${editing === s.n ? 'edit' : ''}`}>
             <header><span class="slot-n">{s.n}</span><div><b>{`Perfil ${s.n} · ${label}`}</b><small data-raw>{s.name}</small></div>{s.active && <span class="chip live-rx">Em uso</span>}</header>
             <dl>
-              <dt>Perfil</dt><dd>{s.n}</dd>
-              <dt>Protocolo</dt><dd>{label}</dd>
-              <dt>Nome do perfil</dt><dd data-raw>{s.name}</dd>
-              <dt>Servidor</dt><dd data-raw>{s.server}</dd>
-              <dt>Frequência</dt><dd class="mono">{hzToMHz(s.rx_hz)} MHz</dd>
+              <div><dt>Servidor</dt><dd data-raw>{s.server}</dd></div>
+              <div><dt>Frequência</dt><dd class="mono">{hzToMHz(s.rx_hz)} MHz</dd></div>
             </dl>
-            <ProfileCommand n={s.n} mode={mode} off={!d.enabled} />
             <div class="btn-row">
               <button type="button" class="btn sm primary" disabled={s.active} onClick={() => use(s)}>Ativar</button>
               <button type="button" class="btn sm" onClick={() => onEdit(s.n, s)}>Editar</button>
               <button type="button" class="btn sm danger" onClick={() => drop(s)}>Apagar</button>
             </div>
+            <details class="slot-how">
+              <summary>Como ativar pelo rádio</summary>
+              <ProfileCommand n={s.n} mode={mode} off={!d.enabled} />
+            </details>
           </article>
         ))}
       </div>

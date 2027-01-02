@@ -268,6 +268,7 @@ func watchActivity() {
 
 var linkWhy = map[string]string{
 	"login":       "o servidor recusou o ID. Causas comuns: dois hotspots com o mesmo ID, ID não cadastrado ou bloqueio por muitas tentativas",
+	"refused":     "o refletor recusou este indicativo",
 	"auth":        "a senha ou a chave está errada",
 	"config":      "o servidor recusou os dados do hotspot; pode haver outro com o mesmo ID",
 	"session":     "o servidor encerrou a conexão",
