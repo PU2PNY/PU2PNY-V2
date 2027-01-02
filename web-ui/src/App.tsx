@@ -240,6 +240,26 @@ export function App() {
   const unread = Number(dash?.direct?.unread || 0);
   const navMain: RouteId[] = ['live', 'protocols', 'internet', 'direct', 'aprs', 'history', 'display', 'system'];
 
+  const freqShort = cfg.rx_hz ? hzToMHz(cfg.rx_hz).replace(/(\.\d{3}\d*?)0+$/, '$1') : '';
+  // Idioma e tema: no topo em tela larga, dentro do menu no celular.
+  const tools = (
+    <>
+      <select
+        aria-label="Idioma"
+        value={lang}
+        onChange={(e: any) => changeLang(e.currentTarget.value as Lang)}
+        style="padding:3px 6px;border-radius:4px;border:1px solid var(--border-strong);background:var(--surface-2);font-size:11.5px;font-weight:700"
+      >
+        <option value="pt">PT</option>
+        <option value="en">EN</option>
+        <option value="es">ES</option>
+      </select>
+      <button type="button" class="btn sm" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+        {theme === 'dark' ? `☀ ${tr(lang, 'light')}` : `☾ ${tr(lang, 'dark')}`}
+      </button>
+    </>
+  );
+
   return (
     <div class={`app-shell ${menuHidden ? 'menu-hidden' : ''}`}>
       {drawerOpen && <div class="drawer-backdrop" onClick={() => setDrawerOpen(false)} />}
@@ -279,6 +299,7 @@ export function App() {
             {upd?.info.available && <span class="nav-badge">{tr(lang, 'updateBadge')}</span>}
           </button>
         </nav>
+        <div class="nav-tools">{tools}</div>
         <div class="nav-foot">
           <div>{cfg.callsign || ''}</div>
           <div>{(conn.ipv4 || [])[0] || '10.43.0.1'}</div>
@@ -294,29 +315,22 @@ export function App() {
             <span class={`led ${active ? (active.direction === 'RF' ? 'g' : 'r') : dash?.link?.reason === 'radio_off' ? 'y' : 'm'}`} />
             {active ? `${active.direction === 'RF' ? 'Meu rádio' : 'Rede'} · ${[active.callsign, active.call_module].filter(Boolean).join(' ')}` : tr(lang, dash?.link?.reason === 'radio_off' ? 'radioOff' : 'standby')}
           </span>
-          <span class="chip mono">
+          <span class={`chip mono only-narrow ${conn.internet === false ? 'live-tx' : ''}`} role="img" aria-label={conn.internet === false ? 'Sem internet' : 'Internet'}>
+            <span class={`led ${conn.internet ? 'g' : 'r'}`} />
+            {conn.internet === false ? 'Sem internet' : ''}
+          </span>
+          {freqShort && <span class="chip mono only-narrow">{freqShort}</span>}
+          <span class="chip mono only-wide">
             {cfg.callsign || '—'} · {cfg.protocol || '—'} {cfg.rx_hz ? `${hzToMHz(cfg.rx_hz)} MHz` : ''}
           </span>
-          <span class="chip mono">
+          <span class="chip mono only-wide">
             <span class={`led ${conn.internet ? 'g' : 'r'}`} />
             {conn.wifi_ssid ? `${conn.wifi_ssid} ${conn.wifi_signal ?? ''}%` : conn.ethernet ? 'Cabo' : 'Configuração'}
           </span>
         </div>
         <div class="topbar-tools">
           <span class="chip mono">{clock}</span>
-          <select
-            aria-label="Idioma"
-            value={lang}
-            onChange={(e: any) => changeLang(e.currentTarget.value as Lang)}
-            style="padding:3px 6px;border-radius:4px;border:1px solid var(--border-strong);background:var(--surface-2);font-size:11.5px;font-weight:700"
-          >
-            <option value="pt">PT</option>
-            <option value="en">EN</option>
-            <option value="es">ES</option>
-          </select>
-          <button type="button" class="btn sm" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-            {theme === 'dark' ? `☀ ${tr(lang, 'light')}` : `☾ ${tr(lang, 'dark')}`}
-          </button>
+          {tools}
         </div>
       </header>
 
