@@ -1,24 +1,42 @@
 {
-  "revisao": "R44",
-  "titulo": "Topo do painel no celular e NXDN privado",
+  "revisao": "R47",
+  "titulo": "Ajuste do BER, BrandMeister e perfis em linha",
   "mudancas": [
     {
+      "tipo": "Corrigido",
+      "texto": "BrandMeister e TGIF: senha com o sinal # não conectava. Agora conecta, e o painel mostra o motivo quando falha.",
+      "en": "BrandMeister and TGIF: a password with the # sign did not connect. Now it does, and the panel shows why when it fails.",
+      "es": "BrandMeister y TGIF: una contraseña con el signo # no conectaba. Ahora conecta, y el panel muestra el motivo si falla."
+    },
+    {
+      "tipo": "Novo",
+      "texto": "Ajuste automático do BER em Protocolos: fale no rádio quando a janela pedir e o hotspot salva o melhor ajuste.",
+      "en": "Automatic BER adjustment in Protocols: talk on the radio when the window asks and the hotspot saves the best setting.",
+      "es": "Ajuste automático del BER en Protocolos: habla por la radio cuando la ventana lo pida y el hotspot guarda el mejor ajuste."
+    },
+    {
       "tipo": "Melhorado",
-      "texto": "No celular, o topo mostra quem fala, a internet e a frequência. Idioma e tema foram para o menu.",
-      "en": "On the phone, the top shows who is talking, the internet and the frequency. Language and theme moved to the menu.",
-      "es": "En el celular, la parte superior muestra quién habla, internet y la frecuencia. Idioma y tema pasaron al menú."
+      "texto": "As frequências recomendadas agora servem para vários países. É só uma recomendação: você escolhe a que quiser.",
+      "en": "Recommended frequencies now cover many countries. It is only a recommendation: you choose any one you want.",
+      "es": "Las frecuencias recomendadas ahora sirven para varios países. Es solo una recomendación: eliges la que quieras."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Os perfis aparecem um embaixo do outro, em linha. O passo a passo pelo rádio abre com um toque.",
+      "en": "Profiles are listed in rows, one below the other. The radio steps open with one tap.",
+      "es": "Los perfiles aparecen en filas, uno debajo del otro. El paso a paso por la radio se abre con un toque."
+    },
+    {
+      "tipo": "Melhorado",
+      "texto": "Quem abre o painel pelo número do IP vai sozinho para o endereço com nome, quando ele funciona no aparelho.",
+      "en": "Opening the panel by its IP number now takes you to the address with a name, when it works on your device.",
+      "es": "Quien abre el panel por el número de IP va solo a la dirección con nombre, cuando funciona en su aparato."
     },
     {
       "tipo": "Corrigido",
-      "texto": "NXDN em Privado e Semipúblico recusava até o dono. Agora há um campo para o seu ID NXDN.",
-      "en": "NXDN in Private and Semi-public refused even the owner. Now there is a field for your NXDN ID.",
-      "es": "NXDN en Privado y Semipúblico rechazaba hasta al dueño. Ahora hay un campo para tu ID NXDN."
-    },
-    {
-      "tipo": "Melhorado",
-      "texto": "O aviso de frequência em Protocolos agora tem um X para fechar.",
-      "en": "The frequency notice in Protocols now has an X to close it.",
-      "es": "El aviso de frecuencia en Protocolos ahora tiene una X para cerrarlo."
+      "texto": "D-Star: se o refletor recusa o seu indicativo, o painel avisa em vez de ficar em Conectando.",
+      "en": "D-Star: if the reflector refuses your callsign, the panel tells you instead of staying on Connecting.",
+      "es": "D-Star: si el reflector rechaza tu indicativo, el panel avisa en vez de quedarse en Conectando."
     }
   ]
 }

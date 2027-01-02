@@ -25,24 +25,37 @@ export function satellite(mhz: string, offset = 0): boolean {
   return (hz >= 145800000 && hz <= 146000000) || (hz >= 435000000 && hz <= 438000000);
 }
 
-// Canais da Anatel, Ato 926/2024: item 10 (IVG, o hotspot simplex) e item 9 (repetidoras, para o duplex).
-// https://informacoes.anatel.gov.br/legislacao/atos-de-requisitos-tecnicos-de-gestao-do-espectro/2024/1919-ato-926
-const channels = (first: number, step: number, n: number, shift = 0) => Array.from({ length: n }, (_, i) => {
-  const khz = first + step * i;
-  return [cleanMHz((khz / 1000).toFixed(6)), cleanMHz(((khz + shift) / 1000).toFixed(6))] as [string, string];
-});
-const HOTSPOT = { vhf: channels(145015, 15, 13), uhf: channels(433065, 15, 6) };
-const REPEATER = { vhf: [...channels(144610, 20, 15, 600), ...channels(146010, 20, 19, 600), ...channels(147600, 30, 14, -600)], uhf: channels(434025, 25, 39, 5000) };
+// Recomendações dos planos de faixa da IARU, que valem para vários países. São só orientação.
+// Região 1: https://www.iaru-r1.org/wp-content/uploads/2026/02/VHF_Handbook_V10_03_final.pdf
+// Região 2: https://www.iaru.org/wp-content/uploads/2020/10/IARU-Region-2-Band-plan.pdf
+// Região 3: https://iaru-r3.org/wp-content/uploads/2025/01/R3-004-Band-Plans-IARU-Region-3.pdf
+// A Região 2 deixa 433,100 a 435 e 145,100 a 145,200 para cada país; parte disso é canal de hotspot no Brasil.
+export const BAND_PLANS = 'https://www.iaru.org/on-the-air/band-plans/';
+type Pair = [string, string];
+const same = (...l: string[]) => l.map((f) => [f, f] as Pair);
+interface Region { name: string; simplex: { vhf: Pair[]; uhf: Pair[] }; duplex: { vhf: Pair[]; uhf: Pair[] } }
+const REGIONS: Region[] = [
+  { name: 'Américas', simplex: { vhf: same('145.030', '145.050', '145.070'), uhf: same('433.065', '433.080', '433.125') },
+    duplex: { vhf: [['146.130', '146.730'], ['146.250', '146.850']], uhf: [['434.500', '439.500'], ['434.750', '439.750']] } },
+  { name: 'Europa, África e Oriente Médio', simplex: { vhf: same('144.825', '144.8375', '144.850'), uhf: same('433.950', '433.975', '434.025') },
+    duplex: { vhf: [['145.050', '145.650'], ['145.150', '145.750']], uhf: [['431.100', '438.700'], ['431.500', '439.100']] } },
+  { name: 'Ásia e Oceania', simplex: { vhf: same('145.300', '147.500'), uhf: same('434.500', '438.500') }, duplex: { vhf: [], uhf: [] } },
+];
+// [RX de, RX até, diferença do TX]
+const GOOD = {
+  simplex: [[145, 145.2, 0], [433.05, 433.15, 0], [144.8125, 144.8625, 0], [433.95, 434.05, 0]],
+  duplex: [[144.6, 144.9, 0.6], [146, 146.39, 0.6], [147.59, 148, -0.6], [434.025, 434.975, 5], [144.975, 145.194, 0.6], [431.05, 431.825, 7.6], [433, 433.375, 1.6]],
+};
 const bandOf = (mhz: string) => (Number(cleanMHz(mhz)) > 0 && Number(cleanMHz(mhz)) < 200 ? 'vhf' : 'uhf');
 
-/** Canais para oferecer: todos os de hotspot, ou alguns de repetidora. RX e TX. */
-export function suggestions(mhz: string, duplex: boolean): [string, string][] {
-  const band = bandOf(mhz);
-  return duplex ? REPEATER[band].filter((_, i) => i % 5 === 4).slice(0, 5) : HOTSPOT[band];
+/** Frequências para oferecer, por região do mundo, na mesma faixa (VHF ou UHF) que a pessoa usa. */
+export function suggestions(mhz: string, duplex: boolean): { name: string; list: Pair[] }[] {
+  return REGIONS.map((r) => ({ name: r.name, list: r[duplex ? 'duplex' : 'simplex'][bandOf(mhz)] })).filter((r) => r.list.length);
 }
 
-/** A frequência é um canal da Anatel para este uso? */
-export function officialChannel(rx: string, tx: string, duplex: boolean): boolean {
-  const same = (a: string, b: string) => Math.abs(Number(cleanMHz(a)) - Number(b)) < 0.0000015;
-  return (duplex ? REPEATER : HOTSPOT)[bandOf(rx)].some(([r, t]) => same(rx, r) && same(tx, t));
+/** Está em um trecho indicado para este uso, em alguma região? */
+export function recommended(rx: string, tx: string, duplex: boolean): boolean {
+  const a = Number(cleanMHz(rx)), b = Number(cleanMHz(tx)), e = 1e-6;
+  return GOOD[duplex ? 'duplex' : 'simplex'].some(([from, to, shift]) => a >= from - e && a <= to + e && Math.abs(b - a - shift) < e)
+    || suggestions(rx, duplex).some((r) => r.list.some(([x, y]) => cleanMHz(rx) === cleanMHz(x) && cleanMHz(tx) === cleanMHz(y)));
 }

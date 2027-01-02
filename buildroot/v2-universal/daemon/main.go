@@ -347,6 +347,7 @@ func systemHandler(w http.ResponseWriter, r *http.Request) {
 			"generated":    time.Now().UTC().Format(time.RFC3339),
 		})
 	case "operational-off":
+		tuneAbort()
 		direct.abandon() // or the end of the call would turn the radio on again
 		endActiveCall("radio off")
 		resetGatewayLinks()

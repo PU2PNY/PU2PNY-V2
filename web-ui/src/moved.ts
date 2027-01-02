@@ -60,3 +60,23 @@ export async function findMoved(): Promise<{ run: string } | null> {
   }
 }
 export const openMoved = () => location.replace(found + location.pathname);
+
+// Quem digita o IP vai para o endereço com nome, que continua valendo se o roteador trocar o IP.
+// Só vai se o nome abrir neste aparelho, duas vezes seguidas, e for este mesmo hotspot. Senão
+// fica no IP: há celulares que não acham nomes .local, e ninguém pode ficar sem painel.
+let byNameTried = false;
+let touched = false;
+for (const e of ['pointerdown', 'keydown', 'input']) window.addEventListener(e, () => { touched = true; }, { capture: true, passive: true });
+/** A página foi aberta pelo IP da rede da casa? A rede própria do hotspot (10.43.0.1) não conta. */
+export const openedByIp = (host_: string, port: string) => /^\d+\.\d+\.\d+\.\d+$/.test(host_) && !host_.startsWith('10.43.0.') && !host_.startsWith('127.') && !port;
+export async function goByName(allowed: () => boolean) {
+  if (byNameTried || touched || !id || location.protocol !== 'http:' || !openedByIp(location.hostname, location.port)) return;
+  byNameTried = true;
+  const url = `http://${host}`;
+  try {
+    await ask(url);
+    await new Promise((r) => setTimeout(r, 700));
+    await ask(url);
+  } catch { return; }
+  if (!touched && allowed()) location.replace(url + location.pathname + location.search + location.hash);
+}

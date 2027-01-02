@@ -770,7 +770,7 @@ func formatDMRNetworkSection(index int, name, netID, addr string, port, localPor
 	fmt.Fprintf(&b, "Address=%s\n", addr)
 	fmt.Fprintf(&b, "Port=%d\n", port)
 	fmt.Fprintf(&b, "Local=%d\n", localPort)
-	fmt.Fprintf(&b, "Password=%s\n", pw)
+	fmt.Fprintf(&b, "Password=%s\n", iniPassword(pw))
 	if opts != "" {
 		fmt.Fprintf(&b, "Options=%s\n", opts)
 	}
@@ -956,7 +956,7 @@ Location=1
 Debug=0
 PassAllPC=2
 PassAllTG=2
-`, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, pw))
+`, name, net1ID, nonEmpty(c.ServerAddress, "7242.master.brandmeister.network"), dmrPort, iniPassword(pw)))
 	} else {
 		var rules []string
 		if strings.EqualFold(c.NetworkKind, "TGIF") {
@@ -1051,7 +1051,7 @@ Enable=1
 Enable=0
 `, baseID, voiceLangCode("dmr"), cs, c.RXHz, c.TXHz, ccVal, duplex, slot1, slot2,
 		c.Latitude, c.Longitude, nonEmpty(c.Location, "PU2PNY-V2"),
-		xlxEnabled, baseID, xlxFile, xlxPort, xlxPW, xlxSlot, xlxStartup, xlxMod,
+		xlxEnabled, baseID, xlxFile, xlxPort, iniPassword(xlxPW), xlxSlot, xlxStartup, xlxMod,
 		netSections.String())
 	return writeFileAtomicSync(filepath.Join(mmdvmDir, "DMRGateway.ini"), []byte(ini), 0o600)
 }
@@ -1888,6 +1888,15 @@ func protocolProfilesHandler(w http.ResponseWriter, r *http.Request) {
 	pass := in.ServerPassword
 	if pass == "" {
 		pass = in.Password
+	}
+	if proto == "DMR" { // a space copied together with the key is not part of it
+		if ownKeyNetwork(in.NetworkKind, in.ServerAddress) != "" {
+			pass = strings.TrimSpace(pass)
+			in.ServerPassword = strings.TrimSpace(in.ServerPassword)
+		}
+		if ownKeyNetwork(in.DMRNet2Kind, in.DMRNet2Address) != "" {
+			in.DMRNet2Pass = strings.TrimSpace(in.DMRNet2Pass)
+		}
 	}
 	if pass == "" {
 		if prev, ok := c.Profiles[proto]; ok {

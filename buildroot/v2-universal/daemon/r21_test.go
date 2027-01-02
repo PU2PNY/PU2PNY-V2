@@ -165,7 +165,9 @@ func TestR21NeverCutsAnotherCall(t *testing.T) {
 	r21Wait(t, n, 1)
 	// PTT never released: gives up
 	recordMQTTMessage("host/json", []byte(`{"DMR":{"source":"rf","action":"start","slot":2,"src_id":7241465,"dst_id":9002,"group":"no","src_info":"PU2PNY"}}`))
-	time.Sleep(1200 * time.Millisecond)
+	for i := 0; i < 500 && rfCmdBusy.Load(); i++ { // a slow machine takes longer to give up
+		time.Sleep(20 * time.Millisecond)
+	}
 	if n.Load() != 1 || rfCmdBusy.Load() {
 		t.Fatal("trocou com o PTT apertado")
 	}

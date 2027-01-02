@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { TuneDialog } from './components/TuneDialog';
 import { api, clearLostContact, closeOp, hzToMHz, OpState, postJSON, subscribeOp } from './api';
 import { Lang, setUiLang, tr } from './i18n';
 import { LiveView } from './views/LiveView';
@@ -16,7 +17,7 @@ import { RadioDialog } from './components/RadioDialog';
 import { ConnectionDialog } from './components/ConnectionDialog';
 import { PasswordGate } from './components/PanelPassword';
 import { UpdateBanner, UpdateDialog, useUpdate } from './components/Update';
-import { rememberDevice } from './moved';
+import { goByName, rememberDevice } from './moved';
 import { watchHotspot } from './watch';
 import { checkUpdate, onRestart, rememberRun, updateBusy } from './update';
 
@@ -119,6 +120,8 @@ export function App() {
   const [live, setLive] = useState<{ active: any; history: any[] }>({ active: null, history: [] });
   const [down, setDown] = useState(false);
   const [radioWait, setRadioWait] = useState(false);
+  const [tuneOpen, setTuneOpen] = useState(false);
+  const tuning = tuneOpen || Boolean(dash?.ber_auto?.tune?.active);
   const netRef = useRef<boolean | null>(null);
   const [clock, setClock] = useState('--:--:--');
   const upd = useUpdate();
@@ -166,6 +169,7 @@ export function App() {
       }
       setDash(d);
       rememberDevice(d.device_id, d.connectivity?.ipv4?.[0], d.connectivity?.mdns_host);
+      if (d.wifi_configured || d.connectivity?.ethernet) goByName(() => !updateBusy() && !d.restarting);
       rememberRun(d.run_id);
       onRestart(d.restarting, d.run_id);
       netRef.current = d.connectivity?.internet ?? null;
@@ -351,9 +355,10 @@ export function App() {
 
       <UpdateDialog />
       <DirectHub live={live} page={route} protocol={cfg.protocol || ''} onOpen={() => navigate('/direct')} />
-      <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={down || ['calling', 'active'].includes(dash?.direct?.state) || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
-      <HostsDialog sync={dash?.hosts_sync} hold={radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
-      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} hold={radioWait} refresh={refreshDash} />
+      <RadioDialog dash={dash} refresh={refreshDash} onOpen={setRadioWait} hold={tuning || down || ['calling', 'active'].includes(dash?.direct?.state) || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
+      <HostsDialog sync={dash?.hosts_sync} hold={tuning || radioWait || down || dash?.connectivity?.internet === false || Boolean(upd && upd.phase !== 'closed')} />
+      <ConnectionDialog busy={Boolean(upd && upd.phase !== 'closed')} dash={dash} down={down} hold={radioWait || tuning} refresh={refreshDash} />
+      <TuneDialog onOpen={setTuneOpen} refresh={refreshDash} />
       <OperationDialog lang={lang} />
       <PasswordGate />
     </div>

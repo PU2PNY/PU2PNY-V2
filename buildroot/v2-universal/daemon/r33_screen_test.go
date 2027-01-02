@@ -55,9 +55,10 @@ func TestScreenSeconds(t *testing.T) {
 	if loadDisplayConfig().ScreenOnMin != 1 {
 		t.Fatal("a versão anterior entenderia sempre ligada")
 	}
+	aside.Wait() // what the requests above left running uses the old one
 	os1 := screenSend
 	screenSend = func(DisplayConfig, bool) {}
-	defer func() { screenWake(); time.Sleep(100 * time.Millisecond); screenSend = os1 }()
+	defer func() { screenWake(); aside.Wait(); screenSend = os1 }()
 	screenWake()
 	now := time.Now()
 	if screenStep(now.Add(25 * time.Second)); screenIsDark() {

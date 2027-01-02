@@ -14,6 +14,7 @@ export const LINK_REASON: Record<string, string> = {
   not_configured: 'nenhum modo configurado',
   auth: 'senha ou ID recusado',
   login: 'o servidor recusou este ID',
+  refused: 'o refletor recusou este indicativo',
   config: 'o servidor recusou este ID',
   session: 'o servidor encerrou a conexão',
   closed: 'o servidor encerrou a conexão',
@@ -25,6 +26,7 @@ export const LINK_REASON: Record<string, string> = {
 export const BAD_FREQ = 'O rádio parou porque a placa não aceita esta frequência: é faixa de satélite. Troque em Protocolos, por exemplo para 433.125.';
 /** O que fazer quando o servidor recusa a entrada. */
 export const REFUSED_HELP = 'Se você usa dois hotspots, cada um precisa de um ESSID diferente em Protocolos. Confira também se o ID está cadastrado na rede.';
+export const REFLECTOR_HELP = 'Confira o indicativo em Protocolos ou escolha outro refletor. O hotspot tenta de novo a cada 30 minutos, ou quando você salvar.';
 export const refused = (link: any) => ['login', 'config'].includes(link?.reason) && link?.state === 'disconnected';
 const KIND: Record<string, string> = { module: 'Módulo', tg: 'TG', dgid: 'DG-ID' };
 
