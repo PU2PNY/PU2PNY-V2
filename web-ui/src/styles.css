@@ -1041,6 +1041,17 @@
   .freq-notice { position: relative; padding-inline-end: 46px; }
   .freq-x { position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: 44px; block-size: 44px; border: 0; background: none; color: inherit; font-size: 20px; cursor: pointer; }
   .freq-notice p { margin: 0; }
+  .freq-region { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .freq-region > span { flex: 1 1 130px; max-inline-size: 190px; font-size: 12px; }
+  .freq-region > .btn-row { flex: 1 1 240px; }
+  dialog.tune ol { margin: 0 0 12px; padding-inline-start: 20px; font-size: 13px; }
+  dialog.tune li { margin-block: 4px; }
+  .tune-ask { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--surface-2); }
+  .tune-ask.on { border-color: var(--green); background: color-mix(in srgb, var(--green) 16%, var(--surface)); }
+  dialog.tune .tune-ask h1 { margin: 0; font-size: 20px; }
+  .tune-result { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-block-end: 12px; }
+  .tune-result small { display: block; color: var(--text-dim); font-size: 12px; }
+  .tune-result b { font-size: 22px; }
   .freq-ok { margin: 0 0 12px; font-size: 12px; }
   .banner.err { border-color: var(--red); background: color-mix(in srgb, var(--red) 10%, var(--surface)); }
 
@@ -1120,8 +1131,8 @@
   .dx small.err { color: var(--red-ink); }
   .dx-icon { inline-size: 40px; block-size: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer; flex-shrink: 0; }
   .dx-icon:hover { background: var(--surface-3); color: var(--text); }
-  .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; }
-  .slot { display: grid; gap: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
+  .slots { display: grid; gap: 8px; container-type: inline-size; }
+  .slot { display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 8px 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); }
   .slot.on { border-color: var(--green); }
   .slot.edit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .slot header { display: flex; align-items: center; gap: 10px; }
@@ -1130,7 +1141,11 @@
   .slot small, .slot p span { color: var(--text-dim); font-size: 12px; }
   .slot p { display: flex; justify-content: space-between; gap: 10px; margin: 0; font-size: 12.5px; }
   .slot-n { display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: 8px; background: var(--surface-3); font: 700 16px/1 var(--mono); flex-shrink: 0; }
-  .slot dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; margin: 0; font-size: 12.5px; }
+  .slot dl { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; font-size: 13px; min-inline-size: 0; }
+  .slot dt { font-size: 11.5px; }
+  .slot-how { grid-column: 1 / -1; }
+  .slot-how > summary { cursor: pointer; min-block-size: 32px; align-content: center; color: var(--text-dim); font-size: 12.5px; }
+  @container (max-width: 640px) { .slot { grid-template-columns: minmax(0, 1fr); } .slot .btn-row .btn { flex: 1; min-block-size: 44px; } }
   .slot dt { color: var(--text-dim); }
   .slot dd { margin: 0; text-align: end; font-weight: 600; overflow-wrap: anywhere; }
   .slot-cmd { display: grid; gap: 5px; padding: 10px; border-radius: 8px; background: var(--surface-3); font-size: 12.5px; }

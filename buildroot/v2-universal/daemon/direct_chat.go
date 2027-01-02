@@ -158,7 +158,7 @@ func sendChat(n *directNode, conv, text string) error {
 	if !ok {
 		return errors.New("há conversas demais; apague uma")
 	}
-	go deliverChat(n)
+	goAside(func() { deliverChat(n) })
 	return nil
 }
 

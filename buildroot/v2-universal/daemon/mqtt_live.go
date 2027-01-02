@@ -338,8 +338,11 @@ func recordMQTTMessage(topic string, payload []byte) {
 		if liveActive != nil {
 			liveActive.BER = val
 			liveLastSignal = time.Now()
-			rssi := liveActive.RSSI
+			rssi, rf := liveActive.RSSI, liveActive.Direction == "RF"
 			liveMu.Unlock()
+			if rf {
+				tuneHear("ber", val, 0)
+			}
 			broadcastMeter(val, rssi)
 			return
 		}
@@ -466,7 +469,11 @@ func recordMQTTMessage(topic string, payload []byte) {
 	dur := numField(m, "duration")
 
 	// Check owner-authorized RF poweroff command (only on RF start from hotspot owner)
-	if (action == "start" || action == "active") && isAuthorizedRFPoweroff(cfgNow, dir, call, dmrID, target, dstRaw, dgidStr) {
+	tuning := tuneActive() // the test voice is not a command, whatever the TG
+	if tuning && action == "rejected" {
+		tuneHear("rejected", 0, 0)
+	}
+	if !tuning && (action == "start" || action == "active") && isAuthorizedRFPoweroff(cfgNow, dir, call, dmrID, target, dstRaw, dgidStr) {
 		go triggerRFPoweroff(call, nonEmpty(target, dstRaw))
 	}
 
@@ -477,7 +484,7 @@ func recordMQTTMessage(topic string, payload []byte) {
 		return // the hotspot itself telling the time
 	}
 	group := strings.EqualFold(strField(m, "group"), "yes")
-	if dir == "RF" && (action == "start" || action == "late_entry") && !noteRFCommand(cfgNow, mode, call, dmrID, dstRaw, dgidStr, group) {
+	if !tuning && dir == "RF" && (action == "start" || action == "late_entry") && !noteRFCommand(cfgNow, mode, call, dmrID, dstRaw, dgidStr, group) {
 		if n, err := strconv.Atoi(dgidStr); err == nil {
 			noteRFDestination(mode, dgidLabel(n))
 		} else {
@@ -502,6 +509,9 @@ func recordMQTTMessage(topic string, payload []byte) {
 			TalkerAlias: ta, BER: ber, RSSI: rssi, Loss: loss, State: "active",
 		}
 		enrichLiveEvent(&ev, true)
+		if dir == "RF" {
+			tuneHear("start", 0, 0)
+		}
 		liveActive = &ev
 		liveSince = time.Now()
 		liveLastSignal = liveSince
@@ -571,7 +581,13 @@ func recordMQTTMessage(topic string, payload []byte) {
 		if ev.Direction == "Network" {
 			go noteNetworkLoss(ev.Mode, ev.Loss, ev.Duration)
 		}
-		if ev.Direction == "RF" && ev.BER > 0 && ev.Duration >= 0.8 {
+		_, hasBER := m["ber"]
+		if ev.Direction == "RF" && hasBER {
+			tuneHear("end", ev.BER, ev.Duration)
+		} else if ev.Direction == "RF" {
+			tuneHear("end", -1, ev.Duration)
+		}
+		if ev.Direction == "RF" && hasBER && !tuning && ev.Duration >= 0.8 {
 			isRFEnded = true
 			rfEndedBER = ev.BER
 			rfEndedCall = ev.Callsign

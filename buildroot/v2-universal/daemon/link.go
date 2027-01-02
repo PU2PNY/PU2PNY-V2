@@ -232,9 +232,11 @@ func dstarLinkAfter(st gatewayLink, name, text string) (gatewayLink, string) {
 		}
 		switch {
 		case strings.Contains(line, "established"):
-			st.State = linkConnected
+			st.State, st.Reason = linkConnected, ""
+		case strings.Contains(line, "was refused"): // the reflector does not accept this callsign
+			st.State, st.Reason = linkDisconnected, "refused"
 		case strings.Contains(line, "has failed"), strings.Contains(line, "Unlinking"), strings.Contains(line, "Removing"):
-			st.State = linkDisconnected
+			st.State, st.Reason = linkDisconnected, ""
 		default:
 			continue
 		}
@@ -360,7 +362,7 @@ func linkSnapshot(c Config, online bool) map[string]any {
 	case refusals.waiting(): // stopped on purpose, see server_refused.go
 		out["state"], out["reason"], out["retry_in"] = linkDisconnected, refusals.why(), refusals.left()
 	case gwProc != "" && !procAlive(gwProc):
-		out["reason"] = "gateway_off"
+		out["reason"] = gatewayDeath(gwProc)
 	default:
 		out["state"], out["reason"] = l.State, l.Reason
 	}
@@ -417,7 +419,9 @@ func superviseGateways() {
 		// After losing the server YSFGateway waits 10 minutes before trying again.
 		l, _ := gatewayLinkFor(c)
 		stuck := alive && gw == "YSFGateway" && l.Failed && time.Since(l.Since) > 20*time.Second
-		needRelink := alive && !relinkedAfterNet && !netBackAt.IsZero() && time.Since(netBackAt) >= 15*time.Second && l.State != linkConnected && l.State != linkRunning && !callActive()
+		// A reflector that refused the callsign is asked again by dstargateway itself, every 30
+		// minutes: starting it again at each short loss of internet only repeated the refusal.
+		needRelink := alive && l.Reason != "refused" && !relinkedAfterNet && !netBackAt.IsZero() && time.Since(netBackAt) >= 15*time.Second && l.State != linkConnected && l.State != linkRunning && !callActive()
 		if alive && !stuck && !needRelink {
 			if l.State == linkConnected || l.State == linkRunning {
 				relinkedAfterNet = true

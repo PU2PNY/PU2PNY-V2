@@ -60,3 +60,29 @@ func dmrFallbackPassword(kind string) string {
 	}
 	return "passw0rd"
 }
+
+// iniPassword writes the password the way DMRGateway reads it. Without quotes, "#" starts a
+// comment: "ab#c" became "ab" (refused) and "#abc" became empty, which ends the program.
+// Any other password is written as it always was.
+func iniPassword(pw string) string {
+	if strings.Contains(pw, "#") || pw != strings.TrimSpace(pw) || len(pw) > 1 && pw[0] == '"' && pw[len(pw)-1] == '"' {
+		return `"` + pw + `"`
+	}
+	return pw
+}
+
+var dmrGatewayLog = "/var/log/dmrgateway.log"
+
+// gatewayDeath tells why a gateway that is not running ended, when its log says it.
+func gatewayDeath(gw string) string {
+	if gw == "DMRGateway" {
+		log := tailBytes(dmrGatewayLog, 8192)
+		switch {
+		case strings.Contains(log, "Could not lookup the address"):
+			return "lookup"
+		case strings.Contains(log, "!password.empty()"):
+			return "auth"
+		}
+	}
+	return "gateway_off"
+}

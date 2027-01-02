@@ -6,6 +6,7 @@ import { cleanMHz } from '../freq';
 import { confirmLink } from '../linkwait';
 import { accessName, AccessPanel } from '../components/AccessPanel';
 import { HOSTS_EVENT } from '../components/HostsDialog';
+import { openTune } from '../components/TuneDialog';
 import { FreqNotice } from '../components/FreqNotice';
 import { Info } from '../components/Info';
 import { BrandMeister } from '../components/BrandMeister';
@@ -97,6 +98,11 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
   const now = useRef<any>({});
   now.current = { selected, profiles, serverName, manual, slotN };
   const [ready, setReady] = useState(false); // só pede a lista depois de saber o protocolo em uso
+
+  // O ajuste automático muda o valor salvo: o formulário acompanha, para Salvar não trazer o antigo de volta.
+  const savedRx = dash?.ber_auto?.current_offset, savedTx = dash?.ber_auto?.tx_offset;
+  useEffect(() => { if (typeof savedRx === 'number') { setRxOffset(savedRx); setBerOffset(savedRx); } }, [savedRx]);
+  useEffect(() => { if (typeof savedTx === 'number') setTxOffset(savedTx); }, [savedTx]);
 
   async function loadAll(initial = false) {
     try {
@@ -748,7 +754,7 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               </div>
             )}
           </div>
-          {selected !== 'POCSAG' && <FreqNotice refuses={Boolean(cfg.satellite_refused)} brazil={/^(P[P-Y]|Z[V-Z]|$)/.test(callsign.trim())} rx={rxMHz} tx={useMode === 'repeater' ? txMHz : rxMHz} duplex={useMode === 'repeater'} rxOffset={Number(rxOffset)} txOffset={Number(txOffset)} onPick={(r, t) => { setRxMHz(r); setTxMHz(t); }} />}
+          {selected !== 'POCSAG' && <FreqNotice refuses={Boolean(cfg.satellite_refused)} rx={rxMHz} tx={useMode === 'repeater' ? txMHz : rxMHz} duplex={useMode === 'repeater'} rxOffset={Number(rxOffset)} txOffset={Number(txOffset)} onPick={(r, t) => { setRxMHz(r); setTxMHz(t); }} />}
 
           {selected === 'DMR' && (
             <label style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px;font-size:12px;cursor:pointer">
@@ -815,23 +821,15 @@ export function ProtocolsView({ dash, onRefreshDash }: { dash: any; onRefreshDas
               </span>
             </div>
             <p class="dim" style="margin:0 0 10px;font-size:12px">
-              {dash?.ber_auto?.message || 'O hotspot analisa a qualidade da sua voz (BER) e ajusta automaticamente a sintonia (RX/TX Offset) se ficar fora do ideal (> 1.2%).'}
+              {dash?.ber_auto?.message || 'Toque em Ajustar automaticamente, fale no rádio quando a janela pedir, e o hotspot salva o melhor ajuste.'}
             </p>
             <div class="btn-row" style="margin-bottom:12px">
               <button
                 type="button"
                 class="btn sm primary"
-                onClick={async () => {
-                  const op = startOp('Ajuste Automático de Sintonia', 'Ajustando a sintonia...');
-                  try {
-                    const r = await postJSON('/api/rf/ber-auto', { action: 'step_now' });
-                    op.done(r.message || 'Sintonia ajustada.');
-                    loadAll(false);
-                    onRefreshDash();
-                  } catch (e: any) { op.error(e.message); }
-                }}
+                onClick={openTune}
               >
-                Auto-ajustar agora
+                Ajustar automaticamente
               </button>
               <button
                 type="button"
